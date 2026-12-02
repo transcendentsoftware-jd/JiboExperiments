@@ -108,9 +108,9 @@ hosted Linux ARM64 result does not qualify either Mac case.
 
 Use these Bash commands for the Mac cases and the Raspberry Pi source case.
 Run them from a trusted JiboExperiments Git checkout at the revision selected
-for the test. Open a fresh Bash shell and use a dedicated local Linux Docker
-engine without an existing `openjibo-cloud:self-hosted` image tag. The source
-launcher owns that tag. Leave the robots disconnected from this test stack.
+for the test. Open a fresh Bash shell and select your local Linux Docker
+engine. The test uses a separate project, source image tag and loopback port.
+Leave the robots disconnected from this test stack.
 
 ```bash
 set -euo pipefail
@@ -118,10 +118,6 @@ umask 077
 checkout=$(git rev-parse --show-toplevel)
 revision=$(git -C "$checkout" rev-parse HEAD)
 docker info --format '{{.OSType}}/{{.Architecture}}'
-if docker image inspect openjibo-cloud:self-hosted >/dev/null 2>&1; then
-    printf '%s\n' 'Select a dedicated Docker engine for this rehearsal.' >&2
-    exit 1
-fi
 if env | grep -E '^(COMPOSE_|OPENJIBO_|OpenJibo__)' >/dev/null; then
     printf '%s\n' 'Open a fresh shell without Open Jibo or Compose overrides.' >&2
     exit 1
@@ -168,7 +164,27 @@ for check in report["checks"]:
 PY_HOST
 
 export COMPOSE_PROJECT_NAME="openjibo-host-$(openssl rand -hex 6)"
-export COMPOSE_FILE=docker-compose.yml:scripts/cloud/compose-speech-audio-candidate.yml
+source_tag=$COMPOSE_PROJECT_NAME
+export OPENJIBO_RUNTIME_IMAGE="openjibo-cloud:$source_tag"
+if docker image inspect "$OPENJIBO_RUNTIME_IMAGE" >/dev/null 2>&1; then
+    printf '%s\n' 'The generated test image tag is already in use.' >&2
+    exit 1
+fi
+trial_port=18081
+overlay=scripts/cloud/compose-speech-audio-candidate.yml
+python3 - "$overlay" "$trial_port" <<'PY_PORT'
+from pathlib import Path
+import socket, sys
+path = Path(sys.argv[1])
+port = int(sys.argv[2])
+with socket.socket() as check:
+    check.bind(("127.0.0.1", port))
+original = b"127.0.0.1:8080:8080"
+overlay = path.read_bytes()
+assert overlay.count(original) == 1
+path.write_bytes(overlay.replace(original, f"127.0.0.1:{port}:8080".encode()))
+PY_PORT
+export COMPOSE_FILE="docker-compose.yml:$overlay"
 export COMPOSE_PROFILES=self-hosted
 OPENJIBO_POSTGRES_PASSWORD=$(openssl rand -hex 24)
 export OPENJIBO_POSTGRES_PASSWORD
@@ -181,16 +197,18 @@ services = json.load(sys.stdin)["services"]
 ports = services["api"]["ports"]
 assert len(ports) == 1
 assert ports[0]["host_ip"] == "127.0.0.1"
-assert str(ports[0]["published"]) == "8080" and ports[0]["target"] == 8080
+assert str(ports[0]["published"]) == sys.argv[1] and ports[0]["target"] == 8080
 assert not services["postgres"].get("ports")
-'
+assert services["api"]["image"] == services["migrate"]["image"] == sys.argv[2]
+' "$trial_port" "$OPENJIBO_RUNTIME_IMAGE"
 printf '%s\n' "$COMPOSE_PROJECT_NAME" > "$work/project.txt"
 printf 'Private evidence directory: %s\n' "$work"
 ```
 
 Review `host.json` before starting. The selected engine and the intended
 test image should be `linux/amd64` for Intel and `linux/arm64` for Apple
-Silicon and Raspberry Pi. Keep loopback port 8080 free for this test. If the
+Silicon and Raspberry Pi. If loopback port 18081 is in use, set a free port
+in `trial_port` before running the preparation block. If the
 Compose check fails, resolve the tooling or configuration issue before
 starting services.
 
@@ -202,7 +220,7 @@ and ledgers survived.
 ```bash
 wait_for_health() {
     for attempt in {1..50}; do
-        if curl -fsS --max-time 3 http://127.0.0.1:8080/health > /dev/null; then
+        if curl -fsS --max-time 3 "http://127.0.0.1:$trial_port/health" > /dev/null; then
             return 0
         fi
         sleep 2
@@ -222,7 +240,7 @@ verify_migrator() {
     test "$(docker inspect "$(docker compose ps -aq migrate)" --format '{{.Image}}/{{.State.ExitCode}}')" = "$1/0"
 }
 
-bash scripts/cloud/invoke-openjibo-self-hosted-stack.sh --run-migration
+bash scripts/cloud/invoke-openjibo-self-hosted-stack.sh --run-migration --source-tag "$source_tag"
 wait_for_health
 first_api=$(docker compose ps -q api)
 first_postgres=$(docker compose ps -q postgres)
@@ -238,7 +256,7 @@ for db in openjibo_state openjibo_memory; do
 done
 
 docker compose down
-bash scripts/cloud/invoke-openjibo-self-hosted-stack.sh --run-migration --skip-build
+bash scripts/cloud/invoke-openjibo-self-hosted-stack.sh --run-migration --skip-build --source-tag "$source_tag"
 wait_for_health
 test "$(docker compose ps -q api)" != "$first_api"
 test "$(docker compose ps -q postgres)" != "$first_postgres"
@@ -255,7 +273,7 @@ printf '%s\n' 'Fresh and repeat startup passed'
 ```
 
 Follow the [separate restore procedure](self-hosted-recovery.md#rehearse-recovery-into-a-separate-installation)
-with a second Compose project and loopback port, for example 8081. In the
+with a second Compose project and loopback port, for example 18082. In the
 restored project, verify the migration ledgers and both synthetic markers.
 Change one synthetic value in the restored project and verify that the
 original retained its value. Record whether the API and both database

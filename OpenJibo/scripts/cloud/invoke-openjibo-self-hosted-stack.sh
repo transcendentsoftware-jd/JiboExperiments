@@ -5,6 +5,8 @@ run_migration=false
 skip_build=false
 image=""
 image_specified=false
+source_tag=self-hosted
+source_tag_specified=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -15,6 +17,15 @@ while [[ $# -gt 0 ]]; do
     --skip-build)
       skip_build=true
       shift
+      ;;
+    --source-tag)
+      if [[ "$source_tag_specified" == true || $# -lt 2 ]]; then
+        echo "--source-tag requires one local image tag and may be supplied only once." >&2
+        exit 2
+      fi
+      source_tag="$2"
+      source_tag_specified=true
+      shift 2
       ;;
     --image)
       if [[ "$image_specified" == true ]]; then
@@ -36,6 +47,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+source_tag_pattern='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
+if [[ ! "$source_tag" =~ $source_tag_pattern ]]; then
+  echo "--source-tag must be a Docker tag only, such as host-rehearsal." >&2
+  exit 2
+fi
+if [[ "$source_tag_specified" == true && "$image_specified" == true ]]; then
+  echo "--source-tag and --image cannot be combined." >&2
+  exit 2
+fi
+
 image_pattern='^(localhost(:[0-9]+)?|[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]+)?)(/[a-z0-9]+([._-][a-z0-9]+)*)+@sha256:[0-9a-f]{64}$'
 if [[ "$image_specified" == true ]]; then
   if [[ ! "$image" =~ $image_pattern ]]; then
@@ -48,7 +69,7 @@ if [[ "$image_specified" == true ]]; then
   fi
   export OPENJIBO_RUNTIME_IMAGE="$image"
 else
-  export OPENJIBO_RUNTIME_IMAGE="openjibo-cloud:self-hosted"
+  export OPENJIBO_RUNTIME_IMAGE="openjibo-cloud:$source_tag"
 fi
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -75,7 +96,7 @@ fi
 if [[ "$image_specified" != true ]]; then
   if [[ "$skip_build" == true ]]; then
     if ! docker image inspect "$OPENJIBO_RUNTIME_IMAGE" >/dev/null 2>&1; then
-      echo "The local source image is unavailable. Run once without --skip-build." >&2
+      echo "Local image $OPENJIBO_RUNTIME_IMAGE is unavailable. Run once without --skip-build." >&2
       exit 1
     fi
   else

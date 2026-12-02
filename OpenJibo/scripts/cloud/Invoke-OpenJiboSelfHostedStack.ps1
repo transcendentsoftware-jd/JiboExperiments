@@ -1,10 +1,18 @@
 param(
     [switch]$RunMigration,
     [switch]$SkipBuild,
-    [string]$Image
+    [string]$Image,
+    [string]$SourceTag = 'self-hosted'
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($SourceTag -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z') {
+    throw '-SourceTag must be a Docker tag only, such as host-rehearsal.'
+}
+if ($PSBoundParameters.ContainsKey('SourceTag') -and $PSBoundParameters.ContainsKey('Image')) {
+    throw '-SourceTag and -Image cannot be combined.'
+}
 
 $imagePattern = '^(?:localhost(?::[0-9]+)?|[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]+)?)(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+@sha256:[0-9a-f]{64}$'
 if ($PSBoundParameters.ContainsKey('Image')) {
@@ -23,7 +31,7 @@ if ($PSBoundParameters.ContainsKey('Image')) {
     $env:OPENJIBO_RUNTIME_IMAGE = $Image
 }
 else {
-    $env:OPENJIBO_RUNTIME_IMAGE = 'openjibo-cloud:self-hosted'
+    $env:OPENJIBO_RUNTIME_IMAGE = "openjibo-cloud:${SourceTag}"
 }
 
 try {
@@ -50,7 +58,7 @@ try {
             if ($SkipBuild) {
                 & docker image inspect $env:OPENJIBO_RUNTIME_IMAGE *> $null
                 if ($LASTEXITCODE -ne 0) {
-                    throw 'The local source image is unavailable. Run once without -SkipBuild.'
+                    throw "Local image $env:OPENJIBO_RUNTIME_IMAGE is unavailable. Run once without -SkipBuild."
                 }
             }
             else {

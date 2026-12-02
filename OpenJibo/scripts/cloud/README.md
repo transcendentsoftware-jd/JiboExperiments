@@ -64,9 +64,9 @@ These scripts help exercise the new .NET hosted cloud locally.
 - `Initialize-OpenJiboComposeEnv.ps1`
   PowerShell equivalent of the compose env bootstrap helper, using .NET cryptographic randomness for new environments and preserving existing encryption values, including password propagation into an existing `.env`.
 - `invoke-openjibo-self-hosted-stack.sh`
-  Starts the local self-hosted stack, bootstraps `.env`, and can include the migration service when requested.
+  Starts the local self-hosted stack, bootstraps `.env`, and can include the migration service. Use `--source-tag` to select a separate local image tag.
 - `Invoke-OpenJiboSelfHostedStack.ps1`
-  PowerShell equivalent of the self-hosted stack launcher.
+  PowerShell equivalent of the self-hosted stack launcher. Use `-SourceTag` to select a separate local image tag.
 - `scripts/cloud/postgres-init/01-create-databases.sh`
   PostgreSQL init hook that creates the additional `openjibo_memory` database the migrator expects in self-hosted mode.
 - `Invoke-ProtocolFixture.ps1`

@@ -116,6 +116,14 @@ explicitly; merely rerunning a launcher does not prove the API was replaced.
 - Migrations are a required, idempotent startup dependency: Compose runs `migrate` before `api` on every stack startup, and already-applied migration scripts are skipped by the migration ledger.
 - `-RunMigration` / `--run-migration` explicitly targets the migration service for visibility. Source startup builds one image for the API and migrator. For repeat starts, `-SkipBuild` / `--skip-build` uses the existing local source image and stops if the image is missing.
 
+Use `-SourceTag host-rehearsal` in PowerShell or `--source-tag host-rehearsal`
+in Bash to build and reuse `openjibo-cloud:host-rehearsal`. Supply the same
+tag on repeat starts. The default source image is `openjibo-cloud:self-hosted`.
+For manual Compose commands targeting the alternate installation, set
+`OPENJIBO_RUNTIME_IMAGE=openjibo-cloud:host-rehearsal` in its environment.
+Use a separate checkout, Compose project and ports for a parallel installation. The
+local tag option cannot be combined with the published digest option.
+
 The Windows x86-64 PowerShell source path was rehearsed with Docker Desktop's
 Linux engine at commit `7fea3e3d`, with loopback ports and local Whisper
 disabled. From fresh volumes, the migrator applied 19 state and three memory
