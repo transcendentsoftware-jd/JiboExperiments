@@ -155,6 +155,9 @@ If a previously confirmed installation's files differ from its verified
 package at a later boot, the lab selects the pinned baseline and retains the
 confirmed sequence. It preserves the differing files for inspection. A missing
 materializer leaves the recorded selection intact and reports an error.
+If the stored confirmed package fails its checksum, the next boot selects the
+verified baseline and keeps the confirmed sequence. A newer signed offer can
+then start a new trial.
 The study trial still needs an exact SSM integration point and an attended
 install and recovery run.
 

@@ -376,6 +376,60 @@ test('restores the baseline when confirmed Startup files drift before a later bo
     assert.equal(store.stage(signed, conditions).reason, 'expired-or-stale');
 });
 
+test('restores the pinned baseline if the confirmed package in the store is corrupt', async (t) => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
+    const { startupLabInstaller } = await import('../../scripts/bootstrap/startup-ota-lab-installer.mjs');
+    const { candidate, baseline, offer } = buildFixture();
+    const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'openjibo-confirmed-package-'));
+    const options = {
+        databasePath: join(root, 'trial.sqlite'), baselinePackage: baseline,
+        baselineSha256: createHash('sha256').update(baseline).digest('hex'),
+        publicKey, profile: 'ssm-3.8.3-int-developer'
+    };
+    const conditions = { optedIn: true, converted: true, nowMs };
+    const signed = request({ ...offer, sequence: 4 }, { packageBytes: candidate });
+    let store = openStartupLabStore(options);
+    t.after(() => {
+        store?.close();
+        rmSync(root, { recursive: true, force: true });
+    });
+    let installer = startupLabInstaller({ store, root, python: process.env.PYTHON });
+    const initial = installer.beginBoot(conditions).installation;
+    assert.equal(store.stage(signed, conditions).accepted, true);
+    const boot = installer.beginBoot(conditions);
+    assert.equal(installer.finishBoot(boot.bootId, true).confirmedSequence, 4);
+    store.close();
+    store = null;
+    const fault = new DatabaseSync(options.databasePath);
+    try {
+        fault.prepare('UPDATE startup_lab SET candidate = ? WHERE id = 1')
+            .run(Buffer.from('corrupt confirmed package'));
+    } finally {
+        fault.close();
+    }
+
+    store = openStartupLabStore(options);
+    installer = startupLabInstaller({ store, root, python: process.env.PYTHON });
+    assert.deepEqual(installer.beginBoot(conditions), {
+        trialStarted: false, reason: 'confirmed-package-mismatch', baselineRestored: true,
+        confirmedSequence: 4, installation: initial
+    });
+    assert.deepEqual(JSON.parse(readFileSync(join(root, 'selected.json'), 'utf8')), initial);
+    assert.equal(store.finishBoot(boot.bootId, true).reason, 'boot-observation-mismatch');
+    store.close();
+    store = null;
+    store = openStartupLabStore(options);
+    assert.equal(store.selectedPackage().version, '0.3.0');
+    assert.equal(store.stage(signed, conditions).reason, 'expired-or-stale');
+    const newer = request({ ...offer, sequence: 5 }, { packageBytes: candidate });
+    assert.equal(store.stage(newer, conditions).accepted, true);
+    installer = startupLabInstaller({ store, root, python: process.env.PYTHON });
+    const retry = installer.beginBoot(conditions);
+    assert.equal(retry.trialStarted, true);
+    assert.equal(installer.finishBoot(retry.bootId, true).confirmedSequence, 5);
+});
+
 test('commits only after the installed Startup passes the modeled SSM display handshake', async (t) => {
     const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
     const { runStartupLabBoot, startupLabInstaller } =

@@ -62,6 +62,12 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
         clearCandidate.run();
     }
 
+    function verifyBaseline(state) {
+        if (sha256(state.baseline) !== baselineSha256) {
+            throw new Error('The stored Startup baseline differs from the trusted pin.');
+        }
+    }
+
     function transaction(action) {
         db.exec('BEGIN IMMEDIATE');
         try {
@@ -105,7 +111,15 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
                     withdrawAndClear();
                     return { trialStarted: false, reason: 'unconfirmed-boot-restored' };
                 }
-                if (state.phase === 'confirmed') return { trialStarted: false, reason: 'confirmed-release' };
+                if (state.phase === 'confirmed') {
+                    if (state.candidate instanceof Uint8Array && sha256(state.candidate) === state.candidate_digest) {
+                        return { trialStarted: false, reason: 'confirmed-release' };
+                    }
+                    verifyBaseline(state);
+                    clearCandidate.run();
+                    return { trialStarted: false, reason: 'confirmed-package-mismatch',
+                        baselineRestored: true, confirmedSequence: state.confirmed_sequence };
+                }
                 if (state.phase !== 'staged') return { trialStarted: false, reason: 'no-staged-trial' };
                 const decision = check({
                     metadata: Buffer.from(state.metadata),
@@ -155,9 +169,7 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
 
         restoreBaseline() {
             return transaction((state) => {
-                if (sha256(state.baseline) !== baselineSha256) {
-                    throw new Error('The stored Startup baseline differs from the trusted pin.');
-                }
+                verifyBaseline(state);
                 if (state.phase === 'booting') withdrawAndClear();
                 else clearCandidate.run();
                 return { baselineRestored: true, confirmedSequence: state.confirmed_sequence };
@@ -168,9 +180,7 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
             return transaction((state) => {
                 const booting = state.phase === 'booting';
                 if (state.phase !== 'staged' && !booting) return { stagedOfferWithdrawn: false };
-                if (booting && sha256(state.baseline) !== baselineSha256) {
-                    throw new Error('The stored Startup baseline differs from the trusted pin.');
-                }
+                if (booting) verifyBaseline(state);
                 withdrawAndClear();
                 return booting ? { stagedOfferWithdrawn: true, baselineRestored: true } : { stagedOfferWithdrawn: true };
             });
