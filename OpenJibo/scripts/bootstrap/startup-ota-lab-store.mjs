@@ -105,6 +105,7 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
                     withdrawAndClear();
                     return { trialStarted: false, reason: 'unconfirmed-boot-restored' };
                 }
+                if (state.phase === 'confirmed') return { trialStarted: false, reason: 'confirmed-release' };
                 if (state.phase !== 'staged') return { trialStarted: false, reason: 'no-staged-trial' };
                 const decision = check({
                     metadata: Buffer.from(state.metadata),

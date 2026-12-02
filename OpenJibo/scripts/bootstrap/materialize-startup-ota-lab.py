@@ -17,6 +17,10 @@ MEMBERS = {"LICENSE", "index.html", "openjibo-hero.png", "package.json", "startu
 LIMIT = 4 * 1024 * 1024
 
 
+class InstalledStartupMismatch(ValueError):
+    """A published lab release no longer matches its verified package."""
+
+
 def directory(path):
     if path.resolve() != path or not path.is_dir():
         raise ValueError("Expected a detached directory without symlinks")
@@ -55,7 +59,7 @@ def verify_files(release, files):
     if {child.name for child in release.iterdir()} != MEMBERS or any(
         read_regular(release / name) != data for name, data in files.items()
     ):
-        raise ValueError("Installed Startup files differ from the verified package")
+        raise InstalledStartupMismatch("Installed Startup files differ from the verified package")
 
 
 def sync_directory(path):
@@ -125,6 +129,8 @@ def main():
     try:
         receipt = materialize(args.root, args.version, sys.stdin.buffer.read(LIMIT + 1), args.action == "verify")
         print(json.dumps(receipt, sort_keys=True))
+    except InstalledStartupMismatch:
+        parser.exit(3, "Installed Startup files differ from the verified package.\n")
     except (OSError, ValueError, KeyError, TypeError, BadZipFile):
         parser.exit(1, "The detached Startup installation could not be verified.\n")
 

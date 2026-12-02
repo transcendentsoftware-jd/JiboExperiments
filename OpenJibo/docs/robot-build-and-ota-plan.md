@@ -148,6 +148,10 @@ sequence across restart.
 A failed install, unhealthy boot, or interrupted boot also retires that offer
 locally. The detached lab restores the baseline and refuses the same signed
 sequence after restart. A newer signed offer can proceed through a fresh trial.
+If a previously confirmed installation's files differ from its verified
+package at a later boot, the lab selects the pinned baseline and retains the
+confirmed sequence. It preserves the differing files for inspection. A missing
+materializer leaves the recorded selection intact and reports an error.
 The study trial still needs an exact SSM integration point and an attended
 install and recovery run.
 

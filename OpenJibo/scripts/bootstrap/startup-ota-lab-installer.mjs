@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const materializer = fileURLToPath(new URL('./materialize-startup-ota-lab.py', import.meta.url));
+const installedFilesMismatch = 3;
 
 // Run one boot coordinator per detached lab directory. The SQLite store
 // records the attempt before the coordinator publishes the skill files.
@@ -21,6 +22,11 @@ export function startupLabInstaller({ store, root, python = process.platform ===
             try {
                 return { ...boot, installation: materialize('install') };
             } catch (error) {
+                if (boot.reason === 'confirmed-release' && error.status === installedFilesMismatch) {
+                    const restored = store.restoreBaseline();
+                    return { trialStarted: false, reason: 'confirmed-installation-mismatch', ...restored,
+                        installation: materialize('install') };
+                }
                 if (!boot.trialStarted) throw error;
                 store.finishBoot(boot.bootId, false);
                 return { trialStarted: false, reason: 'candidate-install-failed', installation: materialize('install') };
