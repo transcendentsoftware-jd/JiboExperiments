@@ -20,6 +20,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Verify the native preflight against synthetic metadata
+        run: sh OpenJibo/robot/startup-launcher/test-study-native-provisioning-preflight.sh
       - name: Check tools for the synthetic disk image
         shell: bash
         run: |

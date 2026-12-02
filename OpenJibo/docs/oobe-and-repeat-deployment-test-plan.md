@@ -150,6 +150,24 @@ separate offline process fixture establishes why a timed-out command can
 still write after rollback. The study trial requires evidence from its actual
 supervisor and credential consumers before any native credential update.
 
+Use the [read-only preflight](../robot/startup-launcher/study-native-provisioning-preflight.sh)
+from Ubuntu once connected to the study unit's management network. Set
+`study_ssh_target` to the already verified study-only SSH target. From the
+`OpenJibo` directory in the checkout:
+
+```bash
+umask 077
+receipt=$(mktemp "$HOME/openjibo-native-preflight.XXXXXX")
+ssh -T -o StrictHostKeyChecking=yes "$study_ssh_target" 'sh -s' \
+  < robot/startup-launcher/study-native-provisioning-preflight.sh > "$receipt"
+```
+
+The helper observes the boot ID, exact mountpoints, process identities and file
+metadata. It does not determine the active slot or mode value, prove which
+process writes credentials, or stop a service. Check those separately on the
+exact starting firmware. Keep the receipt private and retain it only if SSH
+and the helper exit successfully.
+
 ### HOST-ARM64-01 · Physical hardware
 
 From `OpenJibo` in the trusted source checkout, run
