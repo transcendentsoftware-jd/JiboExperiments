@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -262,6 +262,73 @@ test('installs the verified Startup files and restores the active selection afte
     assert.deepEqual(active(), initial);
     assert.equal(html(), originalHtml);
     assert.equal(readFileSync(sentinel, 'utf8'), 'preserve this file');
+});
+
+test('recovers after the boot process is killed before it can report health', async (t) => {
+    const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
+    const { startupLabInstaller } = await import('../../scripts/bootstrap/startup-ota-lab-installer.mjs');
+    const { candidate, baseline, offer } = buildFixture();
+    const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'openjibo-killed-ota-'));
+    const options = {
+        databasePath: join(root, 'trial.sqlite'), baselinePackage: baseline,
+        baselineSha256: createHash('sha256').update(baseline).digest('hex'),
+        publicKey, profile: 'ssm-3.8.3-int-developer'
+    };
+    const conditions = { optedIn: true, converted: true, nowMs };
+    const signed = request(offer, { packageBytes: candidate });
+    let store = openStartupLabStore(options);
+    t.after(() => {
+        store?.close();
+        rmSync(root, { recursive: true, force: true });
+    });
+    const initial = startupLabInstaller({ store, root, python: process.env.PYTHON }).beginBoot(conditions).installation;
+    assert.equal(store.stage(signed, conditions).accepted, true);
+    store.close();
+    store = null;
+    writeFileSync(join(root, 'baseline.zip'), baseline);
+    writeFileSync(join(root, 'public.pem'), publicKey.export({ type: 'spki', format: 'pem' }));
+
+    const bootstrap = new URL('../../scripts/bootstrap/', import.meta.url);
+    const child = spawn(process.execPath, ['--input-type=module', '--eval', `
+        import { createPublicKey } from 'node:crypto';
+        import { readFileSync } from 'node:fs';
+        import { join } from 'node:path';
+        import { openStartupLabStore } from ${JSON.stringify(new URL('startup-ota-lab-store.mjs', bootstrap).href)};
+        import { startupLabInstaller } from ${JSON.stringify(new URL('startup-ota-lab-installer.mjs', bootstrap).href)};
+        const [root, baselineSha256, now] = process.argv.slice(1);
+        const store = openStartupLabStore({
+            databasePath: join(root, 'trial.sqlite'), baselinePackage: readFileSync(join(root, 'baseline.zip')),
+            baselineSha256, publicKey: createPublicKey(readFileSync(join(root, 'public.pem'))),
+            profile: 'ssm-3.8.3-int-developer'
+        });
+        const installer = startupLabInstaller({ store, root, python: process.env.PYTHON });
+        process.send(installer.beginBoot({ optedIn: true, converted: true, nowMs: Number(now) }));
+        // Wait for the parent without confirming health or closing SQLite.
+        setInterval(() => {}, 60000);
+    `, root, options.baselineSha256, String(nowMs)], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+    const exited = once(child, 'exit');
+    let boot;
+    try {
+        [boot] = await Promise.race([
+            once(child, 'message', { signal: AbortSignal.timeout(15000) }),
+            exited.then(() => { throw new Error('Boot process exited before selecting the candidate.'); })
+        ]);
+        assert.equal(boot.trialStarted, true);
+        assert.equal(JSON.parse(readFileSync(join(root, 'selected.json'), 'utf8')).version, '0.3.1');
+        assert.equal(child.kill('SIGKILL'), true);
+        assert.deepEqual(await exited, [null, 'SIGKILL']);
+    } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        await exited.catch(() => {});
+    }
+
+    store = openStartupLabStore(options);
+    const recovered = startupLabInstaller({ store, root, python: process.env.PYTHON }).beginBoot(conditions);
+    assert.equal(recovered.reason, 'unconfirmed-boot-restored');
+    assert.deepEqual(recovered.installation, initial);
+    assert.deepEqual(JSON.parse(readFileSync(join(root, 'selected.json'), 'utf8')), initial);
+    assert.equal(store.finishBoot(boot.bootId, true).reason, 'boot-observation-mismatch');
+    assert.equal(store.stage(signed, conditions).reason, 'expired-or-stale');
 });
 
 test('restores the baseline when confirmed Startup files drift before a later boot', async (t) => {
