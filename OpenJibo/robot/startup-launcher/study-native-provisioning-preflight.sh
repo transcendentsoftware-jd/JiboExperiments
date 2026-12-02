@@ -73,6 +73,7 @@ process_identity() {
 
 manager=0
 server=0
+electron=0
 unresolved=0
 for path in "$proc"/[0-9]*; do
     pid=${path##*/}
@@ -81,6 +82,7 @@ for path in "$proc"/[0-9]*; do
     case "$name" in
         jibo-system-man|jibo-system-manager) role=system-manager ;;
         jibo-server-ser|jibo-server-service) role=server-service ;;
+        electron) role=electron ;;
         *) continue ;;
     esac
     first=$(process_identity "$pid" "$path") || first=''
@@ -88,7 +90,8 @@ for path in "$proc"/[0-9]*; do
     last=$(process_identity "$pid" "$path") || last=''
     case "$role:$executable" in
         system-manager:/usr/local/bin/jibo-system-manager|system-manager:/bin/jibo-system-manager|\
-        server-service:/usr/local/bin/jibo-server-service|server-service:/bin/jibo-server-service) ;;
+        server-service:/usr/local/bin/jibo-server-service|server-service:/bin/jibo-server-service|\
+        electron:/usr/local/electron/electron|electron:/usr/local/electron-x/electron) ;;
         *) unresolved=$((unresolved+1)); continue ;;
     esac
     if [ -z "$first" ] || [ "${first#* }" != "${last#* }" ]; then
@@ -98,13 +101,20 @@ for path in "$proc"/[0-9]*; do
     IFS=' ' read -r state parent ticks <<EOF
 $last
 EOF
-    printf 'process=%s pid=%s state=%s parentPid=%s startTicks=%s\n' "$role" "$pid" "$state" "$parent" "$ticks"
+    printf 'process=%s pid=%s state=%s parentPid=%s startTicks=%s' "$role" "$pid" "$state" "$parent" "$ticks"
+    if [ "$role" = electron ]; then
+        executable_dir=${executable%/*}
+        printf ' package=%s' "${executable_dir##*/}"
+    fi
+    printf '\n'
     case "$role" in
         system-manager) manager=$((manager+1)) ;;
         server-service) server=$((server+1)) ;;
+        electron) electron=$((electron+1)) ;;
     esac
 done
-printf 'systemManagerMatches=%s\nserverServiceMatches=%s\nunresolvedCandidates=%s\n' "$manager" "$server" "$unresolved"
+printf 'systemManagerMatches=%s\nserverServiceMatches=%s\nelectronMatches=%s\nunresolvedCandidates=%s\n' \
+    "$manager" "$server" "$electron" "$unresolved"
 
 for file in /var/jibo/credentials.json /var/jibo/mode.json \
     /usr/local/etc/jibo-server-service.json /usr/local/etc/jibo-jetstream-service.json

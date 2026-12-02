@@ -178,9 +178,11 @@ directory in the checkout:
 ```
 
 The helper observes the boot ID, exact mountpoints, process identities, file
-metadata and the installed Electron version markers. Verify the running
-Electron executable, active slot, mode and credential writer separately on
-the exact starting firmware. A completed receipt ends with
+metadata, installed Electron version markers and processes whose executable
+matches either packaged Electron binary. The process receipt identifies the
+package and process lineage without reading command lines. Verify the waiting
+and skill window owners, active slot, mode and credential writer separately
+on the exact starting firmware. A completed receipt ends with
 `writerVerified=false`, `credentialsRead=false` and `writesPerformed=false`.
 Keep the receipt private. An incomplete receipt can help diagnose SSH or a
 sampling failure, and cannot close OOBE-02C.

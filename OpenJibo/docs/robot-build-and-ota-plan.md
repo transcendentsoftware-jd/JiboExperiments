@@ -170,9 +170,11 @@ registers the `init-done` IPC handler that shows that window. The skill service
 manager dispatches the developer launch and separately sends the waiting
 window its hide command. The source establishes distinct responsibilities.
 Both retained launch descriptors select the packaged Electron 1.0.1 executable.
-The same image includes a separate 1.4.3 package. Installed version markers,
-running process identities and event timing still need confirmation on the study
-unit. The documented window and rendering APIs match the 1.0.1 source profile.
+The same image includes a separate 1.4.3 package. The read-only study preflight
+can now record the installed version markers and distinguish running processes
+from the two packaged executables. Live process identities, window ownership
+and event timing still need confirmation on the study unit. The documented
+window and rendering APIs match the 1.0.1 source profile.
 
 The original lab fixture supplies both windows to one observer. The lab can
 also combine independent adapter reports. It requires matching attempt IDs,

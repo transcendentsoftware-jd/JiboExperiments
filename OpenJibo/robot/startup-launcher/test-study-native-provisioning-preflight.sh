@@ -6,6 +6,7 @@ trap 'rm -rf -- "$fixture"' EXIT
 proc=$fixture/proc
 root=$fixture/root
 mkdir -p "$proc/sys/kernel/random" "$proc/self" "$proc/42" "$proc/84" "$proc/99" "$proc/100" \
+    "$proc/101" "$proc/102" "$proc/103" \
     "$root/var/jibo" "$root/usr/local/etc" "$root/usr/local/electron" "$root/usr/local/electron-x" "$fixture/bin"
 printf '00000000-0000-0000-0000-000000000000\n' > "$proc/sys/kernel/random/boot_id"
 printf '123.45 0.1\n' > "$proc/uptime"
@@ -33,7 +34,11 @@ make_process 42 jibo-system-man 1 1234 /usr/local/bin/jibo-system-manager
 make_process 84 jibo-server-ser 42 1245 /usr/local/bin/jibo-server-service
 make_process 99 jibo-server-ser 42 1256 /tmp/PRIVATE_EXE
 make_process 100 jibo-server-ser 42 1257 /usr/local/bin/jibo-server-service
+make_process 101 electron 42 1267 /usr/local/electron/electron
+make_process 102 electron 101 1292 /usr/local/electron-x/electron
+make_process 103 electron 101 1293 /tmp/PRIVATE_ELECTRON
 printf 'PRIVATE_ARGUMENT\n' > "$proc/42/cmdline"
+printf 'PRIVATE_ELECTRON_ARGUMENT\n' > "$proc/101/cmdline"
 printf 'PRIVATE_CREDENTIAL\n' > "$root/var/jibo/credentials.json"
 chmod 600 "$root/var/jibo/credentials.json"
 ln -s "$root/var/jibo/credentials.json" "$root/usr/local/etc/jibo-jetstream-service.json"
@@ -53,13 +58,13 @@ esac
 exec "$real_readlink" "$@"
 EOF
 chmod 700 "$fixture/bin/readlink"
-unresolved=2
+unresolved=3
 # Some BusyBox shells resolve their own readlink applet before consulting
 # PATH. The synthetic process-race injection needs an external readlink.
 if [ "$(PATH="$fixture/bin:$PATH" sh -c 'readlink --fixture-probe 2>/dev/null || :')" != fixture-readlink ]; then
     rm -- "$proc/100/comm" "$proc/100/stat" "$proc/100/exe"
     rmdir "$proc/100"
-    unresolved=1
+    unresolved=2
 fi
 PATH="$fixture/bin:$PATH" sh "$here/study-native-provisioning-preflight.sh" --fixture "$proc" "$root" > "$fixture/receipt"
 grep -Fx 'scope=fixture' "$fixture/receipt"
@@ -69,6 +74,9 @@ grep -Fx 'mount=/usr/local device=179:4 access=rw' "$fixture/receipt"
 grep -Fx 'mount=/var exactMatch=unverified' "$fixture/receipt"
 grep -Fx 'process=system-manager pid=42 state=S parentPid=1 startTicks=1234' "$fixture/receipt"
 grep -Fx 'process=server-service pid=84 state=S parentPid=42 startTicks=1245' "$fixture/receipt"
+grep -Fx 'process=electron pid=101 state=S parentPid=42 startTicks=1267 package=electron' "$fixture/receipt"
+grep -Fx 'process=electron pid=102 state=S parentPid=101 startTicks=1292 package=electron-x' "$fixture/receipt"
+grep -Fx 'electronMatches=2' "$fixture/receipt"
 grep -Fx "unresolvedCandidates=$unresolved" "$fixture/receipt"
 grep -F 'file=/var/jibo/credentials.json status=present mode=600' "$fixture/receipt"
 grep -Fx 'file=/usr/local/etc/jibo-jetstream-service.json status=symlink' "$fixture/receipt"
