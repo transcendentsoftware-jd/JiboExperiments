@@ -13,7 +13,9 @@ import sys
 
 
 SCHEMA = "openjibo.self-hosted-backup.v1"
-FILES = {"configuration.env", "runtime-private.json", "state.dump", "memory.dump", "api-data.tar"}
+RUNTIME_FILE = "runtime-private.json"
+RUNTIME_LIMIT = 1024 * 1024
+FILES = {"configuration.env", RUNTIME_FILE, "state.dump", "memory.dump", "api-data.tar"}
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -201,7 +203,7 @@ def capture(args):
                                  "environment": value["Config"]["Env"]} for service, value in before.items()},
         "composeInputs": input_snapshot,
     }
-    (output / "runtime-private.json").write_text(json.dumps(runtime, indent=2) + "\n", encoding="utf-8")
+    (output / RUNTIME_FILE).write_text(json.dumps(runtime, indent=2) + "\n", encoding="utf-8")
     postgres = before["postgres"]["Id"]
     for database, filename in (("openjibo_state", "state.dump"), ("openjibo_memory", "memory.dump")):
         with (output / filename).open("xb") as stream:
@@ -259,18 +261,24 @@ def verify(directory, expected):
     if (not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA
             or not isinstance(manifest.get("files"), dict) or set(manifest["files"]) != FILES):
         raise BackupError("Unexpected backup manifest contract")
-    for name in FILES:
-        record = manifest["files"][name]
-        if (not isinstance(record, dict) or type(record.get("bytes")) is not int or record["bytes"] <= 0
-                or (directory / name).stat().st_size != record["bytes"]
-                or digest(directory / name) != record.get("sha256")):
-            raise BackupError("Backup member checksum or size mismatch")
-    # Recompute from retained effective configuration, including for older v1
-    # backups. A manifest annotation alone cannot establish integration coverage.
-    with (directory / "runtime-private.json").open("rb") as stream:
-        runtime_bytes = stream.read(1048577)
-    if len(runtime_bytes) > 1048576:
+    with (directory / RUNTIME_FILE).open("rb") as stream:
+        runtime_bytes = stream.read(RUNTIME_LIMIT + 1)
+    if len(runtime_bytes) > RUNTIME_LIMIT:
         raise BackupError("Retained runtime configuration exceeds the review limit")
+    for name in sorted(FILES):
+        record = manifest["files"][name]
+        if not isinstance(record, dict) or type(record.get("bytes")) is not int or record["bytes"] <= 0:
+            raise BackupError("Backup member checksum or size mismatch")
+        path = directory / name
+        if name == RUNTIME_FILE:
+            size = len(runtime_bytes)
+            checksum = hashlib.sha256(runtime_bytes).hexdigest()
+        else:
+            size = path.stat().st_size
+            checksum = digest(path) if size == record["bytes"] else None
+        if size != record["bytes"] or checksum != record.get("sha256"):
+            raise BackupError("Backup member checksum or size mismatch")
+    # Derive coverage from the same verified bytes, including for older v1 backups.
     runtime = json.loads(runtime_bytes, object_pairs_hook=unique_object)
     coverage = integration_coverage({"Config": {"Env": runtime["containers"]["api"]["environment"]}})
     if "integrationCoverage" in manifest and manifest["integrationCoverage"] != coverage:

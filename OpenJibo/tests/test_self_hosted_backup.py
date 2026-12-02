@@ -168,6 +168,25 @@ class BackupTests(unittest.TestCase):
         self.assertTrue(report["separateRetentionReviewRequired"])
         self.assertNotIn("private-name", json.dumps(report))
 
+    def test_coverage_uses_the_runtime_snapshot_that_passed_the_manifest_check(self):
+        result = self.capture()
+        runtime_path = self.output / "runtime-private.json"
+        open_file = Path.open
+        runtime_reads = 0
+
+        def tracked_open(path, mode="r", *args, **kwargs):
+            nonlocal runtime_reads
+            if path == runtime_path and mode == "rb":
+                runtime_reads += 1
+                if runtime_reads > 1:
+                    raise AssertionError("Coverage must not reopen verified runtime bytes")
+            return open_file(path, mode, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", tracked_open):
+            report = backup.verify(self.output, result["manifestSha256"])
+        self.assertEqual(runtime_reads, 1)
+        self.assertEqual(report["integrationCoverage"], result["integrationCoverage"])
+
     def test_oversized_retained_configuration_refused(self):
         self.capture()
         runtime_path = self.output / "runtime-private.json"

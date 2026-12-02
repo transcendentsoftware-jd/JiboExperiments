@@ -94,7 +94,8 @@ report `separate-retention-review-required` and
 actual integration file separately before replacing an older API container;
 use the legacy retention procedure below. A successful capture or byte check
 alone does not resolve it. Verification recomputes this observation from the
-retained private environment, including for older v1 backup manifests.
+same private environment bytes that matched the manifest, including for
+older v1 backup manifests.
 
 This is an environment configuration observation, not a file-content test.
 `fileContentsVerified` stays false: image configuration, command-line overrides,
