@@ -168,8 +168,8 @@ class PublicSiteTests(unittest.TestCase):
         page = (ROOT / 'downloads.html').read_text(encoding='utf-8')
         options = page.split('id="setup-options"', 1)[1].split('</section>', 1)[0]
         for link in ('href="#check"', 'windows-portable-runtime-preview-20261103.md',
-                     'platform-setup-guide.md#check-prerequisites-first',
-                     'platform-setup-guide.md#host-and-architecture-matrix',
+                     'platform-setup-guide.md#linux-arm64-setup',
+                     'platform-setup-guide.md#macos-setup',
                      'offline-conversion-review-preview-20261104.md',
                      'https://www.jiborevival.com/', 'https://servers.jiborevival.com/',
                      'https://cloud.openjibo.com/'):
@@ -177,6 +177,9 @@ class PublicSiteTests(unittest.TestCase):
         for limit in ('experimental build from source', 'Signed previews are x86-64.', 'with sample inputs',
                       'Public signup is closed.'):
             self.assertIn(limit, options)
+        guide = (ROOT.parents[1] / 'docs/platform-setup-guide.md').read_text(encoding='utf-8')
+        for heading in ('### Linux ARM64 setup', '### macOS setup'):
+            self.assertIn(heading, guide.splitlines())
 
     def test_guided_commands_keep_fresh_names_and_nondestructive_stop(self):
         page = Page()

@@ -10,7 +10,7 @@ public paid enrollment and complete automatic conversion are still gated.
 | --- | --- | --- |
 | Use managed hosting | [Managed service](https://cloud.openjibo.com), subject to its enrollment status | Your robot and account; the provider operates hosting |
 | Find robot help or another provider | [Jibo Revival Project](https://www.jiborevival.com/) and [community server directory](https://servers.jiborevival.com/) | Follow the selected provider's compatibility and setup instructions |
-| Host on your own computer or server | Host check below, then the [self-hosted runbook](self-hosted-runbook.md) | Runtime, database, secrets, backups, updates and network access |
+| Host on your own computer or server | [Self-hosted setup by platform](#self-hosted-setup-by-platform) | Runtime, database, secrets, backups, updates and network access |
 | Convert or recover a robot | [Conversion and device preparation](#conversion-and-device-preparation) | A separate USB/device procedure, followed by a selected hosting target |
 | Develop the runtime | [Local cloud quickstart](local-cloud-quickstart.md) | Source-built development services |
 
@@ -84,6 +84,55 @@ next action and rerun the check. Neither exit certifies image trust, available
 resources, AVX2, networking, installation, data recovery or conversion.
 Use `--timeout 15` for a slow engine, up to 30 seconds per query. Use `--json`
 for a redacted report that can accompany a support request.
+
+## Self-hosted setup by platform
+
+- **Linux x86-64** — use the [signed preview walkthrough](https://openjibo.com/downloads.html#check)
+  for a fresh local Ubuntu install.
+- **Windows x86-64** — use the [Windows portable preview guide](windows-portable-runtime-preview-20261103.md)
+  with Docker Desktop running Linux containers.
+- **Linux ARM64** — build from source on the [Linux ARM64 setup path](#linux-arm64-setup).
+- **macOS** — follow the [macOS setup paths](#macos-setup) for Intel or Apple Silicon.
+
+### Linux ARM64 setup
+
+Run these steps on the actual Linux ARM64 host. The hosted Ubuntu 24.04
+ARM64 runner passed source startup, repeat startup, separate-volume restore,
+and recorded speech. Physical Raspberry Pi and signed ARM64 downloads remain
+open.
+
+1. Install Docker with Compose v2, start the local engine, and run the
+   [ARM64 host check](#check-prerequisites-first) from `OpenJibo`.
+2. Follow the [portable ARM64 source rehearsal](ffmpeg-audio-candidate.md#native-linux-arm64-source-rehearsal)
+   for the exact tested revision and source build settings. Configure a new
+   installation with the [runbook](self-hosted-runbook.md) and bind the first
+   test to loopback.
+3. Complete the [local verification](self-hosted-runbook.md#6-verify-the-stack)
+   and [separate-volume restore rehearsal](self-hosted-recovery.md#rehearse-recovery-into-a-separate-installation)
+   before using the installation for a robot.
+
+### macOS setup
+
+**Intel Mac:** Docker Desktop's Linux engine and the Bash source launcher
+provide an experimental path. Start Docker Desktop, open the trusted source
+checkout, and check the selected engine from `OpenJibo`:
+
+```bash
+python3 scripts/cloud/inspect-openjibo-host.py --json
+```
+
+Look for `engineOs: linux` and `engineArchitecture: amd64` in the report.
+Then follow the [source runbook](self-hosted-runbook.md#1-prerequisites) in a
+disposable project. Native macOS startup, persistence, and restore still need
+acceptance evidence.
+
+**Apple Silicon:** Docker Desktop and emulation need separate acceptance. For
+a tested host path, run the server setup on a separate Linux host and use the
+Mac to administer it. Follow [Linux ARM64 setup](#linux-arm64-setup) or the
+[signed Ubuntu x86-64 walkthrough](https://openjibo.com/downloads.html#check)
+on that computer. For hosting without a separate computer, check the
+[managed preview](https://cloud.openjibo.com/) and the
+[community server directory](https://servers.jiborevival.com/) for availability.
 
 ## Start self-hosting
 
