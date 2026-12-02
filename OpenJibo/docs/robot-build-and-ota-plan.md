@@ -168,8 +168,11 @@ window its hide command. The source establishes distinct responsibilities.
 It leaves the running process identities, Electron build and timing on the
 study unit to be confirmed.
 
-The current lab fixture supplies both windows to one observer. Before wiring
-the trial to stock SSM, prove the following on the exact starting build:
+The original lab fixture supplies both windows to one observer. The lab can
+also combine independent adapter reports. It requires matching attempt IDs,
+rechecks both observations before confirmation, and uses the same bounded
+rollback when either observation fails. Before wiring the trial to stock SSM,
+prove the following on the exact starting build:
 
 1. The skill-side observation is attached after its window is created and
    before its first navigation. Match the committed Startup document, IPC

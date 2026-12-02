@@ -60,6 +60,29 @@ export function startupLabInstaller({ store, root, python = process.platform ===
     };
 }
 
+// Each adapter reports from its own display owner. Its isCurrent check must
+// revalidate the observed window and document when both reports have arrived.
+export function observeStartupDisplays({ observeSkill, observeWaiting }) {
+    if (typeof observeSkill !== 'function' || typeof observeWaiting !== 'function') {
+        throw new TypeError('Both Startup display observers are required.');
+    }
+    return async (expected, signal) => {
+        const [skill, waiting] = await Promise.all([
+            Promise.resolve().then(() => observeSkill(expected, signal)),
+            Promise.resolve().then(() => observeWaiting(expected, signal))
+        ]);
+        if (signal.aborted || skill?.bootId !== expected.bootId || waiting?.bootId !== expected.bootId ||
+            skill.skillName !== expected.skillName || skill.version !== expected.version ||
+            skill.loadedDirectory !== expected.loadedDirectory || skill.initDone !== true ||
+            skill.rendererVisible !== true || waiting.waitingScreenHidden !== true ||
+            typeof skill.isCurrent !== 'function' || typeof waiting.isCurrent !== 'function' ||
+            skill.isCurrent() !== true || waiting.isCurrent() !== true) {
+            return null;
+        }
+        return { ...expected, initDone: true, rendererVisible: true, waitingScreenHidden: true };
+    };
+}
+
 // observe is a trusted host adapter, not data from the installed renderer.
 export async function runStartupLabBoot({ installer, root, conditions, observe, timeoutMs = 5000 }) {
     if (typeof observe !== 'function' || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
@@ -98,7 +121,10 @@ export async function runStartupLabBoot({ installer, root, conditions, observe, 
         return { ...result, bootVerified: false,
             reason: observation === timeout ? 'health-timeout' : 'health-observation-mismatch' };
     }
-    const result = installer.finishBoot(boot.bootId, true);
-    if (!result.accepted) controller.abort();
-    return { ...result, bootVerified: result.accepted };
+    try {
+        const result = installer.finishBoot(boot.bootId, true);
+        return { ...result, bootVerified: result.accepted };
+    } finally {
+        controller.abort();
+    }
 }

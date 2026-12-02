@@ -432,7 +432,7 @@ test('restores the pinned baseline if the confirmed package in the store is corr
 
 test('commits only after the installed Startup passes the modeled SSM display handshake', async (t) => {
     const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
-    const { runStartupLabBoot, startupLabInstaller } =
+    const { observeStartupDisplays, runStartupLabBoot, startupLabInstaller } =
         await import('../../scripts/bootstrap/startup-ota-lab-installer.mjs');
     const { candidate, baseline, offer } = buildFixture();
     const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'openjibo-startup-ssm-ota-'));
@@ -559,4 +559,58 @@ test('commits only after the installed Startup passes the modeled SSM display ha
     assert.deepEqual(withdrawn, { accepted: false, bootVerified: false, reason: 'boot-observation-mismatch' });
     assert.deepEqual(JSON.parse(readFileSync(join(root, 'selected.json'), 'utf8')), baselineInstall);
     assert.equal(store.stage(next, conditions).reason, 'expired-or-stale');
+
+    const waitingReport = ({ bootId }) => ({
+        bootId, waitingScreenHidden: true, isCurrent: () => true
+    });
+    const skillReport = (expected) => ({
+        ...observeFromManager(expected), isCurrent: () => true
+    });
+    let skillIsCurrent;
+    let missingObserverAborted = false;
+    const splitCases = [
+        {
+            observeSkill: skillReport,
+            observeWaiting: () => waitingReport({ bootId: 'previous-boot' }),
+            reason: 'health-observation-mismatch'
+        },
+        {
+            observeSkill: (expected) => {
+                skillIsCurrent = true;
+                return { ...skillReport(expected), isCurrent: () => skillIsCurrent };
+            },
+            observeWaiting: async (expected) => {
+                await Promise.resolve();
+                skillIsCurrent = false;
+                return waitingReport(expected);
+            },
+            reason: 'health-observation-mismatch'
+        },
+        {
+            observeSkill: skillReport,
+            observeWaiting: (_, signal) => new Promise((resolve) => {
+                signal.addEventListener('abort', () => {
+                    missingObserverAborted = true;
+                    resolve(null);
+                }, { once: true });
+            }),
+            reason: 'health-timeout',
+            timeoutMs: 25
+        }
+    ];
+    for (const { reason, timeoutMs, ...adapters } of splitCases) {
+        const signed = nextOffer();
+        assert.equal(store.stage(signed, conditions).accepted, true);
+        const failed = await runStartupLabBoot({ installer, root, conditions, timeoutMs,
+            observe: observeStartupDisplays(adapters) });
+        assert.equal(failed.reason, reason);
+        assert.equal(failed.bootVerified, false);
+        assert.deepEqual(failed.installation, baselineInstall);
+        assert.equal(store.stage(signed, conditions).reason, 'expired-or-stale');
+    }
+    assert.equal(missingObserverAborted, true);
+    assert.equal(store.stage(nextOffer(), conditions).accepted, true);
+    const splitConfirmed = await runStartupLabBoot({ installer, root, conditions,
+        observe: observeStartupDisplays({ observeSkill: skillReport, observeWaiting: waitingReport }) });
+    assert.deepEqual(splitConfirmed, { accepted: true, confirmedSequence: sequence - 1, bootVerified: true });
 });
