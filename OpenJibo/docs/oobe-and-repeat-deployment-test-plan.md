@@ -41,6 +41,7 @@ layouts/features stop that profile's admission; do not guess GPT labels or mount
 | OOBE-02 | A first provisioning | Owner/loop/robot association, issued credentials/tokens, selected API/Hub/DNS/TLS route, normal-mode transition and speech; exact logs/readback hashes |
 | OOBE-02A | Offline target and recovery binding | An explicit prepared target or recovery reference cannot be replaced at setup or reconnect. A mismatch returns 409 before the device or loop changes. The original preparation still works. |
 | OOBE-02B | Offline interrupted setup and reconnect | Interrupt registration after loop creation. Restart the protocol service against the retained fixture store, prepare again, and finish with the same device, loop, target and recovery reference. The old token is refused. A fresh synthetic connection observation is required for the proof check. |
+| OOBE-02C | Study firmware credential supervision | Identify the live credential writer and consumers, prove that late writes are fenced before rollback, and verify restored credentials from freshly started consumers. |
 | OOBE-03 | A interrupted/retried provisioning | Bounded failure/retry behavior; no duplicate ownership/loop/robot, partial secrets or false completion; retain the incomplete attempt |
 | REPEAT-01 | A same-target deployment repeat | Identity/ownership and calibration preserved, no unintended key rotation or duplicate enrollment; already-matching configuration treated explicitly |
 | REGRESSION-01 | Existing robot | Current voice/socket/game behavior compared with its original baseline; track Word of the Day final blue-ring/no-input sound separately |
@@ -122,6 +123,32 @@ connection evidence, and refusal to swap the prepared endpoint or recovery
 reference. Native credentials and routing on the study firmware are still
 part of OOBE-02. Keep WELCOME-01E and the native provisioning result separate
 from this fixture record.
+
+### OOBE-02C · Native credential writer and consumers
+
+Read-only inspection of the study backup identified the SysV system-manager
+startup script and a separate server-service executable configured under the
+manager. The startup script's stop path sends a process-name-scoped signal.
+The static files do not identify every credential writer or prove that the
+original process and children have exited before a file is restored.
+
+1. On the study unit, record the active slot, mounts and mode. Identify the
+   system-manager and server-service processes by executable, PID, start time
+   and parent. Record the credential file's presence and metadata without
+   capturing credential values or response bodies.
+2. Identify the process that persists a credential update and every process
+   that consumes it. Verify how the supervisor stops or restarts each process,
+   including whether it can restart a writer after a stop. Establish a bounded
+   exit check for the original writer and any surviving child writers.
+3. Qualify the rollback with an interrupted update on isolated state. Require
+   a verified fence before restoring credentials, mode and routing. Then verify
+   the restored file state and fresh consumers after restart. An HTTP success,
+   notification or file hash alone cannot establish what a consumer has loaded.
+
+Keep stock binaries, local process identifiers and trace files private. The
+separate offline process fixture establishes why a timed-out command can
+still write after rollback. The study trial requires evidence from its actual
+supervisor and credential consumers before any native credential update.
 
 ### HOST-ARM64-01 · Physical hardware
 
