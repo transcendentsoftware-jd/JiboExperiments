@@ -133,13 +133,11 @@ case "$(uname -s)/$(uname -m)" in
             exit 1
         fi
         expected_arch=amd64
-        python3 -B scripts/cloud/inspect-openjibo-host.py --json > "$work/host.json"
+        python3 -B scripts/cloud/inspect-openjibo-host.py --native-macos-source --json > "$work/host.json"
         ;;
     Darwin/arm64)
         expected_arch=arm64
-        host_result=0
-        python3 -B scripts/cloud/inspect-openjibo-host.py --json > "$work/host.json" || host_result=$?
-        test "$host_result" = 0 || test "$host_result" = 2
+        python3 -B scripts/cloud/inspect-openjibo-host.py --native-macos-source --json > "$work/host.json"
         ;;
     Linux/aarch64)
         expected_arch=arm64
@@ -156,11 +154,7 @@ with open(sys.argv[1], encoding="utf-8") as stream:
     report = json.load(stream)
 assert report["hostArchitecture"] == report["engineArchitecture"] == sys.argv[2]
 assert report["engineOs"] == "linux"
-for check in report["checks"]:
-    experimental_mac = report["hostOs"] == "macos" and sys.argv[2] == "arm64"
-    if experimental_mac and check == {"name": "preview-architecture", "status": "unvalidated"}:
-        continue  # The generic checker has no macOS ARM64 acceptance claim.
-    assert check["status"] == "ok", check["name"]
+assert report["prerequisitesPassed"] is True
 PY_HOST
 
 export COMPOSE_PROJECT_NAME="openjibo-host-$(openssl rand -hex 6)"

@@ -120,7 +120,7 @@ provide an experimental path. Start Docker Desktop, open the trusted source
 checkout, and check the selected engine from `OpenJibo`:
 
 ```bash
-python3 scripts/cloud/inspect-openjibo-host.py --json
+python3 scripts/cloud/inspect-openjibo-host.py --native-macos-source --json
 ```
 
 Look for `engineOs: linux` and `engineArchitecture: amd64` in the report.
@@ -128,8 +128,11 @@ Then follow the [source runbook](self-hosted-runbook.md#1-prerequisites) in a
 disposable project. Native macOS startup, persistence, and restore still need
 acceptance evidence.
 
-**Apple Silicon:** Docker Desktop and emulation need separate acceptance. For
-a tested host path, run the server setup on a separate Linux host and use the
+**Apple Silicon:** For the physical acceptance rehearsal, run the same
+preflight from a native terminal and look for a Linux ARM64 engine. The
+physical host test plan checks for a translated terminal before starting.
+Docker Desktop startup, persistence, and restore still need physical
+acceptance. For a tested host path, run the server setup on a separate Linux host and use the
 Mac to administer it. Follow [Linux ARM64 setup](#linux-arm64-setup) or the
 [signed Ubuntu x86-64 walkthrough](https://openjibo.com/downloads.html#check)
 on that computer. For hosting without a separate computer, check the

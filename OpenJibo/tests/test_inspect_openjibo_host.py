@@ -76,6 +76,19 @@ class HostChecks(unittest.TestCase):
             self.assertFalse(r['prerequisitesPassed'])
             self.assertNotIn('secret', str(r))
 
+    def test_macos_source_requires_matching_engine_architecture(self):
+        for machine, architecture in [('x86_64', 'amd64'), ('arm64', 'arm64')]:
+            with self.subTest(machine=machine):
+                mode = dict(system='Darwin', machine=machine, native_macos_source=True)
+                report = self.report(**mode, arch=architecture)
+                self.assertTrue(report['prerequisitesPassed'])
+                self.assertFalse(report['installCertified'])
+                self.assertFalse(report['containersStarted'])
+                self.assertFalse(self.report(**mode, arch=architecture, engine='windows')['prerequisitesPassed'])
+                other = 'arm64' if architecture == 'amd64' else 'amd64'
+                self.assertFalse(self.report(**mode, arch=other)['prerequisitesPassed'])
+        self.assertFalse(self.report(native_macos_source=True)['prerequisitesPassed'])
+
     def test_subprocess_is_read_only_bounded_and_never_shell(self):
         with patch.object(HOST.subprocess, 'run', side_effect=subprocess.TimeoutExpired('docker', 3)) as run:
             self.assertEqual(HOST.probe(['docker', 'version'], 3), ('timeout', None))
