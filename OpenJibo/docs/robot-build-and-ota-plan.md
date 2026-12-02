@@ -171,7 +171,10 @@ study unit to be confirmed.
 The original lab fixture supplies both windows to one observer. The lab can
 also combine independent adapter reports. It requires matching attempt IDs,
 rechecks both observations before confirmation, and uses the same bounded
-rollback when either observation fails. Before wiring the trial to stock SSM,
+rollback when either observation fails. The skill-side observer can keep its
+report valid only while the same document and window stay current, allowing a
+reload to invalidate a report that the waiting-side adapter has yet to match.
+Before wiring the trial to stock SSM,
 prove the following on the exact starting build:
 
 1. The skill-side observation is attached after its window is created and

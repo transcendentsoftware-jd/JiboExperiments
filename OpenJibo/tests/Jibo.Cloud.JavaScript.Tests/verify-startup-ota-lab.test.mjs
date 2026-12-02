@@ -460,7 +460,7 @@ test('commits only after the installed Startup passes the modeled SSM display ha
         return { bootId: expected.bootId, ...manager.observeSkill() };
     }
 
-    function observeRenderer(expected, signal, reload = false) {
+    function observeRenderer(expected, signal, { reload = false, skillOnly = false, afterReport } = {}) {
         const ipcMain = new EventEmitter();
         const selectedUrl = pathToFileURL(join(expected.loadedDirectory, 'index.html')).href;
         const contents = Object.assign(new EventEmitter(), {
@@ -482,7 +482,8 @@ test('commits only after the installed Startup passes the modeled SSM display ha
         const waiting = { isVisible: () => manager.display.waiting };
         const skill = { webContents: contents, isVisible: () => manager.windows[0].visible };
         const receipt = new Promise((resolve) => {
-            const cancel = healthObserver.observeStartupHealth({
+            const observer = skillOnly ? healthObserver.observeStartupSkill : healthObserver.observeStartupHealth;
+            const cancel = observer({
                 expected, ipcMain, getWaitingWindow: () => waiting, getSkillWindow: () => skill, timeoutMs: 500,
                 awaitNavigation: true
             }, resolve);
@@ -496,8 +497,11 @@ test('commits only after the installed Startup passes the modeled SSM display ha
         manager.acceptInitDone(manager.openSkillSocket());
         contents.loading = false;
         return receipt.then((observation) => {
-            assert.equal(ipcMain.listenerCount('init-done'), 0);
-            assert.deepEqual(contents.eventNames(), []);
+            if (!skillOnly) {
+                assert.equal(ipcMain.listenerCount('init-done'), 0);
+                assert.deepEqual(contents.eventNames(), []);
+            }
+            if (afterReport) afterReport(contents, observation);
             return observation;
         });
     }
@@ -535,7 +539,7 @@ test('commits only after the installed Startup passes the modeled SSM display ha
     if (process.platform !== 'win32') {
         assert.equal(store.stage(nextOffer(), conditions).accepted, true);
         const reloaded = await runStartupLabBoot({ installer, root, conditions,
-            observe: (expected, signal) => observeRenderer(expected, signal, true) });
+            observe: (expected, signal) => observeRenderer(expected, signal, { reload: true }) });
         assert.equal(reloaded.reason, 'health-observation-mismatch');
         assert.deepEqual(reloaded.installation, baselineInstall);
     }
@@ -567,6 +571,8 @@ test('commits only after the installed Startup passes the modeled SSM display ha
         ...observeFromManager(expected), isCurrent: () => true
     });
     let skillIsCurrent;
+    let releaseWaiting;
+    let reloadInvalidated;
     let missingObserverAborted = false;
     const splitCases = [
         {
@@ -574,7 +580,7 @@ test('commits only after the installed Startup passes the modeled SSM display ha
             observeWaiting: () => waitingReport({ bootId: 'previous-boot' }),
             reason: 'health-observation-mismatch'
         },
-        {
+        process.platform === 'win32' ? {
             observeSkill: (expected) => {
                 skillIsCurrent = true;
                 return { ...skillReport(expected), isCurrent: () => skillIsCurrent };
@@ -584,6 +590,23 @@ test('commits only after the installed Startup passes the modeled SSM display ha
                 skillIsCurrent = false;
                 return waitingReport(expected);
             },
+            reason: 'health-observation-mismatch'
+        } : {
+            observeSkill: (expected, signal) => observeRenderer(expected, signal, {
+                skillOnly: true,
+                afterReport: (contents, observation) => {
+                    const wasCurrent = observation?.isCurrent();
+                    try {
+                        contents.emit('did-start-loading');
+                        reloadInvalidated = wasCurrent === true && observation?.isCurrent() === false;
+                    } finally {
+                        releaseWaiting();
+                    }
+                }
+            }),
+            observeWaiting: (expected) => new Promise((resolve) => {
+                releaseWaiting = () => resolve(waitingReport(expected));
+            }),
             reason: 'health-observation-mismatch'
         },
         {
@@ -609,8 +632,13 @@ test('commits only after the installed Startup passes the modeled SSM display ha
         assert.equal(store.stage(signed, conditions).reason, 'expired-or-stale');
     }
     assert.equal(missingObserverAborted, true);
+    if (process.platform !== 'win32') assert.equal(reloadInvalidated, true);
     assert.equal(store.stage(nextOffer(), conditions).accepted, true);
     const splitConfirmed = await runStartupLabBoot({ installer, root, conditions,
-        observe: observeStartupDisplays({ observeSkill: skillReport, observeWaiting: waitingReport }) });
+        observe: observeStartupDisplays({
+            observeSkill: process.platform === 'win32' ? skillReport :
+                (expected, signal) => observeRenderer(expected, signal, { skillOnly: true }),
+            observeWaiting: waitingReport
+        }) });
     assert.deepEqual(splitConfirmed, { accepted: true, confirmedSequence: sequence - 1, bootVerified: true });
 });

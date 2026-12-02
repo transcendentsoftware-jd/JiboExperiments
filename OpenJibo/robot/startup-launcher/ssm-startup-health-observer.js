@@ -3,7 +3,7 @@
 var posix = require('path').posix;
 // Call from trusted SSM main-process code before or just after the first
 // navigation commits. Pass awaitNavigation for a fresh, unnavigated window.
-function observeStartupHealth(options, callback) {
+function observe(options, callback, skillOnly) {
     var expected = options.expected;
     var directory = expected.loadedDirectory;
     if (typeof directory !== 'string' || directory === '/' || posix.resolve(directory) !== directory ||
@@ -14,10 +14,11 @@ function observeStartupHealth(options, callback) {
         throw new TypeError('Expected one bounded Startup candidate observation');
     }
     var expectedUrl = 'file://' + directory.split('/').map(encodeURIComponent).join('/') + '/index.html';
-    var waiting = options.getWaitingWindow();
+    var waiting = skillOnly ? null : options.getWaitingWindow();
     var candidate = options.getSkillWindow();
     var contents = candidate && candidate.webContents;
     var stopped = false;
+    var reported = false;
     var subscribed = false;
     var acknowledged = false;
     var awaitingCommit = options.awaitNavigation === true;
@@ -34,10 +35,10 @@ function observeStartupHealth(options, callback) {
     };
 
     function currentWindows() {
-        return waiting && candidate && candidate !== waiting && contents &&
-            options.getWaitingWindow() === waiting && options.getSkillWindow() === candidate &&
+        return candidate && contents && options.getSkillWindow() === candidate &&
             candidate.webContents === contents &&
-            !(waiting.isDestroyed && waiting.isDestroyed()) &&
+            (skillOnly || (waiting && candidate !== waiting && options.getWaitingWindow() === waiting &&
+                !(waiting.isDestroyed && waiting.isDestroyed()))) &&
             !(candidate.isDestroyed && candidate.isDestroyed()) &&
             !(contents.isDestroyed && contents.isDestroyed()) && !contents.isCrashed();
     }
@@ -55,7 +56,7 @@ function observeStartupHealth(options, callback) {
     function finish(value) {
         if (stopped) return;
         cancel();
-        callback(value);
+        if (!reported) callback(value);
     }
 
     function invalidate() { finish(null); }
@@ -81,24 +82,42 @@ function observeStartupHealth(options, callback) {
         catch (_) { return false; }
     }
 
+    function isSkillVisible() {
+        return !contents.isLoadingMainFrame() && candidate.isVisible() === true;
+    }
+
+    function isReportCurrent() {
+        try { return !stopped && reported && stillCurrent() && isSkillVisible(); }
+        catch (_) { return false; }
+    }
+
     function sampleVisibility() {
         if (stopped) return;
         if (!stillCurrent()) { invalidate(); return; }
         var visible;
         try {
-            visible = !contents.isLoadingMainFrame() && candidate.isVisible() === true && waiting.isVisible() === false;
+            visible = isSkillVisible() && (skillOnly || waiting.isVisible() === false);
         }
         catch (_) { invalidate(); return; }
         if (visible) {
-            finish({
+            var report = {
                 bootId: expected.bootId,
                 skillName: expected.skillName,
                 version: expected.version,
                 loadedDirectory: directory,
                 initDone: true,
-                rendererVisible: true,
-                waitingScreenHidden: true
-            });
+                rendererVisible: true
+            };
+            if (skillOnly) {
+                // Keep navigation listeners and deadline until the coordinator
+                // finishes so a reload invalidates a report already delivered.
+                reported = true;
+                report.isCurrent = isReportCurrent;
+                callback(report);
+            } else {
+                report.waitingScreenHidden = true;
+                finish(report);
+            }
         } else {
             poll = setTimeout(sampleVisibility, 25);
         }
@@ -123,4 +142,7 @@ function observeStartupHealth(options, callback) {
     return cancel;
 }
 
-module.exports = { observeStartupHealth: observeStartupHealth };
+module.exports = {
+    observeStartupHealth: function (options, callback) { return observe(options, callback, false); },
+    observeStartupSkill: function (options, callback) { return observe(options, callback, true); }
+};

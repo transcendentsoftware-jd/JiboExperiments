@@ -36,8 +36,40 @@ function fixture() {
         waiting.visible = false;
         skill.visible = true;
     }
-    return { ipcMain, contents, observe, show, replace: () => { current = { ...skill }; } };
+    function observeSkill(timeoutMs = 500) {
+        let cancel;
+        const reports = [];
+        const receipt = new Promise((resolve) => {
+            cancel = observer.observeStartupSkill({
+                expected, ipcMain, getSkillWindow: () => current, timeoutMs
+            }, (report) => { reports.push(report); resolve(report); });
+        });
+        return { receipt, cancel, reports };
+    }
+    return { ipcMain, contents, observe, observeSkill, show, showSkill: () => { skill.visible = true; },
+        replace: () => { current = { ...skill }; } };
 }
+
+test('reports the skill independently and invalidates it if the same document reloads', async () => {
+    const runtime = fixture();
+    const { receipt, cancel, reports } = runtime.observeSkill();
+    try {
+        runtime.ipcMain.emit('init-done', { sender: runtime.contents });
+        runtime.showSkill();
+        const report = await receipt;
+        const { isCurrent, ...values } = report;
+        assert.deepEqual(values, { ...expected, initDone: true, rendererVisible: true });
+        assert.equal(isCurrent(), true);
+        runtime.contents.emit('did-start-loading');
+        runtime.contents.emit('did-navigate', {}, runtime.contents.url);
+        assert.equal(isCurrent(), false);
+        assert.equal(reports.length, 1);
+        assert.equal(runtime.ipcMain.listenerCount('init-done'), 0);
+        assert.deepEqual(runtime.contents.eventNames(), []);
+    } finally {
+        cancel();
+    }
+});
 
 test('observes the exact sender and waits for the stock visibility changes', async () => {
     const runtime = fixture();
