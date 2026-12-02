@@ -164,6 +164,14 @@ def identity(containers):
     return result
 
 
+def compose_inputs(files):
+    inputs = []
+    for file in files:
+        regular(file)
+        inputs.append({"filename": file.name, "sha256": digest(file)})
+    return inputs
+
+
 def capture(args):
     if not args.writers_stopped:
         raise BackupError("--writers-stopped is required after stopping application and external writers")
@@ -171,8 +179,8 @@ def capture(args):
     env = Path(args.env_file).resolve(strict=True)
     regular(env)
     files = [Path(p).resolve(strict=True) for p in args.compose_file]
-    for file in files:
-        regular(file)
+    configuration = env.read_bytes()
+    input_snapshot = compose_inputs(files)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", args.project_name):
         raise BackupError("Invalid Compose project name")
     compose = ["docker", "compose", "--project-directory", str(directory), "--project-name", args.project_name,
@@ -182,7 +190,6 @@ def capture(args):
     compose += ["--profile", "self-hosted"]
     before = observe(compose, args.project_name)
     coverage = integration_coverage(before["api"])
-    configuration = env.read_bytes()
     output = Path(args.output).absolute()
     if not output.parent.is_dir():
         raise BackupError("Backup parent must already exist")
@@ -192,7 +199,7 @@ def capture(args):
         "schema": SCHEMA,
         "containers": {service: {"imageId": value["Image"], "imageReference": value["Config"]["Image"],
                                  "environment": value["Config"]["Env"]} for service, value in before.items()},
-        "composeInputs": [{"filename": p.name, "sha256": digest(p)} for p in files],
+        "composeInputs": input_snapshot,
     }
     (output / "runtime-private.json").write_text(json.dumps(runtime, indent=2) + "\n", encoding="utf-8")
     postgres = before["postgres"]["Id"]
@@ -203,7 +210,9 @@ def capture(args):
     with (output / "api-data.tar").open("xb") as stream:
         command(["docker", "cp", before["api"]["Id"] + ":/data/.", "-"], output=stream, timeout=args.timeout)
     after = observe(compose, args.project_name)
-    if identity(before) != identity(after) or env.read_bytes() != configuration:
+    regular(env)
+    if (identity(before) != identity(after) or env.read_bytes() != configuration
+            or compose_inputs(files) != input_snapshot):
         raise BackupError("Container/configuration changed during backup; incomplete output retained")
     for file in FILES:
         if not (output / file).stat().st_size:

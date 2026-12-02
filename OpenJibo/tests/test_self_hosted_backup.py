@@ -1,6 +1,7 @@
 """Portable backup failures must not produce a completion manifest or leak secrets."""
 import argparse
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -54,12 +55,14 @@ class BackupTests(unittest.TestCase):
                                        compose_file=[str(self.compose)], project_name="test",
                                        output=str(self.output), timeout=10, writers_stopped=True)
 
-    def capture(self, after=None, failure=None, before=None):
+    def capture(self, after=None, failure=None, before=None, first_transfer=None):
         self.calls = []
         before = before or containers()
 
         def transfer(args, output=None, timeout=None):
             self.calls.append(args)
+            if len(self.calls) == 1 and first_transfer is not None:
+                first_transfer()
             if failure and failure in args:
                 output.write(b"partial-secret")
                 raise backup.BackupError("Transfer failed")
@@ -89,6 +92,21 @@ class BackupTests(unittest.TestCase):
             self.capture(failure="--dbname=openjibo_memory")
         self.assertTrue(self.output.is_dir())
         self.assertFalse((self.output / "manifest.json").exists())
+
+    def test_compose_overlay_change_leaves_an_incomplete_backup(self):
+        overlay = self.base / "overlay.yml"
+        original = b"services: {}\n"
+        overlay.write_bytes(original)
+        self.args.compose_file.append(str(overlay))
+
+        with self.assertRaisesRegex(backup.BackupError, "changed during backup"):
+            self.capture(first_transfer=lambda: overlay.write_bytes(b"services: []\n"))
+
+        self.assertFalse((self.output / "manifest.json").exists())
+        runtime = json.loads((self.output / "runtime-private.json").read_bytes())
+        self.assertEqual(runtime["composeInputs"][-1], {
+            "filename": "overlay.yml", "sha256": hashlib.sha256(original).hexdigest(),
+        })
 
     def test_legacy_capture_and_verify_flag_separate_integration_retention(self):
         result = self.capture()
