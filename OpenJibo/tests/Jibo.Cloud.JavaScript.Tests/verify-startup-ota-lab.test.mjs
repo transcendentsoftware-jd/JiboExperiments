@@ -119,6 +119,7 @@ test('verifies the actual reproducible candidate and rejects the baseline and a 
 });
 
 test('persists Startup recovery and rejects attempted or confirmed offers across reopen', async (t) => {
+    const { DatabaseSync } = await import('node:sqlite');
     const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
     const { candidate, baseline, offer } = buildFixture();
     const directory = mkdtempSync(join(tmpdir(), 'openjibo-startup-ota-'));
@@ -141,6 +142,18 @@ test('persists Startup recovery and rejects attempted or confirmed offers across
     const launched = store.beginBoot(conditions);
     assert.equal(launched.trialStarted, true);
     assert.deepEqual(store.selectedPackage(), { bytes: candidate, version: '0.3.1' });
+    const fixtureDatabase = new DatabaseSync(options.databasePath);
+    try {
+        const replaceBaseline = fixtureDatabase.prepare('UPDATE startup_lab SET baseline = ? WHERE id = 1');
+        replaceBaseline.run(Buffer.from('damaged offline baseline'));
+        assert.throws(() => store.beginBoot(conditions), /baseline differs from the trusted pin/);
+        assert.throws(() => store.finishBoot(launched.bootId, false), /baseline differs from the trusted pin/);
+        assert.throws(() => store.withdrawStagedOffer(), /baseline differs from the trusted pin/);
+        assert.deepEqual(store.selectedPackage(), { bytes: candidate, version: '0.3.1' });
+        replaceBaseline.run(baseline);
+    } finally {
+        fixtureDatabase.close();
+    }
     store.close();
     store = openStartupLabStore(options);
     assert.equal(store.beginBoot(conditions).reason, 'unconfirmed-boot-restored');

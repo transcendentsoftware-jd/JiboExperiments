@@ -57,7 +57,8 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
 
     // A failed or abandoned boot locally withdraws the offer. Keep the
     // replay floor and baseline selection in the same transaction.
-    function withdrawAndClear() {
+    function withdrawAndClear(state) {
+        verifyBaseline(state);
         withdrawCandidate.run();
         clearCandidate.run();
     }
@@ -108,7 +109,7 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
         beginBoot(conditions) {
             return transaction((state) => {
                 if (state.phase === 'booting') {
-                    withdrawAndClear();
+                    withdrawAndClear(state);
                     return { trialStarted: false, reason: 'unconfirmed-boot-restored' };
                 }
                 if (state.phase === 'confirmed') {
@@ -124,8 +125,7 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
                 if (!(state.metadata instanceof Uint8Array) || !(state.signature instanceof Uint8Array) ||
                     !(state.candidate instanceof Uint8Array) || sha256(state.candidate) !== state.candidate_digest ||
                     !Number.isSafeInteger(state.sequence) || state.sequence < 1) {
-                    verifyBaseline(state);
-                    withdrawAndClear();
+                    withdrawAndClear(state);
                     return { trialStarted: false, reason: 'staged-record-mismatch', baselineRestored: true };
                 }
                 const decision = check({
@@ -149,11 +149,11 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
                     return { accepted: false, reason: 'boot-observation-mismatch' };
                 }
                 if (!healthy) {
-                    withdrawAndClear();
+                    withdrawAndClear(state);
                     return { accepted: true, baselineRestored: true };
                 }
                 if (sha256(state.candidate) !== state.candidate_digest) {
-                    withdrawAndClear();
+                    withdrawAndClear(state);
                     return { accepted: false, baselineRestored: true, reason: 'package-mismatch' };
                 }
                 db.prepare(`
@@ -176,9 +176,12 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
 
         restoreBaseline() {
             return transaction((state) => {
-                verifyBaseline(state);
-                if (state.phase === 'booting') withdrawAndClear();
-                else clearCandidate.run();
+                if (state.phase === 'booting') {
+                    withdrawAndClear(state);
+                } else {
+                    verifyBaseline(state);
+                    clearCandidate.run();
+                }
                 return { baselineRestored: true, confirmedSequence: state.confirmed_sequence };
             });
         },
@@ -187,8 +190,7 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
             return transaction((state) => {
                 const booting = state.phase === 'booting';
                 if (state.phase !== 'staged' && !booting) return { stagedOfferWithdrawn: false };
-                if (booting) verifyBaseline(state);
-                withdrawAndClear();
+                withdrawAndClear(state);
                 return booting ? { stagedOfferWithdrawn: true, baselineRestored: true } : { stagedOfferWithdrawn: true };
             });
         },
