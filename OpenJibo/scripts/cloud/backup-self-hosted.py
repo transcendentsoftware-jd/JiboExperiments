@@ -23,12 +23,18 @@ class BackupError(Exception):
     pass
 
 
-def digest(path):
+def file_record(path):
     result = hashlib.sha256()
+    size = 0
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
+            size += len(block)
             result.update(block)
-    return result.hexdigest()
+    return {"sha256": result.hexdigest(), "bytes": size}
+
+
+def digest(path):
+    return file_record(path)["sha256"]
 
 
 def regular(path):
@@ -192,18 +198,21 @@ def capture(args):
     compose += ["--profile", "self-hosted"]
     before = observe(compose, args.project_name)
     coverage = integration_coverage(before["api"])
-    output = Path(args.output).absolute()
-    if not output.parent.is_dir():
-        raise BackupError("Backup parent must already exist")
-    output.mkdir(mode=0o700)  # exclusive; partial output is retained without a completion manifest
-    (output / "configuration.env").write_bytes(configuration)
     runtime = {
         "schema": SCHEMA,
         "containers": {service: {"imageId": value["Image"], "imageReference": value["Config"]["Image"],
                                  "environment": value["Config"]["Env"]} for service, value in before.items()},
         "composeInputs": input_snapshot,
     }
-    (output / RUNTIME_FILE).write_text(json.dumps(runtime, indent=2) + "\n", encoding="utf-8")
+    runtime_bytes = (json.dumps(runtime, indent=2) + "\n").encode("utf-8")
+    if len(runtime_bytes) > RUNTIME_LIMIT:
+        raise BackupError("Runtime configuration exceeds the backup review limit")
+    output = Path(args.output).absolute()
+    if not output.parent.is_dir():
+        raise BackupError("Backup parent must already exist")
+    output.mkdir(mode=0o700)  # exclusive; partial output is retained without a completion manifest
+    (output / "configuration.env").write_bytes(configuration)
+    (output / RUNTIME_FILE).write_bytes(runtime_bytes)
     postgres = before["postgres"]["Id"]
     for database, filename in (("openjibo_state", "state.dump"), ("openjibo_memory", "memory.dump")):
         with (output / filename).open("xb") as stream:
@@ -216,16 +225,15 @@ def capture(args):
     if (identity(before) != identity(after) or env.read_bytes() != configuration
             or compose_inputs(files) != input_snapshot):
         raise BackupError("Container/configuration changed during backup; incomplete output retained")
-    for file in FILES:
-        if not (output / file).stat().st_size:
-            raise BackupError("Empty backup member; incomplete output retained")
+    records = {name: file_record(output / name) for name in sorted(FILES)}
+    if any(not record["bytes"] for record in records.values()):
+        raise BackupError("Empty backup member; incomplete output retained")
     manifest = {
         "schema": SCHEMA, "createdUtc": datetime.now(timezone.utc).isoformat(),
         "applicationWritersObservedStopped": True, "externalWritersStoppedAcknowledged": True,
         "crossDatabaseAtomicSnapshot": False, "restoreVerified": False,
         "integrationCoverage": coverage,
-        "files": {name: {"sha256": digest(output / name), "bytes": (output / name).stat().st_size}
-                  for name in sorted(FILES)},
+        "files": records,
     }
     with (output / "manifest.json").open("x", encoding="utf-8") as stream:
         stream.write(json.dumps(manifest, indent=2) + "\n")
@@ -271,12 +279,12 @@ def verify(directory, expected):
             raise BackupError("Backup member checksum or size mismatch")
         path = directory / name
         if name == RUNTIME_FILE:
-            size = len(runtime_bytes)
-            checksum = hashlib.sha256(runtime_bytes).hexdigest()
+            observed = {"bytes": len(runtime_bytes), "sha256": hashlib.sha256(runtime_bytes).hexdigest()}
+        elif path.stat().st_size == record["bytes"]:
+            observed = file_record(path)
         else:
-            size = path.stat().st_size
-            checksum = digest(path) if size == record["bytes"] else None
-        if size != record["bytes"] or checksum != record.get("sha256"):
+            observed = None
+        if observed is None or observed["bytes"] != record["bytes"] or observed["sha256"] != record.get("sha256"):
             raise BackupError("Backup member checksum or size mismatch")
     # Derive coverage from the same verified bytes, including for older v1 backups.
     runtime = json.loads(runtime_bytes, object_pairs_hook=unique_object)

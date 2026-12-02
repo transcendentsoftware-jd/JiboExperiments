@@ -93,6 +93,13 @@ class BackupTests(unittest.TestCase):
         self.assertTrue(self.output.is_dir())
         self.assertFalse((self.output / "manifest.json").exists())
 
+    def test_capture_refuses_configuration_too_large_to_verify_before_transfer(self):
+        with mock.patch.object(backup, "RUNTIME_LIMIT", 1), self.assertRaisesRegex(
+                backup.BackupError, "exceeds the backup review limit"):
+            self.capture()
+        self.assertFalse(self.calls)
+        self.assertFalse(self.output.exists())
+
     def test_compose_overlay_change_leaves_an_incomplete_backup(self):
         overlay = self.base / "overlay.yml"
         original = b"services: {}\n"
@@ -253,6 +260,24 @@ class BackupTests(unittest.TestCase):
         manifest.write_text(original.replace('"schema":', '"schema": "duplicate", "schema":', 1))
         with self.assertRaises(backup.BackupError):
             backup.verify(self.output, backup.digest(manifest))
+
+    def test_verify_checks_the_size_of_the_same_stream_it_hashes(self):
+        self.capture()
+        bundle_member = self.output / "state.dump"
+        expanded = bundle_member.read_bytes() + b"extra"
+        manifest = self.output / "manifest.json"
+        data = json.loads(manifest.read_bytes())
+        data["files"]["state.dump"]["sha256"] = hashlib.sha256(expanded).hexdigest()
+        manifest.write_text(json.dumps(data))
+        pin = backup.digest(manifest)
+        open_file = Path.open
+
+        def open_snapshot(path, *args, **kwargs):
+            return io.BytesIO(expanded) if path == bundle_member else open_file(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", new=open_snapshot), self.assertRaisesRegex(
+                backup.BackupError, "member checksum or size mismatch"):
+            backup.verify(self.output, pin)
 
     def test_malformed_manifest_shapes_are_refused(self):
         self.capture()

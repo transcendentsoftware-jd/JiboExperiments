@@ -68,7 +68,9 @@ reuse it as the next output destination. Capture compares the Compose file
 hashes and `.env` bytes before and after the transfers. A change leaves an
 incomplete directory, including when the same containers are still selected.
 Each transfer has a timeout (default
-300 seconds, adjustable with `--timeout`, maximum 3600).
+300 seconds, adjustable with `--timeout`, maximum 3600). Capture checks the
+same 1 MiB runtime configuration limit as offline verification before
+starting any backup transfer.
 
 ## Verify bytes before recovery
 
