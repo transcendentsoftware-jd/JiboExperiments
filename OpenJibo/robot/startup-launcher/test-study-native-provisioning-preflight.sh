@@ -41,6 +41,7 @@ export real_readlink
 cat > "$fixture/bin/readlink" <<'EOF'
 #!/bin/sh
 case "$1" in
+    --fixture-probe) printf 'fixture-readlink\n'; exit 0 ;;
     */100/exe)
         process=${1%/exe}
         sed 's/ 1257 / 2222 /' "$process/stat" > "$process/changed"
@@ -50,13 +51,21 @@ esac
 exec "$real_readlink" "$@"
 EOF
 chmod 700 "$fixture/bin/readlink"
+unresolved=2
+# Some BusyBox shells resolve their own readlink applet before consulting
+# PATH. The synthetic process-race injection needs an external readlink.
+if [ "$(PATH="$fixture/bin:$PATH" sh -c 'readlink --fixture-probe 2>/dev/null || :')" != fixture-readlink ]; then
+    rm -- "$proc/100/comm" "$proc/100/stat" "$proc/100/exe"
+    rmdir "$proc/100"
+    unresolved=1
+fi
 PATH="$fixture/bin:$PATH" sh "$here/study-native-provisioning-preflight.sh" --fixture "$proc" "$root" > "$fixture/receipt"
 grep -Fx 'scope=fixture' "$fixture/receipt"
 grep -Fx 'mount=/usr/local device=179:4 access=rw' "$fixture/receipt"
 grep -Fx 'mount=/var exactMatch=unverified' "$fixture/receipt"
 grep -Fx 'process=system-manager pid=42 state=S parentPid=1 startTicks=1234' "$fixture/receipt"
 grep -Fx 'process=server-service pid=84 state=S parentPid=42 startTicks=1245' "$fixture/receipt"
-grep -Fx 'unresolvedCandidates=2' "$fixture/receipt"
+grep -Fx "unresolvedCandidates=$unresolved" "$fixture/receipt"
 grep -F 'file=/var/jibo/credentials.json status=present mode=600' "$fixture/receipt"
 grep -Fx 'file=/usr/local/etc/jibo-jetstream-service.json status=symlink' "$fixture/receipt"
 grep -Fx 'file=/var/jibo/mode.json status=absent' "$fixture/receipt"
