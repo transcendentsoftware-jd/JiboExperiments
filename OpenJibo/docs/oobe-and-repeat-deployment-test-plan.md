@@ -55,17 +55,28 @@ provider switch, factory reset and recovery are different cases.
 
 ### Next attended session
 
-1. On Ubuntu, run the [detached provisioning rehearsal](#rehearse-provisioning-against-a-verified-backup)
-   against A's verified backup. Use the fresh OOBE profile. The kit supplies
-   synthetic credentials. Leave both robots disconnected and retain the rollback
-   and post-cleanup backup hash receipts.
-2. Carry [WELCOME-01E](#welcome-01e--wi-fi-dropdown) into the next admitted
+Before the session, verify the private rollback and post-cleanup hash receipts
+from the [detached provisioning rehearsal](#rehearse-provisioning-against-a-verified-backup).
+Reuse a passing receipt for the same backup and rehearsal kit. Rerun offline
+when either input changes or the required receipt fields are missing.
+
+1. Carry [WELCOME-01E](#welcome-01e--wi-fi-dropdown) into the next admitted
    Welcome build on A. Verify the dropdown before tapping Connect. Keep the
    rollback result with the archive hash and the touchscreen observations.
-3. Review the detached results before scheduling OOBE-02 on A. For the first
-   provider-neutral provisioning run, record the chosen endpoint, first
-   registration, reconnect and recovery as separate results. Use the rollback
-   plan for the exact build. Keep the existing robot and reserve out of the trial.
+2. After Welcome rollback, confirm the study unit is back at its baseline.
+   For OOBE-02, use the exact build's rollback plan and an isolated endpoint
+   selected for the trial. Keep the existing robot and reserve out of the trial.
+   Record each result independently:
+
+   | Check | Evidence to retain privately |
+   | --- | --- |
+   | First registration | Selected endpoint and build, one device and loop association, issued credential acceptance, observed normal mode and speech |
+   | Reconnect | A fresh connection observation for the same device and loop after disconnect, plus record counts before and after reconnect |
+   | Recovery | Original routing, mode and credential state restored, with the expected stock screen and post-rollback readback |
+
+   Preserve the failing step and its receipt if a check fails. Follow the
+   exact build's rollback plan before retrying. Keep raw credentials and
+   tokens out of the run record.
 
 The earlier study verified Welcome on two boots, manual launch of the image
 skill, and restoration of the Wi-Fi profile and address baseline. Record
@@ -176,7 +187,9 @@ and detached the loop device it opened.
 Record `baselineRestored: true`, `rollbackStarted: true`,
 `unexpectedChanges: false` and `pendingStagedFiles: 0` from the
 `final-status.json` in the private directory the runner prints. Also record
-`sourceBackupHashVerified: true` from `source-backup-status.json`. Keep
+`sourceBackupHashVerified: true` from `source-backup-status.json`. If the
+backup had no loop attachment before the run, verify afterward that
+`sudo losetup -j "$image"` returns no entries. Keep
 `issued.json`, the journal and extracted files private. Firmware credential
 consumption, reconnect, speech, and the touchscreen dropdown check remain
 attended cases.
@@ -195,8 +208,16 @@ directory = Path(sys.argv[1])
 rollback = json.loads((directory / 'final-status.json').read_text(encoding='utf-8'))
 source = json.loads((directory / 'source-backup-status.json').read_text(encoding='utf-8'))
 fields = ('baselineRestored', 'rollbackStarted', 'unexpectedChanges', 'pendingStagedFiles')
-print(json.dumps({**{key: rollback[key] for key in fields},
-                  'sourceBackupHashVerified': source['sourceBackupHashVerified']}, indent=2))
+result = {**{key: rollback[key] for key in fields},
+          'sourceBackupHashVerified': source['sourceBackupHashVerified']}
+print(json.dumps(result, indent=2))
+passed = (result['baselineRestored'] is True
+          and result['rollbackStarted'] is True
+          and result['unexpectedChanges'] is False
+          and type(result['pendingStagedFiles']) is int
+          and result['pendingStagedFiles'] == 0
+          and result['sourceBackupHashVerified'] is True)
+raise SystemExit(0 if passed else 1)
 PY
 ```
 
