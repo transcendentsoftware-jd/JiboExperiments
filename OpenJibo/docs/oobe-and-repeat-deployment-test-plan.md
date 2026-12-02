@@ -162,11 +162,11 @@ ssh -T -o StrictHostKeyChecking=yes "$study_ssh_target" 'sh -s' \
   < robot/startup-launcher/study-native-provisioning-preflight.sh > "$receipt"
 ```
 
-The helper observes the boot ID, exact mountpoints, process identities and file
-metadata. It does not determine the active slot or mode value, prove which
-process writes credentials, or stop a service. Check those separately on the
-exact starting firmware. Keep the receipt private and retain it only if SSH
-and the helper exit successfully.
+The helper observes the boot ID, exact mountpoints, process identities, file
+metadata and the installed Electron version markers. Verify the running
+Electron executable, active slot, mode and credential writer separately on
+the exact starting firmware. Keep the receipt private and retain it only if
+SSH and the helper exit successfully.
 
 ### HOST-ARM64-01 · Physical hardware
 

@@ -6,9 +6,11 @@ trap 'rm -rf -- "$fixture"' EXIT
 proc=$fixture/proc
 root=$fixture/root
 mkdir -p "$proc/sys/kernel/random" "$proc/self" "$proc/42" "$proc/84" "$proc/99" "$proc/100" \
-    "$root/var/jibo" "$root/usr/local/etc" "$fixture/bin"
+    "$root/var/jibo" "$root/usr/local/etc" "$root/usr/local/electron" "$root/usr/local/electron-x" "$fixture/bin"
 printf '00000000-0000-0000-0000-000000000000\n' > "$proc/sys/kernel/random/boot_id"
 printf '123.45 0.1\n' > "$proc/uptime"
+printf 'v1.0.1\n' > "$root/usr/local/electron/version"
+printf 'v1.4.3\nPRIVATE_FAKE_VERSION\n' > "$root/usr/local/electron-x/version"
 cat > "$proc/self/mountinfo" <<'EOF'
 1 0 179:1 / / ro,noatime - ext4 PRIVATE_SOURCE ro
 2 1 179:4 / /usr/local rw,relatime - ext4 PRIVATE_SOURCE rw
@@ -61,6 +63,8 @@ if [ "$(PATH="$fixture/bin:$PATH" sh -c 'readlink --fixture-probe 2>/dev/null ||
 fi
 PATH="$fixture/bin:$PATH" sh "$here/study-native-provisioning-preflight.sh" --fixture "$proc" "$root" > "$fixture/receipt"
 grep -Fx 'scope=fixture' "$fixture/receipt"
+grep -Fx 'electronPackage=electron version=1.0.1' "$fixture/receipt"
+grep -Fx 'electronPackage=electron-x version=unverified' "$fixture/receipt"
 grep -Fx 'mount=/usr/local device=179:4 access=rw' "$fixture/receipt"
 grep -Fx 'mount=/var exactMatch=unverified' "$fixture/receipt"
 grep -Fx 'process=system-manager pid=42 state=S parentPid=1 startTicks=1234' "$fixture/receipt"

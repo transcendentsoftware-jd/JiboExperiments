@@ -22,6 +22,24 @@ uptime=$(awk 'NR==1 && $1 ~ /^[0-9]+\.[0-9]+$/ { print $1 }' "$proc/uptime")
 [ -n "$uptime" ] || exit 2
 printf 'scope=%s\nbootId=%s\nuptimeSeconds=%s\n' "$scope" "$boot_id" "$uptime"
 
+for package in electron electron-x; do
+    version_file=$root/usr/local/$package/version
+    version=unverified
+    if [ -f "$version_file" ] && [ ! -L "$version_file" ]; then
+        size=$(stat -c '%s' "$version_file") || size=0
+        case "$size" in
+            ''|*[!0-9]*) size=0 ;;
+        esac
+        if [ "$size" -ge 5 ] && [ "$size" -le 32 ]; then
+            version=$(awk '
+                NR == 1 && $0 ~ /^v?[0-9]+\.[0-9]+\.[0-9]+$/ { sub(/^v/, ""); candidate = $0 }
+                END { if (NR == 1 && candidate != "") print candidate; else print "unverified" }
+            ' "$version_file") || version=unverified
+        fi
+    fi
+    printf 'electronPackage=%s version=%s\n' "$package" "$version"
+done
+
 # Only fixed paths, device numbers, and the read-only/read-write bit.
 awk '
     $5 == "/" || $5 == "/usr/local" || $5 == "/var" {
