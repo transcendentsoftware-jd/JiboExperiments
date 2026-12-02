@@ -174,6 +174,10 @@ rechecks both observations before confirmation, and uses the same bounded
 rollback when either observation fails. The skill-side observer can keep its
 report valid only while the same document and window stay current, allowing a
 reload to invalidate a report that the waiting-side adapter has yet to match.
+The waiting-side observer starts with the original window visible, requires
+its hide event and checks its visibility again at confirmation. The fixture
+also exercises a waiting window that reappears after its report. These events
+are documented in the [Electron 1.0.1 BrowserWindow API](https://raw.githubusercontent.com/electron/electron/v1.0.1/docs/api/browser-window.md).
 Before wiring the trial to stock SSM,
 prove the following on the exact starting build:
 

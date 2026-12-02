@@ -142,7 +142,65 @@ function observe(options, callback, skillOnly) {
     return cancel;
 }
 
+// Arm in the waiting window's owning process before dispatching the launch.
+function observeStartupWaiting(options, callback) {
+    var bootId = options.expected.bootId;
+    var timeout = options.timeoutMs;
+    if (typeof bootId !== 'string' || !bootId || typeof timeout !== 'number' ||
+        timeout % 1 !== 0 || timeout < 1 || timeout > 30000) {
+        throw new TypeError('Expected one bounded Startup waiting-window observation');
+    }
+    var waiting = options.getWaitingWindow();
+    var stopped = false;
+    var subscribed = false;
+    var reported = false;
+    var deadline;
+
+    function matchesVisibility(visible) {
+        try {
+            return !stopped && waiting && options.getWaitingWindow() === waiting &&
+                !(waiting.isDestroyed && waiting.isDestroyed()) && waiting.isVisible() === visible;
+        } catch (_) { return false; }
+    }
+
+    function cancel() {
+        if (stopped) return;
+        stopped = true;
+        clearTimeout(deadline);
+        if (!subscribed) return;
+        waiting.removeListener('hide', hidden);
+        waiting.removeListener('show', invalidate);
+        waiting.removeListener('closed', invalidate);
+    }
+
+    function invalidate() {
+        if (stopped) return;
+        cancel();
+        if (!reported) callback(null);
+    }
+
+    function hidden() {
+        if (!matchesVisibility(false)) { invalidate(); return; }
+        if (reported) return;
+        reported = true;
+        callback({ bootId: bootId, waitingScreenHidden: true,
+            isCurrent: function () { return matchesVisibility(false) === true; } });
+    }
+
+    if (!matchesVisibility(true)) {
+        invalidate();
+        return cancel;
+    }
+    waiting.on('hide', hidden);
+    waiting.on('show', invalidate);
+    waiting.on('closed', invalidate);
+    subscribed = true;
+    deadline = setTimeout(invalidate, timeout);
+    return cancel;
+}
+
 module.exports = {
     observeStartupHealth: function (options, callback) { return observe(options, callback, false); },
-    observeStartupSkill: function (options, callback) { return observe(options, callback, true); }
+    observeStartupSkill: function (options, callback) { return observe(options, callback, true); },
+    observeStartupWaiting: observeStartupWaiting
 };

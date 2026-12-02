@@ -567,6 +567,21 @@ test('commits only after the installed Startup passes the modeled SSM display ha
     const waitingReport = ({ bootId }) => ({
         bootId, waitingScreenHidden: true, isCurrent: () => true
     });
+    function observeWaitingWindow(expected, signal, reappear = false) {
+        const window = Object.assign(new EventEmitter(), { visible: true, isVisible() { return this.visible; } });
+        return new Promise((resolve) => {
+            const stop = healthObserver.observeStartupWaiting({
+                expected, getWaitingWindow: () => window, timeoutMs: 500
+            }, resolve);
+            signal.addEventListener('abort', stop, { once: true });
+            window.visible = false;
+            window.emit('hide');
+            if (reappear) {
+                window.visible = true;
+                window.emit('show');
+            }
+        });
+    }
     const skillReport = (expected) => ({
         ...observeFromManager(expected), isCurrent: () => true
     });
@@ -578,6 +593,11 @@ test('commits only after the installed Startup passes the modeled SSM display ha
         {
             observeSkill: skillReport,
             observeWaiting: () => waitingReport({ bootId: 'previous-boot' }),
+            reason: 'health-observation-mismatch'
+        },
+        {
+            observeSkill: skillReport,
+            observeWaiting: (expected, signal) => observeWaitingWindow(expected, signal, true),
             reason: 'health-observation-mismatch'
         },
         process.platform === 'win32' ? {
@@ -638,7 +658,7 @@ test('commits only after the installed Startup passes the modeled SSM display ha
         observe: observeStartupDisplays({
             observeSkill: process.platform === 'win32' ? skillReport :
                 (expected, signal) => observeRenderer(expected, signal, { skillOnly: true }),
-            observeWaiting: waitingReport
+            observeWaiting: observeWaitingWindow
         }) });
     assert.deepEqual(splitConfirmed, { accepted: true, confirmedSequence: sequence - 1, bootVerified: true });
 });
