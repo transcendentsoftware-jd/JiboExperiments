@@ -75,8 +75,14 @@ export function observeStartupDisplays({ observeSkill, observeWaiting }) {
             skill.skillName !== expected.skillName || skill.version !== expected.version ||
             skill.loadedDirectory !== expected.loadedDirectory || skill.initDone !== true ||
             skill.rendererVisible !== true || waiting.waitingScreenHidden !== true ||
-            typeof skill.isCurrent !== 'function' || typeof waiting.isCurrent !== 'function' ||
-            skill.isCurrent() !== true || waiting.isCurrent() !== true) {
+            typeof skill.isCurrent !== 'function' || typeof waiting.isCurrent !== 'function') {
+            return null;
+        }
+        const [skillCurrent, waitingCurrent] = await Promise.all([
+            Promise.resolve().then(() => skill.isCurrent(signal)),
+            Promise.resolve().then(() => waiting.isCurrent(signal))
+        ]);
+        if (signal.aborted || skillCurrent !== true || waitingCurrent !== true) {
             return null;
         }
         return { ...expected, initDone: true, rendererVisible: true, waitingScreenHidden: true };

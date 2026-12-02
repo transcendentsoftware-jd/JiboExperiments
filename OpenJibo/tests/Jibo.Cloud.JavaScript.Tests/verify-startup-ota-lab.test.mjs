@@ -589,6 +589,7 @@ test('commits only after the installed Startup passes the modeled SSM display ha
     let releaseWaiting;
     let reloadInvalidated;
     let missingObserverAborted = false;
+    let missingRecheckAborted = false;
     const splitCases = [
         {
             observeSkill: skillReport,
@@ -639,6 +640,20 @@ test('commits only after the installed Startup passes the modeled SSM display ha
             }),
             reason: 'health-timeout',
             timeoutMs: 25
+        },
+        {
+            observeSkill: (expected) => ({
+                ...skillReport(expected),
+                isCurrent: (signal) => new Promise((resolve) => {
+                    signal.addEventListener('abort', () => {
+                        missingRecheckAborted = true;
+                        resolve(false);
+                    }, { once: true });
+                })
+            }),
+            observeWaiting: waitingReport,
+            reason: 'health-timeout',
+            timeoutMs: 25
         }
     ];
     for (const { reason, timeoutMs, ...adapters } of splitCases) {
@@ -652,6 +667,7 @@ test('commits only after the installed Startup passes the modeled SSM display ha
         assert.equal(store.stage(signed, conditions).reason, 'expired-or-stale');
     }
     assert.equal(missingObserverAborted, true);
+    assert.equal(missingRecheckAborted, true);
     if (process.platform !== 'win32') assert.equal(reloadInvalidated, true);
     assert.equal(store.stage(nextOffer(), conditions).accepted, true);
     const splitConfirmed = await runStartupLabBoot({ installer, root, conditions,
@@ -661,4 +677,56 @@ test('commits only after the installed Startup passes the modeled SSM display ha
             observeWaiting: observeWaitingWindow
         }) });
     assert.deepEqual(splitConfirmed, { accepted: true, confirmedSequence: sequence - 1, bootVerified: true });
+
+    function reportFromProcess(role, current, exits) {
+        return async (expected, signal) => {
+            const worker = spawn(process.execPath, ['-e', `
+                const role = ${JSON.stringify(role)};
+                let bootId;
+                process.on('message', (request) => {
+                    if (request.kind === 'report') {
+                        bootId = request.expected.bootId;
+                        process.send(role === 'skill' ?
+                            { ...request.expected, initDone: true, rendererVisible: true } :
+                            { bootId, waitingScreenHidden: true });
+                    } else {
+                        process.send({ bootId, current: request.bootId === bootId && ${current} });
+                    }
+                });
+                process.on('disconnect', () => process.exit(0));
+            `], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+            exits.push(once(worker, 'exit'));
+            signal.addEventListener('abort', () => {
+                if (worker.connected) worker.disconnect();
+            }, { once: true });
+            const ready = once(worker, 'message');
+            worker.send({ kind: 'report', expected });
+            const [report] = await ready;
+            return {
+                ...report,
+                isCurrent: async () => {
+                    if (!worker.connected) return false;
+                    const reply = once(worker, 'message');
+                    worker.send({ kind: 'recheck', bootId: expected.bootId });
+                    const [fresh] = await reply;
+                    return fresh.bootId === expected.bootId && fresh.current === true;
+                }
+            };
+        };
+    }
+
+    installer.restoreBaseline();
+    for (const waitingCurrent of [false, true]) {
+        assert.equal(store.stage(nextOffer(), conditions).accepted, true);
+        const exits = [];
+        const observed = await runStartupLabBoot({ installer, root, conditions,
+            observe: observeStartupDisplays({
+                observeSkill: reportFromProcess('skill', true, exits),
+                observeWaiting: reportFromProcess('waiting', waitingCurrent, exits)
+            }) });
+        assert.equal(observed.bootVerified, waitingCurrent);
+        const stopped = await Promise.all(exits);
+        assert.deepEqual(stopped, [[0, null], [0, null]]);
+        if (!waitingCurrent) assert.deepEqual(observed.installation, baselineInstall);
+    }
 });

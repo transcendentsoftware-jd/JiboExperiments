@@ -174,6 +174,9 @@ rechecks both observations before confirmation, and uses the same bounded
 rollback when either observation fails. The skill-side observer can keep its
 report valid only while the same document and window stay current, allowing a
 reload to invalidate a report that the waiting-side adapter has yet to match.
+The lab accepts asynchronous rechecks within the same boot deadline. Two
+synthetic process owners exercise fresh and stale replies over local IPC.
+The lab also rolls back if either owner's recheck times out.
 The waiting-side observer starts with the original window visible, requires
 its hide event and checks its visibility again at confirmation. The fixture
 also exercises a waiting window that reappears after its report. These events
