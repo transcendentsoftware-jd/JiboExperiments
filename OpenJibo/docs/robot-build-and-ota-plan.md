@@ -140,8 +140,7 @@ It accepts IPC only after the exact candidate document commits and reports
 success after loading, window visibility and the waiting-screen handoff agree.
 A later navigation or reload invalidates the observation and restores the
 baseline in the lab. The [Electron 1.0.1 API reference](https://github.com/electron/electron/blob/v1.0.1/docs/api/web-contents.md)
-documents the navigation and loading events used here. The study unit's exact
-SSM hook and event ordering still need verification against its retained files.
+documents the navigation and loading events modeled here.
 Withdrawing an offer during an unconfirmed trial restores the detached
 baseline selection, prevents late confirmation, and retains the withdrawn
 sequence across restart.
@@ -158,8 +157,35 @@ materializer leaves the recorded selection intact and reports an error.
 If the stored confirmed package fails its checksum, the next boot selects the
 verified baseline and keeps the confirmed sequence. A newer signed offer can
 then start a new trial.
-The study trial still needs an exact SSM integration point and an attended
-install and recovery run.
+### Study SSM 3.8.3 startup boundary
+
+Read-only inspection of the study backup found two Electron entry points.
+`jibo-ssm.js` loads the main process that owns the waiting display.
+`skill-main.js` loads the skill process, which creates its own window and
+registers the `init-done` IPC handler that shows that window. The skill service
+manager dispatches the developer launch and separately sends the waiting
+window its hide command. The source establishes distinct responsibilities.
+It leaves the running process identities, Electron build and timing on the
+study unit to be confirmed.
+
+The current lab fixture supplies both windows to one observer. Before wiring
+the trial to stock SSM, prove the following on the exact starting build:
+
+1. The skill-side observation is attached after its window is created and
+   before its first navigation. Match the committed Startup document, IPC
+   sender, completed load and visible skill window.
+2. The SSM-side observation independently confirms that the original waiting
+   window is hidden. A successful launch response or a show/hide request alone
+   supplies no display observation.
+3. Correlate the two observations to the same boot and launch attempt. Exercise
+   skill reload, one-sided success, missing observations, stale messages from
+   a previous boot and timeout. Verify recovery with the pinned baseline.
+
+The prior automatic Startup 0.3.0 display trial demonstrated launch after the
+waiting screen. The attended OTA install and recovery trial must separately
+verify the health observations before confirming 0.3.1. Keep stock source,
+device paths beyond these entry points, and raw traces with the private
+study evidence.
 
 An official robot release requires build/provenance evidence AND real-device
 OTA/recovery results for its supported matrix. A metadata response, successful
