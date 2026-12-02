@@ -440,7 +440,7 @@ test('recovers from an incomplete staged record or a corrupt staged package acro
     }
 });
 
-test('restores the pinned baseline if the confirmed package in the store is corrupt', async (t) => {
+test('retains the signed confirmed package after offer expiry and rejects a replacement with a matching local digest', async (t) => {
     const { DatabaseSync } = await import('node:sqlite');
     const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
     const { startupLabInstaller } = await import('../../scripts/bootstrap/startup-ota-lab-installer.mjs');
@@ -463,17 +463,19 @@ test('restores the pinned baseline if the confirmed package in the store is corr
     assert.equal(store.stage(signed, conditions).accepted, true);
     const boot = installer.beginBoot(conditions);
     assert.equal(installer.finishBoot(boot.bootId, true).confirmedSequence, 4);
+    assert.equal(installer.beginBoot({ ...conditions, nowMs: offer.expiresAtMs }).reason, 'confirmed-release');
     store.close();
     store = null;
     const fault = new DatabaseSync(options.databasePath);
     try {
-        fault.prepare('UPDATE startup_lab SET candidate = ? WHERE id = 1')
-            .run(Buffer.from('corrupt confirmed package'));
+        fault.prepare('UPDATE startup_lab SET candidate = ?, candidate_digest = ? WHERE id = 1')
+            .run(baseline, options.baselineSha256);
     } finally {
         fault.close();
     }
 
     store = openStartupLabStore(options);
+    assert.throws(() => store.selectedPackage(), /integrity check/);
     installer = startupLabInstaller({ store, root, python: process.env.PYTHON });
     assert.deepEqual(installer.beginBoot(conditions), {
         trialStarted: false, reason: 'confirmed-package-mismatch', baselineRestored: true,

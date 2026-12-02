@@ -161,9 +161,13 @@ package at a later boot, the lab selects the pinned baseline and retains the
 confirmed sequence. A file with an unexpected type or size triggers the same
 recovery. The lab preserves the differing files for inspection. A missing
 materializer leaves the recorded selection intact and reports an error.
-If the stored confirmed package fails its checksum, the next boot selects the
-verified baseline and keeps the confirmed sequence. A newer signed offer can
-then start a new trial.
+The lab keeps the signed offer with the confirmed package. Later boots check
+the signature, target, sequence and package bytes against that offer. Offer
+expiry controls admission to a new trial. It does not remove an already
+confirmed release. If the bytes or signed evidence fail verification, the next
+boot selects the verified baseline and keeps the confirmed sequence. Older
+lab state that discarded the signature also recovers to the baseline. A newer
+signed offer can then start a new trial.
 ### Study SSM 3.8.3 startup boundary
 
 Read-only inspection of the study backup found two Electron entry points.

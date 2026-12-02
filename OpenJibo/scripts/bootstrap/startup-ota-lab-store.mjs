@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { verifyStartupLabOffer } from './verify-startup-ota-lab.mjs';
+import { verifyStartupLabOffer, verifyStoredStartupLabPackage } from './verify-startup-ota-lab.mjs';
 
 const baselineVersion = '0.3.0';
 const candidateVersion = '0.3.1';
@@ -90,6 +90,17 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
         });
     }
 
+    function verifiedCandidate(state) {
+        if (!(state.metadata instanceof Uint8Array) || !(state.signature instanceof Uint8Array) ||
+            !(state.candidate instanceof Uint8Array)) return null;
+        const packageBytes = Buffer.from(state.candidate);
+        const decision = verifyStoredStartupLabPackage({
+            metadata: Buffer.from(state.metadata), signature: Buffer.from(state.signature), packageBytes, publicKey
+        });
+        const sequence = state.phase === 'confirmed' ? state.confirmed_sequence : state.sequence;
+        return decision.accepted && decision.sequence === sequence ? packageBytes : null;
+    }
+
     return {
         stage(offer, conditions) {
             return transaction((state) => {
@@ -113,7 +124,7 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
                     return { trialStarted: false, reason: 'unconfirmed-boot-restored' };
                 }
                 if (state.phase === 'confirmed') {
-                    if (state.candidate instanceof Uint8Array && sha256(state.candidate) === state.candidate_digest) {
+                    if (verifiedCandidate(state)) {
                         return { trialStarted: false, reason: 'confirmed-release' };
                     }
                     verifyBaseline(state);
@@ -152,13 +163,13 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
                     withdrawAndClear(state);
                     return { accepted: true, baselineRestored: true };
                 }
-                if (sha256(state.candidate) !== state.candidate_digest) {
+                if (!verifiedCandidate(state)) {
                     withdrawAndClear(state);
                     return { accepted: false, baselineRestored: true, reason: 'package-mismatch' };
                 }
                 db.prepare(`
                     UPDATE startup_lab SET phase = 'confirmed', confirmed_sequence = sequence,
-                      metadata = NULL, signature = NULL, boot_id = NULL WHERE id = 1
+                      boot_id = NULL WHERE id = 1
                 `).run();
                 return { accepted: true, confirmedSequence: state.sequence };
             });
@@ -167,8 +178,8 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
         selectedPackage() {
             const state = read.get();
             const active = state.phase === 'booting' || state.phase === 'confirmed';
-            const bytes = Buffer.from(active ? state.candidate : state.baseline);
-            if (sha256(bytes) !== (active ? state.candidate_digest : baselineSha256)) {
+            const bytes = active ? verifiedCandidate(state) : Buffer.from(state.baseline);
+            if (!bytes || (!active && sha256(bytes) !== baselineSha256)) {
                 throw new Error('The selected Startup package failed its integrity check.');
             }
             return { version: active ? candidateVersion : baselineVersion, bytes };

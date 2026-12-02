@@ -20,8 +20,25 @@ export function verifyStartupLabOffer({ metadata, signature, packageBytes, publi
         return { accepted: false, reason: 'ineligible' };
 
     if (!Number.isSafeInteger(nowMs) || nowMs < 0 ||
-        !Number.isSafeInteger(confirmedSequence) || confirmedSequence < 0 ||
-        !(publicKey instanceof KeyObject) || publicKey.type !== 'public' ||
+        !Number.isSafeInteger(confirmedSequence) || confirmedSequence < 0)
+        return { accepted: false, reason: 'invalid-trust-input' };
+
+    const artifact = readSignedStartupLabOffer({ metadata, signature, publicKey });
+    if (!artifact.accepted) return artifact;
+    const { offer } = artifact;
+    if (offer.expiresAtMs <= nowMs || offer.sequence <= confirmedSequence)
+        return { accepted: false, reason: 'expired-or-stale' };
+    return verifyStartupLabPackage(offer, packageBytes);
+}
+
+// A confirmed installation keeps its signed byte identity after offer expiry.
+export function verifyStoredStartupLabPackage({ metadata, signature, packageBytes, publicKey }) {
+    const artifact = readSignedStartupLabOffer({ metadata, signature, publicKey });
+    return artifact.accepted ? verifyStartupLabPackage(artifact.offer, packageBytes) : artifact;
+}
+
+function readSignedStartupLabOffer({ metadata, signature, publicKey }) {
+    if (!(publicKey instanceof KeyObject) || publicKey.type !== 'public' ||
         publicKey.asymmetricKeyType !== 'ed25519')
         return { accepted: false, reason: 'invalid-trust-input' };
 
@@ -56,9 +73,10 @@ export function verifyStartupLabOffer({ metadata, signature, packageBytes, publi
         return { accepted: false, reason: 'invalid-metadata' };
     if (Object.entries(target).some(([name, value]) => offer[name] !== value))
         return { accepted: false, reason: 'wrong-target' };
-    if (offer.expiresAtMs <= nowMs || offer.sequence <= confirmedSequence)
-        return { accepted: false, reason: 'expired-or-stale' };
+    return { accepted: true, offer };
+}
 
+function verifyStartupLabPackage(offer, packageBytes) {
     if (!Buffer.isBuffer(packageBytes) || packageBytes.length !== offer.sizeBytes ||
         createHash('sha256').update(packageBytes).digest('hex') !== offer.sha256)
         return { accepted: false, reason: 'package-mismatch' };
