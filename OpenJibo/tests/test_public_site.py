@@ -211,6 +211,9 @@ class PublicSiteTests(unittest.TestCase):
         home = (ROOT / 'index.html').read_text(encoding='utf-8')
         self.assertIn('href="downloads.html#setup-options"', home)
         self.assertNotIn('public DNS setup is still pending', home)
+        hosting = home.split('id="hosting"', 1)[1].split('</section>', 1)[0]
+        self.assertIn('href="https://cloud.openjibo.com/"', hosting)
+        self.assertIn('href="https://servers.jiborevival.com/"', hosting)
         page = (ROOT / 'downloads.html').read_text(encoding='utf-8')
         options = page.split('id="setup-options"', 1)[1].split('</section>', 1)[0]
         for link in ('href="#check"', 'windows-portable-runtime-preview-20261103.md',
