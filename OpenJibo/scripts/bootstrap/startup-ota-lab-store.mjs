@@ -51,7 +51,7 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
           metadata = NULL, signature = NULL, sequence = NULL, boot_id = NULL WHERE id = 1
     `);
     const withdrawCandidate = db.prepare(`
-        UPDATE startup_lab SET withdrawn_sequence = MAX(withdrawn_sequence, sequence)
+        UPDATE startup_lab SET withdrawn_sequence = MAX(withdrawn_sequence, COALESCE(sequence, 0))
         WHERE id = 1
     `);
 
@@ -121,6 +121,13 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
                         baselineRestored: true, confirmedSequence: state.confirmed_sequence };
                 }
                 if (state.phase !== 'staged') return { trialStarted: false, reason: 'no-staged-trial' };
+                if (!(state.metadata instanceof Uint8Array) || !(state.signature instanceof Uint8Array) ||
+                    !(state.candidate instanceof Uint8Array) || sha256(state.candidate) !== state.candidate_digest ||
+                    !Number.isSafeInteger(state.sequence) || state.sequence < 1) {
+                    verifyBaseline(state);
+                    withdrawAndClear();
+                    return { trialStarted: false, reason: 'staged-record-mismatch', baselineRestored: true };
+                }
                 const decision = check({
                     metadata: Buffer.from(state.metadata),
                     signature: Buffer.from(state.signature),

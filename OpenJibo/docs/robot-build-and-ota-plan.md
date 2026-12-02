@@ -150,6 +150,9 @@ sequence after restart. A newer signed offer can proceed through a fresh trial.
 The interruption test also terminates a separate boot process after it selects
 the candidate and before it reports health. Reopening the same store restores
 the baseline and refuses the stale boot ID and offer.
+An incomplete staged record or a staged package with a mismatched checksum
+also restores the pinned baseline before launch. The recorded sequence stays
+retired across restart, and a newer signed offer can be staged.
 If a previously confirmed installation's files differ from its verified
 package at a later boot, the lab selects the pinned baseline and retains the
 confirmed sequence. It preserves the differing files for inspection. A missing

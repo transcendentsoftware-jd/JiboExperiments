@@ -376,6 +376,56 @@ test('restores the baseline when confirmed Startup files drift before a later bo
     assert.equal(store.stage(signed, conditions).reason, 'expired-or-stale');
 });
 
+test('recovers from an incomplete staged record or a corrupt staged package across restart', async (t) => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
+    const { startupLabInstaller } = await import('../../scripts/bootstrap/startup-ota-lab-installer.mjs');
+    const { candidate, baseline, offer } = buildFixture();
+    for (const [label, change] of [
+        ['missing metadata', 'metadata = NULL'],
+        ['corrupt package', "candidate = X'616263'"],
+    ]) {
+        await t.test(label, (fixture) => {
+            const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'openjibo-staged-recovery-'));
+            const options = {
+                databasePath: join(root, 'trial.sqlite'), baselinePackage: baseline,
+                baselineSha256: createHash('sha256').update(baseline).digest('hex'),
+                publicKey, profile: 'ssm-3.8.3-int-developer'
+            };
+            const conditions = { optedIn: true, converted: true, nowMs };
+            const signed = (sequence) => request({ ...offer, sequence }, { packageBytes: candidate });
+            let store = openStartupLabStore(options);
+            fixture.after(() => {
+                store?.close();
+                rmSync(root, { recursive: true, force: true });
+            });
+            assert.equal(store.stage(signed(3), conditions).accepted, true);
+            store.close();
+            store = null;
+            const fault = new DatabaseSync(options.databasePath);
+            try {
+                fault.exec(`UPDATE startup_lab SET ${change} WHERE id = 1`);
+            } finally {
+                fault.close();
+            }
+
+            store = openStartupLabStore(options);
+            const installer = startupLabInstaller({ store, root, python: process.env.PYTHON });
+            const boot = installer.beginBoot(conditions);
+            assert.equal(boot.trialStarted, false);
+            assert.equal(boot.baselineRestored, true);
+            assert.equal(boot.reason, 'staged-record-mismatch');
+            assert.equal(boot.installation.version, '0.3.0');
+            assert.deepEqual(JSON.parse(readFileSync(join(root, 'selected.json'), 'utf8')), boot.installation);
+            store.close();
+            store = openStartupLabStore(options);
+            assert.equal(store.stage(signed(3), conditions).reason, 'expired-or-stale');
+            assert.equal(store.stage(signed(4), conditions).accepted, true);
+            assert.equal(store.beginBoot(conditions).trialStarted, true);
+        });
+    }
+});
+
 test('restores the pinned baseline if the confirmed package in the store is corrupt', async (t) => {
     const { DatabaseSync } = await import('node:sqlite');
     const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
