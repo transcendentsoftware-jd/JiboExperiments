@@ -103,13 +103,26 @@ jobs:
           marker=/data/arm64-rehearsal.txt
           source_image=$(jq -er .localImageId "$evidence/result.json")
 
+          backup_result() {
+            local result
+            if result=$(python3 -B scripts/cloud/backup-self-hosted.py "$@"); then
+              printf '%s\n' "$result"
+              return
+            fi
+            # Expose only the backup helper's bounded, redacted diagnostic.
+            jq -Rrs '((try fromjson catch null) | objects | select(.ok == false) | .error
+              | strings | select(test("^[A-Za-z0-9 /;._-]{1,180}$")))
+              // "Backup helper failed without a safe diagnostic."' <<< "$result" >&2
+            return 1
+          }
+
           docker compose exec -T api sh -ec 'printf %s arm64-source-volume > /data/arm64-rehearsal.txt'
           docker compose stop --timeout 45 api migrate
-          captured=$(python3 -B scripts/cloud/backup-self-hosted.py capture --directory . \
+          captured=$(backup_result capture --directory . \
             --project-name "$COMPOSE_PROJECT_NAME" --env-file .env --compose-file docker-compose.yml \
             --compose-file "$overlay" --writers-stopped --output "$backup")
           manifest=$(jq -er 'select(.backupCompleted) | .manifestSha256' <<< "$captured")
-          python3 -B scripts/cloud/backup-self-hosted.py verify --backup "$backup" \
+          backup_result verify --backup "$backup" \
             --expected-manifest-sha256 "$manifest" | jq -e '.backupBytesVerified == true' >/dev/null
 
           mkdir "$target"
