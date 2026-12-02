@@ -155,7 +155,8 @@ also restores the pinned baseline before launch. The recorded sequence stays
 retired across restart, and a newer signed offer can be staged.
 If a previously confirmed installation's files differ from its verified
 package at a later boot, the lab selects the pinned baseline and retains the
-confirmed sequence. It preserves the differing files for inspection. A missing
+confirmed sequence. A file with an unexpected type or size triggers the same
+recovery. The lab preserves the differing files for inspection. A missing
 materializer leaves the recorded selection intact and reports an error.
 If the stored confirmed package fails its checksum, the next boot selects the
 verified baseline and keeps the confirmed sequence. A newer signed offer can

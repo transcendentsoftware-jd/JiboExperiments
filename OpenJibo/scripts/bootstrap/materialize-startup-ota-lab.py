@@ -56,9 +56,13 @@ def inspect_package(data, version):
 
 def verify_files(release, files):
     directory(release)
-    if {child.name for child in release.iterdir()} != MEMBERS or any(
-        read_regular(release / name) != data for name, data in files.items()
-    ):
+    try:
+        matches = {child.name for child in release.iterdir()} == MEMBERS and all(
+            read_regular(release / name) == data for name, data in files.items()
+        )
+    except ValueError as error:
+        raise InstalledStartupMismatch("Installed Startup file has an unexpected type or size") from error
+    if not matches:
         raise InstalledStartupMismatch("Installed Startup files differ from the verified package")
 
 

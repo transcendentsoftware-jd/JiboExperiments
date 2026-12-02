@@ -360,7 +360,8 @@ test('restores the baseline when confirmed Startup files drift before a later bo
     assert.equal(store.selectedPackage().version, '0.3.1');
 
     const suspectFile = join(root, boot.installation.relativeDirectory, 'index.html');
-    writeFileSync(suspectFile, 'changed confirmed fixture');
+    const damaged = Buffer.alloc(4 * 1024 * 1024 + 1, 0x41);
+    writeFileSync(suspectFile, damaged);
     store.close();
     store = openStartupLabStore(options);
     installer = startupLabInstaller({ store, root, python: process.env.PYTHON });
@@ -369,7 +370,7 @@ test('restores the baseline when confirmed Startup files drift before a later bo
         confirmedSequence: 4, installation: initial
     });
     assert.deepEqual(JSON.parse(readFileSync(join(root, 'selected.json'), 'utf8')), initial);
-    assert.equal(readFileSync(suspectFile, 'utf8'), 'changed confirmed fixture');
+    assert.deepEqual(readFileSync(suspectFile), damaged);
     store.close();
     store = openStartupLabStore(options);
     assert.equal(store.selectedPackage().version, '0.3.0');
