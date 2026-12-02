@@ -63,9 +63,13 @@ when either input changes or the required receipt fields are missing.
 1. Carry [WELCOME-01E](#welcome-01e--wi-fi-dropdown) into the next admitted
    Welcome build on A. Verify the dropdown before tapping Connect. Keep the
    rollback result with the archive hash and the touchscreen observations.
+   Run the archive's offline `check` before connecting Ubuntu to the robot.
 2. After Welcome rollback, confirm the study unit is back at its baseline.
    For OOBE-02, use the exact build's rollback plan and an isolated endpoint
    selected for the trial. Keep the existing robot and reserve out of the trial.
+   The detached helper has verified credential, routing, and mode restoration
+   on a file copy. Native provisioning still needs a versioned helper that can
+   restore those files or their expected absence and verify the result.
    Record each result independently:
 
    | Check | Evidence to retain privately |
@@ -103,6 +107,21 @@ The offline 0.2.6 preview showed 24-pixel computed option and control text
 and a 60-pixel closed control at 640 × 288 and 800 × 480. Selecting a long
 name cleared and masked the previous passphrase without starting a join.
 The native Jibo popup row height and fingertip accuracy remain open.
+
+### OOBE-02B · Offline setup, reconnect, and recovery
+
+From `OpenJibo` in the neutral runtime checkout, run the protocol fixture:
+
+```bash
+dotnet test tests/Jibo.Cloud.Tests --filter 'FullyQualifiedName~OobeProvisioningRetryTests|FullyQualifiedName~OnboardingReplaySmokeTests'
+```
+
+At revision `619ccdc`, all 13 cases passed. The suite verified interrupted
+registration, recovery against the same retained fixture store, fresh
+connection evidence, and refusal to swap the prepared endpoint or recovery
+reference. Native credentials and routing on the study firmware are still
+part of OOBE-02. Keep WELCOME-01E and the native provisioning result separate
+from this fixture record.
 
 ### HOST-ARM64-01 · Physical hardware
 
