@@ -66,8 +66,11 @@ when either input changes or the required receipt fields are missing.
    rollback result with the archive hash and the touchscreen observations.
    Run the archive's offline `check` before connecting Ubuntu to the robot.
 2. After Welcome rollback, confirm the study unit is back at its baseline.
-   For OOBE-02, use the exact build's rollback plan and an isolated endpoint
-   selected for the trial. Keep the existing robot and reserve out of the trial.
+   Collect the read-only [OOBE-02C preflight](#oobe-02c--native-credential-writer-and-consumers)
+   while Ubuntu can still reach the study unit. Keep the existing robot and
+   reserve out of the trial.
+3. For the native OOBE-02 trial, use the exact build's rollback plan and an
+   isolated endpoint selected for the trial.
    The detached helper has verified credential, routing, and mode restoration
    on a file copy. Native provisioning still needs a versioned helper that can
    restore those files or their expected absence and verify the result.
@@ -151,22 +154,36 @@ still write after rollback. The study trial requires evidence from its actual
 supervisor and credential consumers before any native credential update.
 
 Use the [read-only preflight](../robot/startup-launcher/study-native-provisioning-preflight.sh)
-from Ubuntu once connected to the study unit's management network. Set
-`study_ssh_target` to the already verified study-only SSH target. From the
-`OpenJibo` directory in the checkout:
+from Ubuntu Bash once connected to the study unit's management network. Enter
+the already verified study-only SSH target as `user@host`. From the `OpenJibo`
+directory in the checkout:
 
 ```bash
-umask 077
-receipt=$(mktemp "$HOME/openjibo-native-preflight.XXXXXX")
-ssh -T -o StrictHostKeyChecking=yes "$study_ssh_target" 'sh -s' \
-  < robot/startup-launcher/study-native-provisioning-preflight.sh > "$receipt"
+(
+  set -euo pipefail
+  umask 077
+  test -r robot/startup-launcher/study-native-provisioning-preflight.sh
+  read -r -p 'Verified study Jibo SSH target (user@host): ' study_ssh_target
+  [[ $study_ssh_target == ?*@?* && $study_ssh_target != -* ]]
+  receipt=$(mktemp "$HOME/openjibo-native-preflight.XXXXXX")
+  if ssh -T -o StrictHostKeyChecking=yes -o ConnectTimeout=8 \
+    -- "$study_ssh_target" 'sh -s' \
+    < robot/startup-launcher/study-native-provisioning-preflight.sh > "$receipt"; then
+    printf 'Private study preflight receipt: %s\n' "$receipt"
+  else
+    printf 'Preflight failed. Incomplete private receipt: %s\n' "$receipt" >&2
+    exit 1
+  fi
+)
 ```
 
 The helper observes the boot ID, exact mountpoints, process identities, file
 metadata and the installed Electron version markers. Verify the running
 Electron executable, active slot, mode and credential writer separately on
-the exact starting firmware. Keep the receipt private and retain it only if
-SSH and the helper exit successfully.
+the exact starting firmware. A completed receipt ends with
+`writerVerified=false`, `credentialsRead=false` and `writesPerformed=false`.
+Keep the receipt private. An incomplete receipt can help diagnose SSH or a
+sampling failure, and cannot close OOBE-02C.
 
 ### HOST-ARM64-01 · Physical hardware
 
