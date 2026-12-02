@@ -53,6 +53,20 @@ configuration as the control. Do not run a reset just to make a repeat-start tes
 look like OOBE. Server restart, same-target reconfiguration, version update,
 provider switch, factory reset and recovery are different cases.
 
+### Next attended session
+
+1. On Ubuntu, run the [detached provisioning rehearsal](#rehearse-provisioning-against-a-verified-backup)
+   against A's verified backup. Use the fresh OOBE profile. The kit supplies
+   synthetic credentials. Leave both robots disconnected and retain the rollback
+   and post-cleanup backup hash receipts.
+2. Carry [WELCOME-01E](#welcome-01e--wi-fi-dropdown) into the next admitted
+   Welcome build on A. Verify the dropdown before tapping Connect. Keep the
+   rollback result with the archive hash and the touchscreen observations.
+3. Review the detached results before scheduling OOBE-02 on A. For the first
+   provider-neutral provisioning run, record the chosen endpoint, first
+   registration, reconnect and recovery as separate results. Use the rollback
+   plan for the exact build. Keep the existing robot and reserve out of the trial.
+
 The earlier study verified Welcome on two boots, manual launch of the image
 skill, and restoration of the Wi-Fi profile and address baseline. Record
 the larger touch controls and keyboard responsiveness against the exact
@@ -166,6 +180,25 @@ Record `baselineRestored: true`, `rollbackStarted: true`,
 `issued.json`, the journal and extracted files private. Firmware credential
 consumption, reconnect, speech, and the touchscreen dropdown check remain
 attended cases.
+
+To share the outcome, print just those fields. Enter the private directory
+printed by the runner when prompted:
+
+```bash
+read -r -e -p 'Private rehearsal directory: ' receipt_dir
+python3 -B - "$receipt_dir" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+directory = Path(sys.argv[1])
+rollback = json.loads((directory / 'final-status.json').read_text(encoding='utf-8'))
+source = json.loads((directory / 'source-backup-status.json').read_text(encoding='utf-8'))
+fields = ('baselineRestored', 'rollbackStarted', 'unexpectedChanges', 'pendingStagedFiles')
+print(json.dumps({**{key: rollback[key] for key in fields},
+                  'sourceBackupHashVerified': source['sourceBackupHashVerified']}, indent=2))
+PY
+```
 
 ## Current implementation gaps
 
