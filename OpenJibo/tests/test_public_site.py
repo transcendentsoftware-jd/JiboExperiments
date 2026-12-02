@@ -9,8 +9,35 @@ import shutil
 import subprocess
 import unittest
 import xml.etree.ElementTree as ET
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "OpenJibo.Site"
+DOC_URL_PREFIX = "/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/"
+
+
+def plain_markdown_anchors(markdown):
+    """Find simple, unique ATX heading anchors outside fenced examples."""
+    anchors = set()
+    duplicates = set()
+    fence = None
+    for line in markdown.splitlines():
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if marker:
+            delimiter, rest = marker.groups()
+            if fence is None:
+                fence = delimiter
+            elif delimiter.startswith(fence) and not rest.strip():
+                fence = None
+            continue
+        if fence is not None:
+            continue
+        heading = re.fullmatch(r" {0,3}#{1,6} +([A-Za-z0-9][A-Za-z0-9 -]*?) *(?: +#+ *)?", line)
+        if heading:
+            anchor = heading[1].lower().replace(" ", "-")
+            if anchor in anchors:
+                duplicates.add(anchor)
+            anchors.add(anchor)
+    return anchors - duplicates
 
 
 class Page(HTMLParser):
@@ -78,6 +105,25 @@ class PublicSiteTests(unittest.TestCase):
                             other = Page()
                             other.feed(target.read_text(encoding="utf-8"))
                             self.assertIn(anchor, other.ids)
+
+    def test_repository_guide_links_and_sections_exist(self):
+        docs = ROOT.parents[1] / "docs"
+        for path in ROOT.glob("*.html"):
+            page = Page()
+            page.feed(path.read_text(encoding="utf-8"))
+            for link in page.links:
+                url = urlsplit(link)
+                if url.netloc != "github.com" or not url.path.startswith(DOC_URL_PREFIX):
+                    continue
+                with self.subTest(page=path.name, guide=link):
+                    filename = url.path.removeprefix(DOC_URL_PREFIX)
+                    self.assertRegex(filename, r"\A[a-z0-9][a-z0-9-]*\.md\Z")
+                    self.assertEqual(url.scheme, "https")
+                    self.assertFalse(url.query)
+                    guide = docs / filename
+                    self.assertTrue(guide.is_file())
+                    if url.fragment:
+                        self.assertIn(url.fragment, plain_markdown_anchors(guide.read_text(encoding="utf-8")))
 
     def test_downloads_are_targeted_preview(self):
         page = (ROOT / "downloads.html").read_text(encoding="utf-8")
