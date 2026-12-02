@@ -133,9 +133,8 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
                         baselineRestored: true, confirmedSequence: state.confirmed_sequence };
                 }
                 if (state.phase !== 'staged') return { trialStarted: false, reason: 'no-staged-trial' };
-                if (!(state.metadata instanceof Uint8Array) || !(state.signature instanceof Uint8Array) ||
-                    !(state.candidate instanceof Uint8Array) || sha256(state.candidate) !== state.candidate_digest ||
-                    !Number.isSafeInteger(state.sequence) || state.sequence < 1) {
+                if (!(state.candidate instanceof Uint8Array) || sha256(state.candidate) !== state.candidate_digest ||
+                    !verifiedCandidate(state)) {
                     withdrawAndClear(state);
                     return { trialStarted: false, reason: 'staged-record-mismatch', baselineRestored: true };
                 }
@@ -144,9 +143,10 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
                     signature: Buffer.from(state.signature),
                     packageBytes: Buffer.from(state.candidate)
                 }, state, conditions);
-                if (!decision.accepted || decision.sequence !== state.sequence) {
+                if (!decision.accepted) {
+                    verifyBaseline(state);
                     clearCandidate.run();
-                    return { trialStarted: false, reason: decision.reason ?? 'staged-sequence-mismatch' };
+                    return { trialStarted: false, reason: decision.reason };
                 }
                 const bootId = randomUUID();
                 db.prepare("UPDATE startup_lab SET phase = 'booting', boot_id = ? WHERE id = 1").run(bootId);

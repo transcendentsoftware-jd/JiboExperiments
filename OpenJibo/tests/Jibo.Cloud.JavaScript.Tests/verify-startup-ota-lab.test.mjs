@@ -179,6 +179,16 @@ test('persists Startup recovery and rejects attempted or confirmed offers across
 
     const next = signed(6);
     assert.equal(store.stage(next, conditions).accepted, true);
+    const stagedFault = new DatabaseSync(options.databasePath);
+    try {
+        const replaceBaseline = stagedFault.prepare('UPDATE startup_lab SET baseline = ? WHERE id = 1');
+        replaceBaseline.run(Buffer.from('damaged offline baseline'));
+        assert.throws(() => store.beginBoot({ ...conditions, optedIn: false }), /baseline differs from the trusted pin/);
+        assert.equal(stagedFault.prepare('SELECT phase FROM startup_lab WHERE id = 1').get().phase, 'staged');
+        replaceBaseline.run(baseline);
+    } finally {
+        stagedFault.close();
+    }
     assert.equal(store.beginBoot({ ...conditions, nowMs: nowMs + 1000 }).reason, 'expired-or-stale');
     assert.equal(store.stage(next, conditions).accepted, true);
     assert.deepEqual(store.withdrawStagedOffer(), { stagedOfferWithdrawn: true });
@@ -395,9 +405,11 @@ test('recovers from an incomplete staged record or a corrupt staged package acro
     const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
     const { startupLabInstaller } = await import('../../scripts/bootstrap/startup-ota-lab-installer.mjs');
     const { candidate, baseline, offer } = buildFixture();
-    for (const [label, change] of [
+    for (const [label, change, recordedSequence = 3] of [
         ['missing metadata', 'metadata = NULL'],
         ['corrupt package', "candidate = X'616263'"],
+        ['corrupt signature', 'signature = zeroblob(64)'],
+        ['mismatched recorded sequence', 'sequence = 2', 2],
     ]) {
         await t.test(label, (fixture) => {
             const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'openjibo-staged-recovery-'));
@@ -433,7 +445,7 @@ test('recovers from an incomplete staged record or a corrupt staged package acro
             assert.deepEqual(JSON.parse(readFileSync(join(root, 'selected.json'), 'utf8')), boot.installation);
             store.close();
             store = openStartupLabStore(options);
-            assert.equal(store.stage(signed(3), conditions).reason, 'expired-or-stale');
+            assert.equal(store.stage(signed(recordedSequence), conditions).reason, 'expired-or-stale');
             assert.equal(store.stage(signed(4), conditions).accepted, true);
             assert.equal(store.beginBoot(conditions).trialStarted, true);
         });
