@@ -113,6 +113,8 @@ open.
 
 ### macOS setup
 
+If you are qualifying a Mac for self-hosting, follow the [physical host acceptance cases](oobe-and-repeat-deployment-test-plan.md#host-mac-intel-01-and-host-mac-arm64-01--physical-macos).
+
 **Intel Mac:** Docker Desktop's Linux engine and the Bash source launcher
 provide an experimental path. Start Docker Desktop, open the trusted source
 checkout, and check the selected engine from `OpenJibo`:

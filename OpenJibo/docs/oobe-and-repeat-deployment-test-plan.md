@@ -36,6 +36,8 @@ layouts/features stop that profile's admission; do not guess GPT labels or mount
 | HOST-02 | Same server, repeat startup | Same encryption keys, data volumes and selected image; migration ledger and existing ownership/state survive; no duplicate records |
 | HOST-03 | Separate restore rehearsal | Database and matching encryption material restored into a new isolated project; verify state and keep the original intact |
 | HOST-ARM64-01 | Physical Raspberry Pi running 64-bit Linux | Record board, RAM, OS, native Docker engine and exact source revision. Run HOST-01 through HOST-03 and the synthetic socket and local speech probes on the same board. |
+| HOST-MAC-INTEL-01 | Physical Intel Mac | Linux/amd64 Docker engine and image. Run HOST-01 through HOST-03 on this Mac. |
+| HOST-MAC-ARM64-01 | Physical Apple Silicon Mac | Native terminal and Linux/arm64 Docker engine and image. Run HOST-01 through HOST-03. Record any emulated result separately. |
 | OOBE-01 | A initial baseline | Observed installed release, mode, partition/filesystem mapping and device-specific recovery checks; no invented credential region |
 | WELCOME-01 | A local welcome and Wi-Fi | Welcome once per boot across two boots; input at the actual touchscreen size; Cancel after address assignment and before the DHCP handoff; verify return to the Wi-Fi and boot baselines |
 | OOBE-02 | A first provisioning | Owner/loop/robot association, issued credentials/tokens, selected API/Hub/DNS/TLS route, normal-mode transition and speech; exact logs/readback hashes |
@@ -92,6 +94,180 @@ speech commands from the [native workflow](../../.github/workflows/openjibo-spee
 with the test server's loopback port. Verify that the transcript came from
 local Whisper and record the FFmpeg profile. Keep the test server isolated
 from both robots. Hosted ARM64 runner results are a separate record.
+
+### HOST-MAC-INTEL-01 and HOST-MAC-ARM64-01 · Physical macOS
+
+Run Intel and Apple Silicon independently. Record the Mac model, RAM, macOS
+version, shell architecture, Docker Desktop version, selected engine and Linux
+image architecture. On Apple Silicon, use a native terminal and check
+`sysctl -n hw.optional.arm64` and `uname -m`. A translated terminal or an
+amd64 image is an emulation result and does not qualify native ARM64. A
+hosted Linux ARM64 result does not qualify either Mac case.
+
+### Isolated source startup and repeat
+
+Use these Bash commands for the Mac cases and the Raspberry Pi source case.
+Run them from a trusted JiboExperiments Git checkout at the revision selected
+for the test. Open a fresh Bash shell and use a dedicated local Linux Docker
+engine without an existing `openjibo-cloud:self-hosted` image tag. The source
+launcher owns that tag. Leave the robots disconnected from this test stack.
+
+```bash
+set -euo pipefail
+umask 077
+checkout=$(git rev-parse --show-toplevel)
+revision=$(git -C "$checkout" rev-parse HEAD)
+docker info --format '{{.OSType}}/{{.Architecture}}'
+if docker image inspect openjibo-cloud:self-hosted >/dev/null 2>&1; then
+    printf '%s\n' 'Select a dedicated Docker engine for this rehearsal.' >&2
+    exit 1
+fi
+if env | grep -E '^(COMPOSE_|OPENJIBO_|OpenJibo__)' >/dev/null; then
+    printf '%s\n' 'Open a fresh shell without Open Jibo or Compose overrides.' >&2
+    exit 1
+fi
+work=$(mktemp -d "${TMPDIR:-/tmp}/openjibo-host.XXXXXXXX")
+git -C "$checkout" archive "$revision" OpenJibo | tar -xf - -C "$work"
+cd "$work/OpenJibo"
+printf '%s\n' "$revision" > "$work/source-revision.txt"
+case "$(uname -s)/$(uname -m)" in
+    Darwin/x86_64)
+        if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || printf 0)" = 1 ]; then
+            printf '%s\n' 'Open a native Apple Silicon terminal.' >&2
+            exit 1
+        fi
+        expected_arch=amd64
+        python3 -B scripts/cloud/inspect-openjibo-host.py --json > "$work/host.json"
+        ;;
+    Darwin/arm64)
+        expected_arch=arm64
+        host_result=0
+        python3 -B scripts/cloud/inspect-openjibo-host.py --json > "$work/host.json" || host_result=$?
+        test "$host_result" = 0 || test "$host_result" = 2
+        ;;
+    Linux/aarch64)
+        expected_arch=arm64
+        python3 -B scripts/cloud/inspect-openjibo-host.py --native-arm64-source --json > "$work/host.json"
+        ;;
+    *)
+        printf '%s\n' 'Use a physical Mac or a Linux ARM64 test host.' >&2
+        exit 1
+        ;;
+esac
+python3 - "$work/host.json" "$expected_arch" <<'PY_HOST'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    report = json.load(stream)
+assert report["hostArchitecture"] == report["engineArchitecture"] == sys.argv[2]
+assert report["engineOs"] == "linux"
+for check in report["checks"]:
+    experimental_mac = report["hostOs"] == "macos" and sys.argv[2] == "arm64"
+    if experimental_mac and check == {"name": "preview-architecture", "status": "unvalidated"}:
+        continue  # The generic checker has no macOS ARM64 acceptance claim.
+    assert check["status"] == "ok", check["name"]
+PY_HOST
+
+export COMPOSE_PROJECT_NAME="openjibo-host-$(openssl rand -hex 6)"
+export COMPOSE_FILE=docker-compose.yml:scripts/cloud/compose-speech-audio-candidate.yml
+export COMPOSE_PROFILES=self-hosted
+OPENJIBO_POSTGRES_PASSWORD=$(openssl rand -hex 24)
+export OPENJIBO_POSTGRES_PASSWORD
+test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
+test -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
+bash scripts/cloud/initialize-openjibo-compose-env.sh
+docker compose config --format json | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+ports = services["api"]["ports"]
+assert len(ports) == 1
+assert ports[0]["host_ip"] == "127.0.0.1"
+assert str(ports[0]["published"]) == "8080" and ports[0]["target"] == 8080
+assert not services["postgres"].get("ports")
+'
+printf '%s\n' "$COMPOSE_PROJECT_NAME" > "$work/project.txt"
+printf 'Private evidence directory: %s\n' "$work"
+```
+
+Review `host.json` before starting. The selected engine and the intended
+test image should be `linux/amd64` for Intel and `linux/arm64` for Apple
+Silicon and Raspberry Pi. Keep loopback port 8080 free for this test. If the
+Compose check fails, resolve the tooling or configuration issue before
+starting services.
+
+Run the following in the same shell. It records both migration ledgers and
+adds one synthetic marker to each database. It then recreates the containers
+using the same image and volumes and checks that the environment, records,
+and ledgers survived.
+
+```bash
+wait_for_health() {
+    for attempt in {1..50}; do
+        if curl -fsS --max-time 3 http://127.0.0.1:8080/health > /dev/null; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+database() {
+    docker compose exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U openjibo -d "$1" -c "$2"
+}
+ledger() {
+    database "$1" 'SELECT scriptname, checksum, appliedutc FROM openjiboschemamigrations ORDER BY scriptname;'
+}
+image_id() {
+    docker inspect "$(docker compose ps -q api)" --format '{{.Image}}'
+}
+verify_migrator() {
+    test "$(docker inspect "$(docker compose ps -aq migrate)" --format '{{.Image}}/{{.State.ExitCode}}')" = "$1/0"
+}
+
+bash scripts/cloud/invoke-openjibo-self-hosted-stack.sh --run-migration
+wait_for_health
+first_api=$(docker compose ps -q api)
+first_postgres=$(docker compose ps -q postgres)
+first_image=$(image_id)
+verify_migrator "$first_image"
+test "$(docker image inspect "$first_image" --format '{{.Os}}/{{.Architecture}}')" = "linux/$expected_arch"
+docker image inspect "$first_image" --format '{{.Os}}/{{.Architecture}} {{.Id}}' > "$work/image.txt"
+openssl dgst -sha256 .env > "$work/environment-before.sha256"
+for db in openjibo_state openjibo_memory; do
+    ledger "$db" > "$work/$db-before.txt"
+    test -s "$work/$db-before.txt"
+    database "$db" "CREATE TABLE host_rehearsal_marker (value text primary key); INSERT INTO host_rehearsal_marker VALUES ('$db');"
+done
+
+docker compose down
+bash scripts/cloud/invoke-openjibo-self-hosted-stack.sh --run-migration --skip-build
+wait_for_health
+test "$(docker compose ps -q api)" != "$first_api"
+test "$(docker compose ps -q postgres)" != "$first_postgres"
+test "$(image_id)" = "$first_image"
+verify_migrator "$first_image"
+openssl dgst -sha256 .env > "$work/environment-after.sha256"
+cmp "$work/environment-before.sha256" "$work/environment-after.sha256"
+for db in openjibo_state openjibo_memory; do
+    ledger "$db" > "$work/$db-after.txt"
+    cmp "$work/$db-before.txt" "$work/$db-after.txt"
+    test "$(database "$db" 'SELECT value FROM host_rehearsal_marker;')" = "$db"
+done
+printf '%s\n' 'Fresh and repeat startup passed'
+```
+
+Follow the [separate restore procedure](self-hosted-recovery.md#rehearse-recovery-into-a-separate-installation)
+with a second Compose project and loopback port, for example 8081. In the
+restored project, verify the migration ledgers and both synthetic markers.
+Change one synthetic value in the restored project and verify that the
+original retained its value. Record whether the API and both database
+volumes restored and whether the synthetic socket and local speech
+checks passed with fixture-only credentials. If a capability was skipped, record it as pending. Retain only
+redacted results for sharing. For cleanup, pass the project name, project
+directory, environment file and both Compose files explicitly to `docker compose`
+before running `--profile self-hosted down`. Use the values from each project
+and check that the names differ. The original shell exports its project name,
+so changing directories alone can still select the original stack. Both
+projects' volumes remain available for review.
+
 
 ## Rehearse provisioning against a verified backup
 
