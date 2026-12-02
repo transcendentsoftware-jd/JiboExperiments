@@ -5,10 +5,12 @@ var posix = require('path').posix;
 // navigation commits. Pass awaitNavigation for a fresh, unnavigated window.
 function observe(options, callback, skillOnly) {
     var expected = options.expected;
+    var bootId = expected.bootId;
+    var launchId = expected.launchId;
     var directory = expected.loadedDirectory;
     if (typeof directory !== 'string' || directory === '/' || posix.resolve(directory) !== directory ||
         expected.skillName !== 'openjibo-startup' || expected.version !== '0.3.1' ||
-        typeof expected.bootId !== 'string' || !expected.bootId ||
+        typeof bootId !== 'string' || !bootId || typeof launchId !== 'string' || !launchId ||
         typeof options.timeoutMs !== 'number' || options.timeoutMs % 1 !== 0 ||
         options.timeoutMs < 1 || options.timeoutMs > 30000) {
         throw new TypeError('Expected one bounded Startup candidate observation');
@@ -101,7 +103,8 @@ function observe(options, callback, skillOnly) {
         catch (_) { invalidate(); return; }
         if (visible) {
             var report = {
-                bootId: expected.bootId,
+                bootId: bootId,
+                launchId: launchId,
                 skillName: expected.skillName,
                 version: expected.version,
                 loadedDirectory: directory,
@@ -145,8 +148,10 @@ function observe(options, callback, skillOnly) {
 // Arm in the waiting window's owning process before dispatching the launch.
 function observeStartupWaiting(options, callback) {
     var bootId = options.expected.bootId;
+    var launchId = options.expected.launchId;
     var timeout = options.timeoutMs;
-    if (typeof bootId !== 'string' || !bootId || typeof timeout !== 'number' ||
+    if (typeof bootId !== 'string' || !bootId || typeof launchId !== 'string' || !launchId ||
+        typeof timeout !== 'number' ||
         timeout % 1 !== 0 || timeout < 1 || timeout > 30000) {
         throw new TypeError('Expected one bounded Startup waiting-window observation');
     }
@@ -183,7 +188,7 @@ function observeStartupWaiting(options, callback) {
         if (!matchesVisibility(false)) { invalidate(); return; }
         if (reported) return;
         reported = true;
-        callback({ bootId: bootId, waitingScreenHidden: true,
+        callback({ bootId: bootId, launchId: launchId, waitingScreenHidden: true,
             isCurrent: function () { return matchesVisibility(false) === true; } });
     }
 

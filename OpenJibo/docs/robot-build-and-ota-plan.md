@@ -180,7 +180,9 @@ and event timing still need confirmation on the study unit. The documented
 window and rendering APIs match the 1.0.1 source profile.
 
 The original lab fixture supplies both windows to one observer. The lab can
-also combine independent adapter reports. It requires matching attempt IDs,
+also combine independent adapter reports. The coordinator assigns a fresh
+launch ID and requires both owners to report it alongside the boot ID. Each
+observer captures those IDs when it attaches to the attempt. The coordinator
 rechecks both observations before confirmation, and uses the same bounded
 rollback when either observation fails. The skill-side observer can keep its
 report valid only while the same document and window stay current, allowing a
@@ -203,7 +205,7 @@ prove the following on the exact starting build:
    supplies no display observation.
 3. Correlate the two observations to the same boot and launch attempt. Exercise
    skill reload, one-sided success, missing observations, stale messages from
-   a previous boot and timeout. Verify recovery with the pinned baseline.
+   a previous boot or launch and timeout. Verify recovery with the pinned baseline.
 
 The prior automatic Startup 0.3.0 display trial demonstrated launch after the
 waiting screen. The attended OTA install and recovery trial must separately

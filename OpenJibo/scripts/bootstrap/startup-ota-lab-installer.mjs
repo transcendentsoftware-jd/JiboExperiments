@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -71,7 +72,9 @@ export function observeStartupDisplays({ observeSkill, observeWaiting }) {
             Promise.resolve().then(() => observeSkill(expected, signal)),
             Promise.resolve().then(() => observeWaiting(expected, signal))
         ]);
-        if (signal.aborted || skill?.bootId !== expected.bootId || waiting?.bootId !== expected.bootId ||
+        if (signal.aborted || typeof expected.launchId !== 'string' || !expected.launchId ||
+            skill?.bootId !== expected.bootId || waiting?.bootId !== expected.bootId ||
+            skill.launchId !== expected.launchId || waiting.launchId !== expected.launchId ||
             skill.skillName !== expected.skillName || skill.version !== expected.version ||
             skill.loadedDirectory !== expected.loadedDirectory || skill.initDone !== true ||
             skill.rendererVisible !== true || waiting.waitingScreenHidden !== true ||
@@ -99,6 +102,7 @@ export async function runStartupLabBoot({ installer, root, conditions, observe, 
 
     const expected = Object.freeze({
         bootId: boot.bootId,
+        launchId: randomUUID(),
         skillName: 'openjibo-startup',
         version: boot.installation.version,
         loadedDirectory: join(root, boot.installation.relativeDirectory)
@@ -117,7 +121,7 @@ export async function runStartupLabBoot({ installer, root, conditions, observe, 
     } finally {
         clearTimeout(timer);
     }
-    const healthy = observation?.bootId === expected.bootId &&
+    const healthy = observation?.bootId === expected.bootId && observation.launchId === expected.launchId &&
         observation.skillName === expected.skillName && observation.version === expected.version &&
         observation.loadedDirectory === expected.loadedDirectory && observation.initDone === true &&
         observation.rendererVisible === true && observation.waitingScreenHidden === true;

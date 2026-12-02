@@ -521,7 +521,7 @@ test('commits only after the installed Startup passes the modeled SSM display ha
         assert.equal(selectStartup(manager, { startSkill: 'openjibo-startup', singleSkill: true }), true);
         const socket = manager.openSkillSocket();
         if (acknowledge) manager.acceptInitDone(socket);
-        return { bootId: expected.bootId, ...manager.observeSkill() };
+        return { bootId: expected.bootId, launchId: expected.launchId, ...manager.observeSkill() };
     }
 
     function observeRenderer(expected, signal, { reload = false, skillOnly = false, afterReport } = {}) {
@@ -578,7 +578,8 @@ test('commits only after the installed Startup passes the modeled SSM display ha
             cpSync(expected.loadedDirectory, copy, { recursive: true });
             return observeFromManager(expected, { directory: copy });
         },
-        (expected) => ({ ...observeFromManager(expected), bootId: 'previous-boot' })
+        (expected) => ({ ...observeFromManager(expected), bootId: 'previous-boot' }),
+        (expected) => ({ ...observeFromManager(expected), launchId: 'previous-launch' })
     ]) {
         const signed = nextOffer();
         assert.equal(store.stage(signed, conditions).accepted, true);
@@ -628,8 +629,8 @@ test('commits only after the installed Startup passes the modeled SSM display ha
     assert.deepEqual(JSON.parse(readFileSync(join(root, 'selected.json'), 'utf8')), baselineInstall);
     assert.equal(store.stage(next, conditions).reason, 'expired-or-stale');
 
-    const waitingReport = ({ bootId }) => ({
-        bootId, waitingScreenHidden: true, isCurrent: () => true
+    const waitingReport = ({ bootId, launchId }) => ({
+        bootId, launchId, waitingScreenHidden: true, isCurrent: () => true
     });
     function observeWaitingWindow(expected, signal, reappear = false) {
         const window = Object.assign(new EventEmitter(), { visible: true, isVisible() { return this.visible; } });
@@ -657,7 +658,17 @@ test('commits only after the installed Startup passes the modeled SSM display ha
     const splitCases = [
         {
             observeSkill: skillReport,
-            observeWaiting: () => waitingReport({ bootId: 'previous-boot' }),
+            observeWaiting: (expected) => waitingReport({ ...expected, bootId: 'previous-boot' }),
+            reason: 'health-observation-mismatch'
+        },
+        {
+            observeSkill: skillReport,
+            observeWaiting: (expected) => waitingReport({ ...expected, launchId: 'previous-launch' }),
+            reason: 'health-observation-mismatch'
+        },
+        {
+            observeSkill: (expected) => ({ ...skillReport(expected), launchId: 'previous-launch' }),
+            observeWaiting: waitingReport,
             reason: 'health-observation-mismatch'
         },
         {
@@ -747,14 +758,16 @@ test('commits only after the installed Startup passes the modeled SSM display ha
             const worker = spawn(process.execPath, ['-e', `
                 const role = ${JSON.stringify(role)};
                 let bootId;
+                let launchId;
                 process.on('message', (request) => {
                     if (request.kind === 'report') {
-                        bootId = request.expected.bootId;
+                        ({ bootId, launchId } = request.expected);
                         process.send(role === 'skill' ?
                             { ...request.expected, initDone: true, rendererVisible: true } :
-                            { bootId, waitingScreenHidden: true });
+                            { bootId, launchId, waitingScreenHidden: true });
                     } else {
-                        process.send({ bootId, current: request.bootId === bootId && ${current} });
+                        process.send({ bootId, launchId,
+                            current: request.bootId === bootId && request.launchId === launchId && ${current} });
                     }
                 });
                 process.on('disconnect', () => process.exit(0));
@@ -771,9 +784,9 @@ test('commits only after the installed Startup passes the modeled SSM display ha
                 isCurrent: async () => {
                     if (!worker.connected) return false;
                     const reply = once(worker, 'message');
-                    worker.send({ kind: 'recheck', bootId: expected.bootId });
+                    worker.send({ kind: 'recheck', bootId: expected.bootId, launchId: expected.launchId });
                     const [fresh] = await reply;
-                    return fresh.bootId === expected.bootId && fresh.current === true;
+                    return fresh.bootId === expected.bootId && fresh.launchId === expected.launchId && fresh.current === true;
                 }
             };
         };

@@ -5,6 +5,7 @@ import observer from '../../robot/startup-launcher/ssm-startup-health-observer.j
 
 const expected = {
     bootId: 'trial-boot',
+    launchId: 'trial-launch',
     skillName: 'openjibo-startup',
     version: '0.3.1',
     loadedDirectory: '/opt/jibo/lab releases/selected'
@@ -81,8 +82,8 @@ test('waiting report requires the visible original window and is revoked on reap
         assert.deepEqual(reports, []);
         waiting.visible = false;
         waiting.emit('hide');
-        assert.deepEqual(reports.map(({ bootId, waitingScreenHidden }) => ({ bootId, waitingScreenHidden })),
-            [{ bootId: expected.bootId, waitingScreenHidden: true }]);
+        assert.deepEqual(reports.map(({ bootId, launchId, waitingScreenHidden }) => ({ bootId, launchId, waitingScreenHidden })),
+            [{ bootId: expected.bootId, launchId: expected.launchId, waitingScreenHidden: true }]);
         assert.equal(reports[0].isCurrent(), true);
 
         current = { ...waiting };
