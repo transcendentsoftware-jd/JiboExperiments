@@ -93,6 +93,18 @@ class WhisperDockerBuildContractTests(unittest.TestCase):
         self.assertIn("| sha256sum -c -", stage)
         self.assertIn('bash /usr/bin/whisper.cpp/models/download-ggml-model.sh "$WHISPER_MODEL"', stage)
 
+    def test_final_image_uses_the_staged_whisper_runtime(self):
+        dockerfile = DOCKERFILE.read_text(encoding="utf-8")
+        self.assertIn(
+            'RUN sh /tmp/stage-whisper-runtime.sh /usr/bin/whisper.cpp /opt/openjibo-whisper-runtime "$WHISPER_MODEL"',
+            self.whisper_stage,
+        )
+        self.assertIn(
+            "COPY --from=whisper-stage /opt/openjibo-whisper-runtime /usr/bin/whisper.cpp",
+            dockerfile,
+        )
+        self.assertNotIn("COPY --from=whisper-stage /usr/bin/whisper.cpp", dockerfile)
+
     def test_preview_workflows_preserve_and_check_source_evidence(self):
         root = DOCKERFILE.parent.parent
         for name in ("openjibo-runtime-preview-publish.yml", "openjibo-speech-build-preview.yml"):
