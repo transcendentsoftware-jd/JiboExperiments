@@ -99,10 +99,12 @@ RUN case "${WHISPER_BUILD_JOBS}" in ''|*[!0-9]*) echo 'WHISPER_BUILD_JOBS must b
        else \
         bash /usr/bin/whisper.cpp/models/download-ggml-model.sh "$WHISPER_MODEL" /usr/bin/whisper.cpp/models; \
        fi
+COPY scripts/cloud/stage-whisper-runtime.sh /tmp/stage-whisper-runtime.sh
+RUN sh /tmp/stage-whisper-runtime.sh /usr/bin/whisper.cpp /opt/openjibo-whisper-runtime "$WHISPER_MODEL"
 
 # Placeholder stage so COPY --from below always has a source, even when local Whisper is disabled.
 FROM debian:bookworm-slim AS whisper-false
-RUN mkdir -p /usr/bin/whisper.cpp/build/bin /usr/bin/whisper.cpp/models
+RUN mkdir -p /opt/openjibo-whisper-runtime/build/bin /opt/openjibo-whisper-runtime/models
 
 FROM whisper-${ENABLE_LOCAL_WHISPER} AS whisper-stage
 
@@ -140,7 +142,7 @@ WORKDIR /app
 ENV ASPNETCORE_URLS=http://+:8080
 EXPOSE 8080
 
-COPY --from=whisper-stage /usr/bin/whisper.cpp /usr/bin/whisper.cpp
+COPY --from=whisper-stage /opt/openjibo-whisper-runtime /usr/bin/whisper.cpp
 COPY --from=build /app/publish/api ./api
 COPY --from=build /app/publish/migrations ./migrations
 COPY scripts/docker-api-entrypoint.sh /app/docker-api-entrypoint.sh
