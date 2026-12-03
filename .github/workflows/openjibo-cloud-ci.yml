@@ -113,6 +113,41 @@ jobs:
       - name: Check source stack launchers with a Docker stub
         working-directory: OpenJibo
         run: python -B -m unittest discover -s tests -p test_self_hosted_stack_launchers.py
+      - name: Rehearse the published conversion guide on macOS
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          trial=$(mktemp -d "${RUNNER_TEMP}/conversion-guide.XXXXXX")
+          archive=JiboRevival-Offline-Review.zip
+          mkdir "$trial/valid" "$trial/bad"
+          curl --fail --silent --show-error --location --proto '=https' \
+            --proto-redir '=https' --retry 3 --max-time 45 --max-filesize 5242880 \
+            --output "$trial/valid/$archive" \
+            "https://github.com/Jibo-Revival-Group/JiboAutoMod/releases/download/offline-review-2026.11.05-preview.2/$archive"
+          printf '%s' 'invalid archive' > "$trial/bad/$archive"
+          python3 -I -B - "$trial" <<'PY'
+          import json
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          guide = Path("OpenJibo/docs/offline-conversion-review-preview-20261104.md")
+          command, = re.findall(r"```bash\n(# Linux or macOS\n.*?)\n```", guide.read_text(encoding="utf-8"), re.S)
+          trial = Path(sys.argv[1])
+          valid = subprocess.run(["bash", "-c", command], cwd=trial / "valid", check=True,
+                                 capture_output=True, text=True, timeout=45)
+          report = json.loads(valid.stdout)
+          reviews = list((trial / "valid").glob("openjibo-conversion-demo.*/demo-review-*/review.html"))
+          assert len(reviews) == 1 and reviews[0].resolve() == Path(report["reviewFile"]).resolve()
+          assert report["syntheticDemo"] is True and report["readyForApply"] is False
+          bad = subprocess.run(["bash", "-c", command], cwd=trial / "bad", capture_output=True,
+                               text=True, timeout=15)
+          assert bad.returncode == 1 and "Archive checksum mismatch" in bad.stderr
+          assert not list((trial / "bad").glob("openjibo-conversion-demo.*"))
+          print("Published ZIP generated a synthetic local review. Corrupt ZIP was refused before extraction.")
+          PY
       - name: Validate the published Windows preparer and launcher
         if: runner.os == 'Windows'
         working-directory: OpenJibo
