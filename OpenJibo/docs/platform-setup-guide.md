@@ -200,7 +200,8 @@ is unavailable. It performs no robot conversion.
 
 JiboAutoMod owns USB/device mutation; this runtime repository owns server and
 protocol configuration. Start from its [repository and current instructions](https://github.com/Jibo-Revival-Group/JiboAutoMod)
-and this repository's [device bootstrap](device-bootstrap.md) and
+and the [community host support matrix](https://github.com/Jibo-Revival-Group/JiboAutoMod/blob/Dev/Docs/host-support.md).
+For server integration, use this repository's [device bootstrap](device-bootstrap.md) and
 [mode-conversion plan](open-jibo-mode-conversion-plan.md).
 Use instructions for the actual selected branch and tool version: OS entry
 points and recovery methods differ. The existence of Linux, macOS or Windows
