@@ -144,8 +144,7 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
                     packageBytes: Buffer.from(state.candidate)
                 }, state, conditions);
                 if (!decision.accepted) {
-                    verifyBaseline(state);
-                    clearCandidate.run();
+                    withdrawAndClear(state);
                     return { trialStarted: false, reason: decision.reason };
                 }
                 const bootId = randomUUID();

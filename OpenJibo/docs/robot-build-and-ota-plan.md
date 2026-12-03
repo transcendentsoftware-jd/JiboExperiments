@@ -160,6 +160,9 @@ mismatch restores the pinned baseline before launch. The recorded sequence
 stays retired across restart, and a newer signed offer can be staged. If the
 baseline fails its pin, the lab leaves the staged record intact, including
 when eligibility changes or the offer expires.
+If the pinned baseline is intact, boot-time rejection retires the staged
+sequence before clearing it. A later clock adjustment or restored eligibility
+requires a newer signed offer.
 If a previously confirmed installation's files differ from its verified
 package at a later boot, the lab selects the pinned baseline and retains the
 confirmed sequence. A file with an unexpected type or size triggers the same

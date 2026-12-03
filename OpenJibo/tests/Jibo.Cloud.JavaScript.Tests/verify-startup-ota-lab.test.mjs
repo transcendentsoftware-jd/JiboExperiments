@@ -190,14 +190,23 @@ test('persists Startup recovery and rejects attempted or confirmed offers across
         stagedFault.close();
     }
     assert.equal(store.beginBoot({ ...conditions, nowMs: nowMs + 1000 }).reason, 'expired-or-stale');
-    assert.equal(store.stage(next, conditions).accepted, true);
+    store.close();
+    store = openStartupLabStore(options);
+    assert.deepEqual(store.selectedPackage(), { bytes: baseline, version: '0.3.0' });
+    assert.equal(store.stage(next, conditions).reason, 'expired-or-stale');
+    const optedOut = signed(7);
+    assert.equal(store.stage(optedOut, conditions).accepted, true);
+    assert.equal(store.beginBoot({ ...conditions, optedIn: false }).reason, 'ineligible');
+    assert.equal(store.stage(optedOut, conditions).reason, 'expired-or-stale');
+    const explicitlyWithdrawn = signed(8);
+    assert.equal(store.stage(explicitlyWithdrawn, conditions).accepted, true);
     assert.deepEqual(store.withdrawStagedOffer(), { stagedOfferWithdrawn: true });
     assert.equal(store.beginBoot(conditions).reason, 'no-staged-trial');
     assert.deepEqual(store.selectedPackage(), { bytes: baseline, version: '0.3.0' });
     store.close();
     store = openStartupLabStore(options);
-    assert.equal(store.stage(next, conditions).reason, 'expired-or-stale');
-    const later = signed(7);
+    assert.equal(store.stage(explicitlyWithdrawn, conditions).reason, 'expired-or-stale');
+    const later = signed(9);
     assert.equal(store.stage(later, conditions).accepted, true);
     const pending = store.beginBoot(conditions);
     assert.equal(pending.trialStarted, true);
@@ -207,13 +216,13 @@ test('persists Startup recovery and rejects attempted or confirmed offers across
     store = openStartupLabStore(options);
     assert.deepEqual(store.selectedPackage(), { bytes: baseline, version: '0.3.0' });
     assert.equal(store.stage(later, conditions).reason, 'expired-or-stale');
-    assert.equal(store.stage(signed(8), conditions).accepted, true);
+    assert.equal(store.stage(signed(10), conditions).accepted, true);
     const abandoned = store.beginBoot(conditions);
     assert.equal(abandoned.trialStarted, true);
     assert.deepEqual(store.restoreBaseline(), { baselineRestored: true, confirmedSequence: 5 });
-    assert.equal(store.stage(signed(8), conditions).reason, 'expired-or-stale');
+    assert.equal(store.stage(signed(10), conditions).reason, 'expired-or-stale');
 
-    const staged = signed(9);
+    const staged = signed(11);
     assert.equal(store.stage(staged, conditions).accepted, true);
     assert.deepEqual(store.restoreBaseline(), { baselineRestored: true, confirmedSequence: 5 });
     store.close();
@@ -221,7 +230,7 @@ test('persists Startup recovery and rejects attempted or confirmed offers across
     assert.equal(store.beginBoot(conditions).reason, 'no-staged-trial');
     assert.deepEqual(store.selectedPackage(), { bytes: baseline, version: '0.3.0' });
     assert.equal(store.stage(staged, conditions).reason, 'expired-or-stale');
-    assert.equal(store.stage(signed(10), conditions).accepted, true);
+    assert.equal(store.stage(signed(12), conditions).accepted, true);
 });
 
 test('installs the verified Startup files and restores the active selection after failure', async (t) => {
