@@ -212,6 +212,16 @@ test('persists Startup recovery and rejects attempted or confirmed offers across
     assert.equal(abandoned.trialStarted, true);
     assert.deepEqual(store.restoreBaseline(), { baselineRestored: true, confirmedSequence: 5 });
     assert.equal(store.stage(signed(8), conditions).reason, 'expired-or-stale');
+
+    const staged = signed(9);
+    assert.equal(store.stage(staged, conditions).accepted, true);
+    assert.deepEqual(store.restoreBaseline(), { baselineRestored: true, confirmedSequence: 5 });
+    store.close();
+    store = openStartupLabStore(options);
+    assert.equal(store.beginBoot(conditions).reason, 'no-staged-trial');
+    assert.deepEqual(store.selectedPackage(), { bytes: baseline, version: '0.3.0' });
+    assert.equal(store.stage(staged, conditions).reason, 'expired-or-stale');
+    assert.equal(store.stage(signed(10), conditions).accepted, true);
 });
 
 test('installs the verified Startup files and restores the active selection after failure', async (t) => {

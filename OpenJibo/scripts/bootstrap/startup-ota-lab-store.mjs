@@ -187,7 +187,7 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
 
         restoreBaseline() {
             return transaction((state) => {
-                if (state.phase === 'booting') {
+                if (state.phase === 'staged' || state.phase === 'booting') {
                     withdrawAndClear(state);
                 } else {
                     verifyBaseline(state);

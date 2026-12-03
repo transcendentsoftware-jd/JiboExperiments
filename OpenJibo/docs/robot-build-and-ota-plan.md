@@ -144,6 +144,8 @@ documents the navigation and loading events modeled here.
 Withdrawing an offer during an unconfirmed trial restores the detached
 baseline selection, prevents late confirmation, and retains the withdrawn
 sequence across restart.
+An explicit baseline restore also retires a staged offer before its first
+boot. The same signed sequence stays retired after reopening the lab store.
 A failed install, unhealthy boot, or interrupted boot also retires that offer
 locally. The detached lab restores the baseline and refuses the same signed
 sequence after restart. A newer signed offer can proceed through a fresh trial.
