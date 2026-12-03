@@ -93,6 +93,18 @@ class WhisperDockerBuildContractTests(unittest.TestCase):
         self.assertIn("| sha256sum -c -", stage)
         self.assertIn('bash /usr/bin/whisper.cpp/models/download-ggml-model.sh "$WHISPER_MODEL"', stage)
 
+    def test_final_image_uses_the_staged_whisper_runtime(self):
+        dockerfile = DOCKERFILE.read_text(encoding="utf-8")
+        self.assertIn(
+            'RUN sh /tmp/stage-whisper-runtime.sh /usr/bin/whisper.cpp /opt/openjibo-whisper-runtime "$WHISPER_MODEL"',
+            self.whisper_stage,
+        )
+        self.assertIn(
+            "COPY --from=whisper-stage /opt/openjibo-whisper-runtime /usr/bin/whisper.cpp",
+            dockerfile,
+        )
+        self.assertNotIn("COPY --from=whisper-stage /usr/bin/whisper.cpp", dockerfile)
+
     def test_preview_workflows_preserve_and_check_source_evidence(self):
         root = DOCKERFILE.parent.parent
         for name in ("openjibo-runtime-preview-publish.yml", "openjibo-speech-build-preview.yml"):
@@ -106,6 +118,21 @@ class WhisperDockerBuildContractTests(unittest.TestCase):
                 self.assertIn("whisper-model-license.txt | sha256sum --check --strict -", workflow)
                 self.assertIn("grep -qx '371b5a7561823ab2bb32142d2751e35e7534727b'", workflow)
                 self.assertRegex(workflow, r'test "\$\(sha256sum .*whisper-source.tar.gz.*\)" = "\$\(cut .*whisper-source-sha256.txt\)"')
+
+    def test_preview_build_and_rehearsals_omit_the_legacy_mim_assets(self):
+        root = DOCKERFILE.parent.parent
+        dockerfile = DOCKERFILE.read_text(encoding="utf-8")
+        self.assertEqual(dockerfile.count('"/p:IncludeLegacyMims=$INCLUDE_LEGACY_MIMS"'), 2)
+        for name in (
+            "openjibo-runtime-preview-publish.yml",
+            "openjibo-speech-build-preview.yml",
+            "openjibo-arm64-source-rehearsal.yml",
+        ):
+            with self.subTest(workflow=name):
+                workflow = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+                self.assertIn("--build-arg INCLUDE_LEGACY_MIMS=false", workflow)
+                self.assertIn('legacy=$(find /app -iname "*.mim" -print -quit)', workflow)
+                self.assertIn('test -z "$legacy"', workflow)
 
 
 class Avx2PreflightTests(unittest.TestCase):

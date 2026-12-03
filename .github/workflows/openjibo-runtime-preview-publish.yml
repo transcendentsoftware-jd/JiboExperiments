@@ -98,13 +98,15 @@ jobs:
           gh run download "$ARM64_SPEECH_RUN" --repo "$GITHUB_REPOSITORY" \
             --name "speech-build-evidence-audio-arm64-portable-$GITHUB_SHA" --dir "$RUNNER_TEMP/arm64-speech-evidence"
           jq -e --arg sha "$GITHUB_SHA" '.sourceRevision == $sha and .platform == "linux/arm64" and
-            .firstStartPassed == true and .repeatStartPassed == true and .bothDatabasesPreserved == true' \
+            .firstStartPassed == true and .repeatStartPassed == true and .bothDatabasesPreserved == true and
+            .legacyMimFilesIncluded == false' \
             "$RUNNER_TEMP/arm64-source-evidence/result.json"
           jq -e --arg sha "$GITHUB_SHA" '.sourceRevision == $sha and .platform == "linux/arm64" and
             .backupBytesVerified == true and .restoredStackRestartPassed == true and .isolationProvedBySeparateWrites == true' \
             "$RUNNER_TEMP/arm64-source-evidence/restore-result.json"
           grep -Fxq "$GITHUB_SHA" "$RUNNER_TEMP/arm64-speech-evidence/source-commit.txt"
           grep -Fxq 'linux/arm64' "$RUNNER_TEMP/arm64-speech-evidence/native-docker-platform.txt"
+          grep -Fxq 'legacyMimFilesIncluded=false' "$RUNNER_TEMP/arm64-speech-evidence/legacy-mim-content.txt"
           jq -e '(.authenticated | length) == 2 and all(.authenticated[];
             .notificationConnected == true and .listenConnected == true and .proactiveConnected == true)' \
             "$RUNNER_TEMP/arm64-speech-evidence/socket-probe.txt"
@@ -126,6 +128,7 @@ jobs:
         run: |
           docker build --progress plain --platform "linux/$TARGET_ARCH" \
             --build-arg ENABLE_LOCAL_WHISPER=true \
+            --build-arg INCLUDE_LEGACY_MIMS=false \
             --build-arg WHISPER_CPU_PROFILE="$CPU_PROFILE" \
             --build-arg WHISPER_MODEL=base.en \
             --build-arg WHISPER_BUILD_JOBS=2 \
@@ -141,6 +144,11 @@ jobs:
           tag="$IMAGE:preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$PREVIEW_VARIANT"
           mkdir -p release-evidence
           test "$(docker image inspect "$tag" --format '{{.Os}}/{{.Architecture}}')" = "linux/$TARGET_ARCH"
+          docker run --rm --pull never --network none --entrypoint sh "$tag" -ec '
+            legacy=$(find /app -iname "*.mim" -print -quit)
+            test -z "$legacy"
+          '
+          printf '%s\n' 'legacyMimFilesIncluded=false' > release-evidence/legacy-mim-content.txt
           docker run --rm --pull never --network none --entrypoint sh "$tag" \
             -c 'grep -E "^GGML_(NATIVE|SSE42|AVX|AVX2|FMA|F16C|BMI2):BOOL=" /usr/bin/whisper.cpp/build/CMakeCache.txt' \
             > release-evidence/cmake-profile.txt

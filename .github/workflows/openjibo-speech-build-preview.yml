@@ -61,6 +61,7 @@ jobs:
         run: |
           docker build --progress plain --platform "linux/$TARGET_ARCH" \
             --build-arg ENABLE_LOCAL_WHISPER=true \
+            --build-arg INCLUDE_LEGACY_MIMS=false \
             --build-arg WHISPER_CPU_PROFILE="$CPU_PROFILE" \
             --build-arg WHISPER_MODEL=base.en \
             --build-arg WHISPER_BUILD_JOBS=2 \
@@ -92,6 +93,18 @@ jobs:
             "openjibo-speech-preview:$CPU_PROFILE" \
             -c 'grep -E "^GGML_(NATIVE|SSE42|AVX|AVX2|FMA|F16C|BMI2):BOOL=" /usr/bin/whisper.cpp/build/CMakeCache.txt' \
             > build-evidence/cmake-profile.txt
+          docker run --rm --pull never --network none --entrypoint sh \
+            "openjibo-speech-preview:$CPU_PROFILE" -ec '
+              legacy=$(find /app -iname "*.mim" -print -quit)
+              test -z "$legacy"
+              cd /usr/bin/whisper.cpp
+              for entry in .git examples bindings samples build/CMakeFiles build/bin/whisper-quantize; do
+                test ! -e "$entry"
+              done
+              test -x build/bin/whisper-cli
+              test -x build/bin/whisper-server
+            '
+          printf '%s\n' 'legacyMimFilesIncluded=false' > build-evidence/legacy-mim-content.txt
           set +e
           docker run --rm --pull never --network none \
             --entrypoint /usr/bin/whisper.cpp/build/bin/whisper-server \

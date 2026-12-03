@@ -107,6 +107,15 @@ authorize a server or prove customer ownership.
 
 ## Release and package contract
 
+The signed preview build sets `INCLUDE_LEGACY_MIMS=false`. The API and
+migration publish outputs omit the imported Legacy MIM catalog. ARM64 source
+and speech rehearsals use the same setting, and the publisher checks that
+their exact-source evidence records the exclusion. The publisher also checks
+the image before push. Regular source builds include the catalog by default.
+
+This setting governs the packaged MIM assets. Review the remaining compiled
+content and third-party notices before public promotion.
+
 Build once from a reviewed source commit. Promote the same tested artifacts;
 do not rebuild different binaries under an existing version. A release should
 include an immutable image digest, source commit/build provenance, signature,

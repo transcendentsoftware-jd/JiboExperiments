@@ -6,7 +6,7 @@
 		<FrameworkReference Include="Microsoft.AspNetCore.App" />
 	</ItemGroup>
 
-	<ItemGroup>
+	<ItemGroup Condition="'$(IncludeLegacyMims)' != 'false'">
 		<Content Include="Content\LegacyMims\BuildA\**\*.mim">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</Content>
@@ -25,6 +25,8 @@
 		<Content Include="Content\LegacyMims\ReportSkill\**\*.mim">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</Content>
+	</ItemGroup>
+	<ItemGroup>
 		<Content Include="Content\HolidayCountdownCatalog.json">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</Content>
