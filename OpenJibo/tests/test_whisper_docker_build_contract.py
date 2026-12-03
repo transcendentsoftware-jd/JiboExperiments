@@ -119,6 +119,21 @@ class WhisperDockerBuildContractTests(unittest.TestCase):
                 self.assertIn("grep -qx '371b5a7561823ab2bb32142d2751e35e7534727b'", workflow)
                 self.assertRegex(workflow, r'test "\$\(sha256sum .*whisper-source.tar.gz.*\)" = "\$\(cut .*whisper-source-sha256.txt\)"')
 
+    def test_preview_build_and_rehearsals_omit_the_legacy_mim_assets(self):
+        root = DOCKERFILE.parent.parent
+        dockerfile = DOCKERFILE.read_text(encoding="utf-8")
+        self.assertEqual(dockerfile.count('"/p:IncludeLegacyMims=$INCLUDE_LEGACY_MIMS"'), 2)
+        for name in (
+            "openjibo-runtime-preview-publish.yml",
+            "openjibo-speech-build-preview.yml",
+            "openjibo-arm64-source-rehearsal.yml",
+        ):
+            with self.subTest(workflow=name):
+                workflow = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+                self.assertIn("--build-arg INCLUDE_LEGACY_MIMS=false", workflow)
+                self.assertIn('legacy=$(find /app -iname "*.mim" -print -quit)', workflow)
+                self.assertIn('test -z "$legacy"', workflow)
+
 
 class Avx2PreflightTests(unittest.TestCase):
     @classmethod

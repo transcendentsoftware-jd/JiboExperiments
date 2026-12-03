@@ -33,14 +33,18 @@ RUN dotnet restore "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Api/Jibo.Cloud.Api.cspr
 RUN dotnet restore "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Migrations/Jibo.Cloud.Migrations.csproj"
 
 COPY . .
-RUN dotnet publish "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Api/Jibo.Cloud.Api.csproj" \
+ARG INCLUDE_LEGACY_MIMS=true
+RUN case "$INCLUDE_LEGACY_MIMS" in true|false) ;; *) echo 'INCLUDE_LEGACY_MIMS must be true or false' >&2; exit 1 ;; esac \
+    && dotnet publish "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Api/Jibo.Cloud.Api.csproj" \
     -c Release \
     -o /app/publish/api \
-    /p:UseAppHost=false
+    /p:UseAppHost=false \
+    "/p:IncludeLegacyMims=$INCLUDE_LEGACY_MIMS"
 RUN dotnet publish "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Migrations/Jibo.Cloud.Migrations.csproj" \
     -c Release \
     -o /app/publish/migrations \
-    /p:UseAppHost=false
+    /p:UseAppHost=false \
+    "/p:IncludeLegacyMims=$INCLUDE_LEGACY_MIMS"
 
 # Builds whisper.cpp and downloads its model at the legacy Linux paths the
 # .NET STT path resolver already falls back to, so self-hosted containers

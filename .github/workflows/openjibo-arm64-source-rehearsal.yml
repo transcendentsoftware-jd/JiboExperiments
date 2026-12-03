@@ -32,7 +32,8 @@ jobs:
           test ! -e .env
           project_volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")
           test -z "$project_volumes"
-          bash scripts/cloud/invoke-openjibo-self-hosted-stack.sh --run-migration
+          docker compose build --build-arg INCLUDE_LEGACY_MIMS=false api
+          bash scripts/cloud/invoke-openjibo-self-hosted-stack.sh --run-migration --skip-build
 
       - name: Verify first and repeat startup retain both databases and reuse the source image
         run: |
@@ -60,6 +61,10 @@ jobs:
           test "$(docker inspect "$first_api" --format '{{.Image}}')" = "$local_image"
           test "$(docker inspect "$(docker compose ps -aq migrate)" --format '{{.Image}}/{{.State.ExitCode}}')" = "$local_image/0"
           docker compose exec -T api test -x /usr/bin/whisper.cpp/build/bin/whisper-cli
+          docker compose exec -T api sh -ec '
+            legacy=$(find /app -iname "*.mim" -print -quit)
+            test -z "$legacy"
+          '
           env_hash=$(sha256sum < .env)
           for db in openjibo_state openjibo_memory; do
             migration_ledger "$db" > "$evidence/$db-ledger-before.txt"
@@ -88,6 +93,7 @@ jobs:
             --argjson state "$(wc -l < "$evidence/openjibo_state-ledger-after.txt")" \
             --argjson memory "$(wc -l < "$evidence/openjibo_memory-ledger-after.txt")" \
             '{sourceRevision:$source, localImageId:$image, platform:"linux/arm64", firstStartPassed:true, repeatStartPassed:true,
+              legacyMimFilesIncluded:false,
               originalEnvironmentPreserved:true, sameImageReused:true, bothDatabasesPreserved:true,
               unchangedMigrationRows:{state:$state,memory:$memory}, robotDeploymentVerified:false}' > "$evidence/result.json"
           cat "$evidence/result.json"
