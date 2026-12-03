@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
 const materializer = fileURLToPath(new URL('./materialize-startup-ota-lab.py', import.meta.url));
@@ -109,6 +110,7 @@ export async function runStartupLabBoot({ installer, root, conditions, observe, 
     });
     const controller = new AbortController();
     const timeout = Symbol('timeout');
+    const deadline = performance.now() + timeoutMs;
     let observation;
     let timer;
     try {
@@ -121,6 +123,8 @@ export async function runStartupLabBoot({ installer, root, conditions, observe, 
     } finally {
         clearTimeout(timer);
     }
+    // A synchronous observer can overrun the deadline before the timer gets a turn.
+    if (performance.now() >= deadline) observation = timeout;
     const healthy = observation?.bootId === expected.bootId && observation.launchId === expected.launchId &&
         observation.skillName === expected.skillName && observation.version === expected.version &&
         observation.loadedDirectory === expected.loadedDirectory && observation.initDone === true &&

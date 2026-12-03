@@ -625,6 +625,17 @@ test('commits only after the installed Startup passes the modeled SSM display ha
     assert.deepEqual(timedOut.installation, baselineInstall);
     assert.equal(store.stage(timeoutOffer, conditions).reason, 'expired-or-stale');
 
+    const lateOffer = nextOffer();
+    assert.equal(store.stage(lateOffer, conditions).accepted, true);
+    const late = await runStartupLabBoot({ installer, root, conditions, timeoutMs: 10, observe: (expected) => {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+        return observeFromManager(expected);
+    } });
+    assert.equal(late.reason, 'health-timeout');
+    assert.equal(late.bootVerified, false);
+    assert.deepEqual(late.installation, baselineInstall);
+    assert.equal(store.stage(lateOffer, conditions).reason, 'expired-or-stale');
+
     if (process.platform !== 'win32') {
         assert.equal(store.stage(nextOffer(), conditions).accepted, true);
         const reloaded = await runStartupLabBoot({ installer, root, conditions,
