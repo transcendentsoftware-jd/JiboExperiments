@@ -175,14 +175,25 @@ confirmed release. If the bytes or signed evidence fail verification, the next
 boot selects the verified baseline and keeps the confirmed sequence. Older
 lab state that discarded the signature also recovers to the baseline. A newer
 signed offer can then start a new trial.
-The detached lab records the configured key fingerprint and generation.
-Opening the same store with a higher configured generation makes older store
-handles refuse package selection, offers, and boot confirmation. A different
-key at the same generation is refused. The replacement store recovers staged,
-booting, and confirmed packages from the former key to the pinned baseline.
-The sequence floor remains in force for the replacement key. Establishing
-authority for a configuration change and coordinating code that already
-obtained package bytes remain separate release work.
+The detached lab records the release key fingerprint and generation. The
+local bootstrap can pin a separate Ed25519 authorization key for the Startup
+compatibility profile. A higher release-key generation requires that
+authority's signature over the new key fingerprint, generation, profile and
+baseline digest. The authorization key must already be pinned locally.
+A substitute authority, a signature made by the release key, and a different
+key at the same generation are refused.
+
+An authorized change makes older store handles refuse package selection,
+offers, and boot confirmation. The replacement store recovers staged, booting,
+and confirmed packages from the former key to the pinned baseline. The
+sequence floor remains in force for the replacement key. A lab database
+without an authority pin can enroll one at generation zero using its existing
+release key. An older disposable lab database already rotated without a pin
+must be recreated to test authorized rotation.
+
+A real release still needs a protected bootstrap path for the public authority,
+custody and recovery for its private key, and coordination of processes that
+already obtained package bytes.
 ### Study SSM 3.8.3 startup boundary
 
 Read-only inspection of the study backup found two Electron entry points.

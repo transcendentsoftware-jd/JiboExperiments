@@ -1,4 +1,4 @@
-import { createHash, KeyObject, randomUUID } from 'node:crypto';
+import { createHash, KeyObject, randomUUID, verify } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { verifyStartupLabOffer, verifyStoredStartupLabPackage } from './verify-startup-ota-lab.mjs';
 
@@ -6,18 +6,47 @@ const baselineVersion = '0.3.0';
 const candidateVersion = '0.3.1';
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
-// This is a host-only store for the Startup package trial. The caller provides
-// the trusted release pin, public key and generation, and boot observations.
-export function openStartupLabStore({ databasePath, baselinePackage, baselineSha256, publicKey, keyGeneration = 0, profile }) {
+const isEd25519PublicKey = (key) => key instanceof KeyObject && key.type === 'public' &&
+    key.asymmetricKeyType === 'ed25519';
+const fingerprint = (key) => sha256(key.export({ type: 'spki', format: 'der' }));
+
+export function startupLabKeyAuthorization({ baselineSha256, profile, keyGeneration, publicKey }) {
+    if (typeof baselineSha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(baselineSha256) ||
+        typeof profile !== 'string' || !/^[a-z0-9.-]{1,80}$/u.test(profile) ||
+        !Number.isSafeInteger(keyGeneration) || keyGeneration <= 0 || !isEd25519PublicKey(publicKey)) {
+        throw new Error('Invalid Startup key authorization target.');
+    }
+    return Buffer.from(JSON.stringify({
+        schema: 'openjibo.startup-lab.key-authorization.v1',
+        baselineSha256,
+        profile,
+        keyGeneration,
+        keyFingerprint: fingerprint(publicKey)
+    }), 'utf8');
+}
+
+// The local operator pins a separate authorization key during bootstrap.
+export function openStartupLabStore({ databasePath, baselinePackage, baselineSha256, publicKey,
+    keyGeneration = 0, profile, authorityKey, authorizationSignature }) {
     if (!Buffer.isBuffer(baselinePackage) || !baselinePackage.length || baselinePackage.length > 4 * 1024 * 1024 ||
         sha256(baselinePackage) !== baselineSha256) {
         throw new Error('Startup baseline does not match its trusted pin.');
     }
-    if (!(publicKey instanceof KeyObject) || publicKey.type !== 'public' ||
-        publicKey.asymmetricKeyType !== 'ed25519' || !Number.isSafeInteger(keyGeneration) || keyGeneration < 0) {
+    if (!isEd25519PublicKey(publicKey) || !Number.isSafeInteger(keyGeneration) || keyGeneration < 0 ||
+        (authorityKey !== undefined && !isEd25519PublicKey(authorityKey))) {
         throw new Error('Invalid Startup signing trust configuration.');
     }
-    const keyFingerprint = sha256(publicKey.export({ type: 'spki', format: 'der' }));
+    const keyFingerprint = fingerprint(publicKey);
+    const authorityFingerprint = authorityKey ? fingerprint(authorityKey) : null;
+    if (authorityFingerprint === keyFingerprint) {
+        throw new Error('Startup key authorization requires a separate authority key.');
+    }
+    if (keyGeneration > 0 && (!authorityKey || !Buffer.isBuffer(authorizationSignature) ||
+        authorizationSignature.length !== 64 || !verify(null,
+            startupLabKeyAuthorization({ baselineSha256, profile, keyGeneration, publicKey }),
+            authorityKey, authorizationSignature))) {
+        throw new Error('Startup release key authorization is invalid.');
+    }
 
     const db = new DatabaseSync(databasePath);
     try {
@@ -42,6 +71,11 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
                     generation INTEGER NOT NULL CHECK (generation >= 0),
                     fingerprint TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS startup_lab_authority (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    fingerprint TEXT NOT NULL,
+                    profile TEXT NOT NULL
+                );
             `);
             db.prepare(`
                 INSERT INTO startup_lab (id, baseline, phase, confirmed_sequence)
@@ -52,6 +86,18 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
             if (stored && (keyGeneration < stored.generation ||
                 (keyGeneration === stored.generation && keyFingerprint !== stored.fingerprint))) {
                 throw new Error('Startup signing trust is stale or conflicting.');
+            }
+            const authority = db.prepare('SELECT fingerprint, profile FROM startup_lab_authority WHERE id = 1').get();
+            if (authority) {
+                if (authority.fingerprint !== authorityFingerprint || authority.profile !== profile)
+                    throw new Error('Startup authorization authority or profile differs from the local pin.');
+            } else if (keyGeneration > 0) {
+                throw new Error('The Startup authorization authority must be pinned before rotating.');
+            } else if (authorityFingerprint) {
+                if (typeof profile !== 'string' || !/^[a-z0-9.-]{1,80}$/u.test(profile))
+                    throw new Error('Invalid Startup authorization profile.');
+                db.prepare('INSERT INTO startup_lab_authority (id, fingerprint, profile) VALUES (1, ?, ?)')
+                    .run(authorityFingerprint, profile);
             }
             db.prepare(`
                 INSERT INTO startup_lab_trust (id, generation, fingerprint) VALUES (1, ?, ?)
@@ -65,7 +111,10 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
     }
 
     const read = db.prepare('SELECT * FROM startup_lab WHERE id = 1');
-    const readTrust = db.prepare('SELECT generation, fingerprint FROM startup_lab_trust WHERE id = 1');
+    const readTrust = db.prepare(`
+        SELECT trust.generation, trust.fingerprint, authority.fingerprint AS authority, authority.profile
+        FROM startup_lab_trust trust LEFT JOIN startup_lab_authority authority USING (id) WHERE trust.id = 1
+    `);
     const clearCandidate = db.prepare(`
         UPDATE startup_lab SET phase = 'baseline', candidate = NULL, candidate_digest = NULL,
           metadata = NULL, signature = NULL, sequence = NULL, boot_id = NULL WHERE id = 1
@@ -104,7 +153,8 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
     function withCurrentTrust(action) {
         return transaction(() => {
             const stored = readTrust.get();
-            if (stored?.generation !== keyGeneration || stored.fingerprint !== keyFingerprint)
+            if (stored?.generation !== keyGeneration || stored.fingerprint !== keyFingerprint ||
+                stored.authority !== authorityFingerprint || (authorityFingerprint && stored.profile !== profile))
                 throw new Error('Startup signing trust changed. Reopen the lab store.');
             return action(read.get());
         });

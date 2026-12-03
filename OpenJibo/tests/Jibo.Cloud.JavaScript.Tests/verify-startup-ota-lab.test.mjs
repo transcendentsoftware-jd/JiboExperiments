@@ -139,6 +139,14 @@ test('persists Startup recovery and rejects attempted or confirmed offers across
     });
     assert.equal(store.stage(signed(3), conditions).accepted, true);
     assert.deepEqual(store.selectedPackage(), { bytes: baseline, version: '0.3.0' });
+    const rootlessStore = store;
+    options.authorityKey = generateKeyPairSync('ed25519').publicKey;
+    try {
+        store = openStartupLabStore(options);
+        assert.throws(() => rootlessStore.selectedPackage(), /signing trust changed/u);
+    } finally {
+        rootlessStore.close();
+    }
     const launched = store.beginBoot(conditions);
     assert.equal(launched.trialStarted, true);
     assert.deepEqual(store.selectedPackage(), { bytes: candidate, version: '0.3.1' });
@@ -480,10 +488,12 @@ test('recovers from an incomplete staged record or a corrupt staged package acro
 });
 
 test('recovers after an OTA key change and rejects operations on stale handles', async (t) => {
-    const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
+    const { openStartupLabStore, startupLabKeyAuthorization } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
     const { startupLabInstaller } = await import('../../scripts/bootstrap/startup-ota-lab-installer.mjs');
     const { candidate, baseline, offer } = buildFixture();
     const replacement = generateKeyPairSync('ed25519');
+    const authority = generateKeyPairSync('ed25519');
+    const otherAuthority = generateKeyPairSync('ed25519');
     const conditions = { optedIn: true, converted: true, nowMs };
     const signed = (sequence, key = privateKey) => {
         const input = request({ ...offer, sequence }, { packageBytes: candidate });
@@ -497,7 +507,7 @@ test('recovers after an OTA key change and rejects operations on stale handles',
                 databasePath: join(root, 'trial.sqlite'),
                 baselinePackage: baseline,
                 baselineSha256: createHash('sha256').update(baseline).digest('hex'),
-                publicKey, profile: 'ssm-3.8.3-int-developer',
+                publicKey, authorityKey: authority.publicKey, profile: 'ssm-3.8.3-int-developer',
             };
             let store = openStartupLabStore(options);
             let staleStore;
@@ -521,7 +531,32 @@ test('recovers after an OTA key change and rejects operations on stale handles',
                 /stale or conflicting/u);
             assert.throws(() => openStartupLabStore({ ...options, keyGeneration: -1 }),
                 /Invalid Startup signing trust configuration/u);
-            const nextStore = openStartupLabStore({ ...options, publicKey: replacement.publicKey, keyGeneration: 1 });
+            const change = { ...options, publicKey: replacement.publicKey, keyGeneration: 1 };
+            const delegation = startupLabKeyAuthorization(change);
+            const authorized = { ...change, authorizationSignature: sign(null, delegation, authority.privateKey) };
+            assert.throws(() => openStartupLabStore(change), /authorization is invalid/u);
+            assert.throws(() => openStartupLabStore({
+                ...change, authorizationSignature: sign(null, delegation, privateKey)
+            }), /authorization is invalid/u);
+            assert.throws(() => openStartupLabStore({
+                ...change, authorityKey: otherAuthority.publicKey,
+                authorizationSignature: sign(null, delegation, otherAuthority.privateKey)
+            }), /differs from the local pin/u);
+            assert.throws(() => openStartupLabStore({ ...authorized, profile: 'ssm-other' }),
+                /authorization is invalid/u);
+            assert.throws(() => openStartupLabStore({
+                ...authorized, baselinePackage: candidate,
+                baselineSha256: createHash('sha256').update(candidate).digest('hex')
+            }), /authorization is invalid/u);
+            assert.throws(() => openStartupLabStore({ ...authorized, keyGeneration: 2 }),
+                /authorization is invalid/u);
+            assert.throws(() => openStartupLabStore({ ...authorized, publicKey }),
+                /authorization is invalid/u);
+            assert.throws(() => openStartupLabStore({ ...authorized, databasePath: join(root, 'unconfigured.sqlite') }),
+                /must be pinned before rotating/u);
+            assert.throws(() => openStartupLabStore({ ...options, authorityKey: undefined }),
+                /differs from the local pin/u);
+            const nextStore = openStartupLabStore(authorized);
             staleStore = store;
             store = nextStore;
             assert.throws(() => openStartupLabStore(options), /stale or conflicting/u);
@@ -548,6 +583,10 @@ test('recovers after an OTA key change and rejects operations on stale handles',
             const fresh = installer.beginBoot(conditions);
             assert.equal(fresh.trialStarted, true);
             assert.equal(installer.finishBoot(fresh.bootId, true).confirmedSequence, 4);
+            const confirmed = store.selectedPackage();
+            store.close();
+            store = openStartupLabStore(authorized);
+            assert.deepEqual(store.selectedPackage(), confirmed);
         });
     }
 });
