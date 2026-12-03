@@ -8,38 +8,72 @@ connection after download. Python must already be installed.
 
 ## Download and check
 
-Download `JiboRevival-Offline-Review.zip`, its `.sha256` companion and
-`release-manifest.json` from that exact release. The ZIP is 4,646,449 bytes and
-its SHA-256 is:
+Download the [review ZIP](https://github.com/Jibo-Revival-Group/JiboAutoMod/releases/download/offline-review-2026.11.05-preview.2/JiboRevival-Offline-Review.zip).
+The same release provides the [checksum](https://github.com/Jibo-Revival-Group/JiboAutoMod/releases/download/offline-review-2026.11.05-preview.2/JiboRevival-Offline-Review.zip.sha256)
+and [release manifest](https://github.com/Jibo-Revival-Group/JiboAutoMod/releases/download/offline-review-2026.11.05-preview.2/release-manifest.json)
+for a separate integrity check. The ZIP is 4,646,449 bytes. Its SHA-256 is
 
 ```text
 7bde6ff97c13d24abd9d4ef62c590c8aca28aa8053ad53aac528816faffa8ed3
 ```
 
-Check the downloaded ZIP before extracting:
+From the folder containing the downloaded ZIP, run the block for your OS.
+It checks the archive before extracting, creates a fresh output directory,
+and generates a local review without starting a server.
 
 ```powershell
-# Windows PowerShell, in the download folder
-Get-FileHash .\JiboRevival-Offline-Review.zip -Algorithm SHA256
+# Windows PowerShell
+& {
+    $ErrorActionPreference = 'Stop'
+    $zip = 'JiboRevival-Offline-Review.zip'
+    $expected = '7bde6ff97c13d24abd9d4ef62c590c8aca28aa8053ad53aac528816faffa8ed3'
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $expected) {
+        throw 'Archive checksum mismatch. Download the ZIP again from the release.'
+    }
+    $output = New-Item -ItemType Directory -Path ('openjibo-conversion-demo-' + [guid]::NewGuid().ToString('N'))
+    Expand-Archive -LiteralPath $zip -DestinationPath $output.FullName
+    Push-Location -LiteralPath $output.FullName
+    try {
+        if (Get-Command py -ErrorAction SilentlyContinue) {
+            py -3 -I -B demo_review.py
+        } else {
+            python -I -B demo_review.py
+        }
+        if ($LASTEXITCODE -ne 0) { throw 'The offline demo failed.' }
+    } finally {
+        Pop-Location
+    }
+}
 ```
 
 ```bash
-# Linux
-sha256sum JiboRevival-Offline-Review.zip
-# macOS
-shasum -a 256 JiboRevival-Offline-Review.zip
+# Linux or macOS
+(
+  set -eu
+  zip=JiboRevival-Offline-Review.zip
+  expected=7bde6ff97c13d24abd9d4ef62c590c8aca28aa8053ad53aac528816faffa8ed3
+  actual=$(python3 -I -B -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$zip")
+  if [ "$actual" != "$expected" ]; then
+    printf '%s\n' 'Archive checksum mismatch. Download the ZIP again from the release.' >&2
+    exit 1
+  fi
+  output=$(mktemp -d ./openjibo-conversion-demo.XXXXXX)
+  python3 -I -B -m zipfile -e "$zip" "$output"
+  cd "$output"
+  python3 -I -B demo_review.py
+)
 ```
 
-Compare the complete hash with the published checksum and the value above.
-These are integrity checks, not a digital signature or proof of trustworthy
-acquisition. The release manifest binds the 53 payload files to source
-`e148736e75a1a22da22bbeea063042acbecf93e8`. Keep older release evidence with its
-own archive; these values describe this release only.
+Open the `reviewFile` path printed by the command in your browser. The SHA-256
+check verifies archive integrity. The release manifest records the 53 payload
+hashes for source `e148736e75a1a22da22bbeea063042acbecf93e8`.
 
 ## Open the demo
 
-Extract the entire ZIP to a new writable local folder. On Windows, double-click
-`Run-Demo.cmd`, or run this from the extracted folder:
+To generate a fresh report after extraction and open it automatically, run the
+command from the extracted folder. On Windows, you can also double-click
+`Run-Demo.cmd`. If Windows has `python` and no `py` launcher, use `python`
+in place of `py -3` in the PowerShell examples below.
 
 ```powershell
 py -3 -I -B demo_review.py --open
