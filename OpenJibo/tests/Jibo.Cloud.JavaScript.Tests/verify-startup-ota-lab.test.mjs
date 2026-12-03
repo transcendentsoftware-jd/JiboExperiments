@@ -155,7 +155,15 @@ test('persists Startup recovery and rejects attempted or confirmed offers across
         fixtureDatabase.close();
     }
     store.close();
+    // Model a store written before the trust table existed.
+    const legacy = new DatabaseSync(options.databasePath);
+    try {
+        legacy.exec('DROP TABLE startup_lab_trust');
+    } finally {
+        legacy.close();
+    }
     store = openStartupLabStore(options);
+    assert.deepEqual(store.selectedPackage(), { bytes: candidate, version: '0.3.1' });
     assert.equal(store.beginBoot(conditions).reason, 'unconfirmed-boot-restored');
     assert.deepEqual(store.selectedPackage(), { bytes: baseline, version: '0.3.0' });
     assert.equal(store.finishBoot(launched.bootId, true).reason, 'boot-observation-mismatch');
@@ -471,7 +479,7 @@ test('recovers from an incomplete staged record or a corrupt staged package acro
     }
 });
 
-test('recovers when the configured OTA key no longer trusts a staged or confirmed package', async (t) => {
+test('recovers after an OTA key change and rejects operations on stale handles', async (t) => {
     const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
     const { startupLabInstaller } = await import('../../scripts/bootstrap/startup-ota-lab-installer.mjs');
     const { candidate, baseline, offer } = buildFixture();
@@ -482,8 +490,8 @@ test('recovers when the configured OTA key no longer trusts a staged or confirme
         return { ...input, signature: sign(null, input.metadata, key) };
     };
 
-    for (const confirmed of [false, true]) {
-        await t.test(confirmed ? 'confirmed package' : 'staged package', (t) => {
+    for (const phase of ['staged', 'booting', 'confirmed']) {
+        await t.test(phase + ' package', (t) => {
             const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'openjibo-lab-key-replacement-'));
             const options = {
                 databasePath: join(root, 'trial.sqlite'),
@@ -492,28 +500,47 @@ test('recovers when the configured OTA key no longer trusts a staged or confirme
                 publicKey, profile: 'ssm-3.8.3-int-developer',
             };
             let store = openStartupLabStore(options);
+            let staleStore;
             t.after(() => {
+                staleStore?.close();
                 store?.close();
                 rmSync(root, { recursive: true, force: true });
             });
             let installer = startupLabInstaller({ store, root, python: process.env.PYTHON });
             const baselineInstall = installer.beginBoot(conditions).installation;
             assert.equal(store.stage(signed(3), conditions).accepted, true);
-            if (confirmed) {
-                const boot = installer.beginBoot(conditions);
+            let boot;
+            if (phase !== 'staged') {
+                boot = installer.beginBoot(conditions);
                 assert.equal(boot.trialStarted, true);
-                assert.equal(installer.finishBoot(boot.bootId, true).confirmedSequence, 3);
+                if (phase === 'confirmed')
+                    assert.equal(installer.finishBoot(boot.bootId, true).confirmedSequence, 3);
             }
 
-            store.close();
-            store = null;
-            store = openStartupLabStore({ ...options, publicKey: replacement.publicKey });
+            assert.throws(() => openStartupLabStore({ ...options, publicKey: replacement.publicKey }),
+                /stale or conflicting/u);
+            assert.throws(() => openStartupLabStore({ ...options, keyGeneration: -1 }),
+                /Invalid Startup signing trust configuration/u);
+            const nextStore = openStartupLabStore({ ...options, publicKey: replacement.publicKey, keyGeneration: 1 });
+            staleStore = store;
+            store = nextStore;
+            assert.throws(() => openStartupLabStore(options), /stale or conflicting/u);
+            assert.throws(() => staleStore.stage(signed(4), conditions), /signing trust changed/u);
+            assert.throws(() => staleStore.selectedPackage(), /signing trust changed/u);
+            assert.throws(() => staleStore.beginBoot(conditions), /signing trust changed/u);
+            assert.throws(() => staleStore.withdrawStagedOffer(), /signing trust changed/u);
+            assert.throws(() => staleStore.restoreBaseline(), /signing trust changed/u);
+            if (boot) assert.throws(() => staleStore.finishBoot(boot.bootId, true), /signing trust changed/u);
             installer = startupLabInstaller({ store, root, python: process.env.PYTHON });
-            if (confirmed)
+            if (phase === 'confirmed')
                 assert.throws(() => store.selectedPackage(), /failed its integrity check/u);
             const recovered = installer.beginBoot(conditions);
             assert.equal(recovered.trialStarted, false);
-            assert.equal(recovered.baselineRestored, true);
+            assert.equal(recovered.reason, {
+                staged: 'staged-record-mismatch',
+                booting: 'unconfirmed-boot-restored',
+                confirmed: 'confirmed-package-mismatch'
+            }[phase]);
             assert.deepEqual(recovered.installation, baselineInstall);
             assert.equal(store.stage(signed(4), conditions).reason, 'unverified-metadata');
             assert.equal(store.stage(signed(3, replacement.privateKey), conditions).reason, 'expired-or-stale');

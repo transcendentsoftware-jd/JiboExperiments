@@ -175,12 +175,14 @@ confirmed release. If the bytes or signed evidence fail verification, the next
 boot selects the verified baseline and keeps the confirmed sequence. Older
 lab state that discarded the signature also recovers to the baseline. A newer
 signed offer can then start a new trial.
-The detached lab also tests key replacement by closing the store and reopening
-it with a different trusted public key. Both staged and confirmed packages from
-the former key recover to the pinned baseline. The sequence floor remains in
-force even for offers signed by the replacement key. Establishing the authority
-to change the configured key and coordinating that change on a physical robot
-remain separate release work.
+The detached lab records the configured key fingerprint and generation.
+Opening the same store with a higher configured generation makes older store
+handles refuse package selection, offers, and boot confirmation. A different
+key at the same generation is refused. The replacement store recovers staged,
+booting, and confirmed packages from the former key to the pinned baseline.
+The sequence floor remains in force for the replacement key. Establishing
+authority for a configuration change and coordinating code that already
+obtained package bytes remain separate release work.
 ### Study SSM 3.8.3 startup boundary
 
 Read-only inspection of the study backup found two Electron entry points.
