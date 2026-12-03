@@ -108,15 +108,7 @@ def materialize(root, version, data, check_only=False):
                 staged.rename(release)
                 sync_directory(releases)
         verify_files(release, files)
-        if os.path.lexists(selection) and read_regular(selection) == encoded:
-            return receipt
-        fd, temporary = tempfile.mkstemp(dir=root)
-        try:
-            write(os.fdopen(fd, "wb"), encoded)
-            os.replace(temporary, selection)
-            sync_directory(root)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        return receipt
     directory(releases)
     verify_files(release, files)
     if read_regular(selection) != encoded:
@@ -126,7 +118,7 @@ def materialize(root, version, data, check_only=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("install", "verify"))
+    parser.add_argument("action", choices=("prepare", "verify"))
     parser.add_argument("root", type=Path)
     parser.add_argument("version")
     args = parser.parse_args()

@@ -180,6 +180,17 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
         return decision.accepted && decision.sequence === sequence ? packageBytes : null;
     }
 
+    function withSelectedPackage(action) {
+        return withCurrentTrust((state) => {
+            const active = state.phase === 'booting' || state.phase === 'confirmed';
+            const bytes = active ? verifiedCandidate(state) : Buffer.from(state.baseline);
+            if (!bytes || (!active && sha256(bytes) !== baselineSha256)) {
+                throw new Error('The selected Startup package failed its integrity check.');
+            }
+            return action({ version: active ? candidateVersion : baselineVersion, bytes });
+        });
+    }
+
     return {
         stage(offer, conditions) {
             return withCurrentTrust((state) => {
@@ -254,15 +265,10 @@ export function openStartupLabStore({ databasePath, baselinePackage, baselineSha
         },
 
         selectedPackage() {
-            return withCurrentTrust((state) => {
-                const active = state.phase === 'booting' || state.phase === 'confirmed';
-                const bytes = active ? verifiedCandidate(state) : Buffer.from(state.baseline);
-                if (!bytes || (!active && sha256(bytes) !== baselineSha256)) {
-                    throw new Error('The selected Startup package failed its integrity check.');
-                }
-                return { version: active ? candidateVersion : baselineVersion, bytes };
-            });
+            return withSelectedPackage((selected) => selected);
         },
+
+        withSelectedPackage,
 
         restoreBaseline() {
             return withCurrentTrust((state) => {

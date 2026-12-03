@@ -591,6 +591,56 @@ test('recovers after an OTA key change and rejects operations on stale handles',
     }
 });
 
+test('a prepared package cannot replace the selection after OTA trust changes', async (t) => {
+    const { openStartupLabStore, startupLabKeyAuthorization } =
+        await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
+    const { startupLabInstaller } = await import('../../scripts/bootstrap/startup-ota-lab-installer.mjs');
+    const { candidate, baseline, offer } = buildFixture();
+    const authority = generateKeyPairSync('ed25519');
+    const replacement = generateKeyPairSync('ed25519');
+    const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'openjibo-ota-publication-race-'));
+    const options = {
+        databasePath: join(root, 'trial.sqlite'), baselinePackage: baseline,
+        baselineSha256: createHash('sha256').update(baseline).digest('hex'),
+        publicKey, authorityKey: authority.publicKey, profile: 'ssm-3.8.3-int-developer'
+    };
+    const conditions = { optedIn: true, converted: true, nowMs };
+    const stale = openStartupLabStore(options);
+    let current;
+    let recovered;
+    t.after(() => {
+        current?.close();
+        stale.close();
+        rmSync(root, { recursive: true, force: true });
+    });
+
+    const baselineInstall = startupLabInstaller({ store: stale, root, python: process.env.PYTHON })
+        .beginBoot(conditions).installation;
+    assert.equal(stale.stage(request({ ...offer, sequence: 3 }, { packageBytes: candidate }), conditions).accepted, true);
+    const selection = join(root, 'selected.json');
+    const preparedDigest = createHash('sha256').update(candidate).digest('hex');
+    const atPublicationBoundary = {
+        ...stale,
+        withSelectedPackage(publish) {
+            // The real child has prepared and verified the candidate files at
+            // this point. The former process has not published its selection.
+            const manifest = JSON.parse(readFileSync(join(root, 'releases', preparedDigest, 'package.json'), 'utf8'));
+            assert.equal(manifest.version, '0.3.1');
+            assert.deepEqual(JSON.parse(readFileSync(selection, 'utf8')), baselineInstall);
+            const change = { ...options, keyGeneration: 1, publicKey: replacement.publicKey };
+            const authorizationSignature = sign(null, startupLabKeyAuthorization(change), authority.privateKey);
+            current = openStartupLabStore({ ...change, authorizationSignature });
+            recovered = startupLabInstaller({ store: current, root, python: process.env.PYTHON }).beginBoot(conditions);
+            return stale.withSelectedPackage(publish);
+        }
+    };
+    const formerInstaller = startupLabInstaller({ store: atPublicationBoundary, root, python: process.env.PYTHON });
+    assert.throws(() => formerInstaller.beginBoot(conditions), /signing trust changed/u);
+    assert.equal(recovered.reason, 'unconfirmed-boot-restored');
+    assert.deepEqual(recovered.installation, baselineInstall);
+    assert.deepEqual(JSON.parse(readFileSync(selection, 'utf8')), baselineInstall);
+});
+
 test('retains the signed confirmed package after offer expiry and rejects a replacement with a matching local digest', async (t) => {
     const { DatabaseSync } = await import('node:sqlite');
     const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');

@@ -191,9 +191,15 @@ without an authority pin can enroll one at generation zero using its existing
 release key. An older disposable lab database already rotated without a pin
 must be recreated to test authorized rotation.
 
+The detached installer prepares immutable files before publishing the selected
+package. Publication then rechecks the signing trust and package under the
+store lock. The fixture changes the key after the candidate files are prepared
+and before the former installer can publish them. The newer installer recovers
+the pinned baseline, and the former installer cannot replace its selection.
+
 A real release still needs a protected bootstrap path for the public authority,
-custody and recovery for its private key, and coordination of processes that
-already obtained package bytes.
+custody and recovery for its private key, and coordination with a renderer
+that has already loaded the previous package.
 ### Study SSM 3.8.3 startup boundary
 
 Read-only inspection of the study backup found two Electron entry points.

@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync,
+    writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -7,31 +9,86 @@ import { fileURLToPath } from 'node:url';
 const materializer = fileURLToPath(new URL('./materialize-startup-ota-lab.py', import.meta.url));
 const installedFilesMismatch = 3;
 
+function publishSelection(root, receipt) {
+    const selection = join(root, 'selected.json');
+    const encoded = Buffer.from(
+        `{"packageSha256": "${receipt.packageSha256}", "relativeDirectory": "${receipt.relativeDirectory}", "version": "${receipt.version}"}
+`
+    );
+    const previous = lstatSync(selection, { throwIfNoEntry: false });
+    if (previous) {
+        if (!previous.isFile() || previous.nlink !== 1 || previous.size > 4096) {
+            throw new Error('Unexpected Startup selection file.');
+        }
+        if (readFileSync(selection).equals(encoded)) return;
+    }
+
+    const temporary = join(root, `.selection-${randomUUID()}`);
+    const fd = openSync(temporary, 'wx', 0o600);
+    let published = false;
+    try {
+        try {
+            writeFileSync(fd, encoded);
+            fsyncSync(fd);
+        } finally {
+            closeSync(fd);
+        }
+        renameSync(temporary, selection);
+        published = true;
+        if (process.platform !== 'win32') {
+            const directory = openSync(root, 'r');
+            try {
+                fsyncSync(directory);
+            } finally {
+                closeSync(directory);
+            }
+        }
+    } finally {
+        if (!published) unlinkSync(temporary);
+    }
+}
+
 // Run one boot coordinator per detached lab directory. The SQLite store
 // records the attempt before the coordinator publishes the skill files.
 export function startupLabInstaller({ store, root, python = process.platform === 'win32' ? 'python' : 'python3' }) {
     function materialize(action) {
         const { bytes, version } = store.selectedPackage();
-        return JSON.parse(execFileSync(python, ['-B', materializer, action, root, version], {
+        const receipt = JSON.parse(execFileSync(python, ['-B', materializer, action, root, version], {
             input: bytes, encoding: 'utf8', timeout: 15_000, maxBuffer: 64_000,
             stdio: ['pipe', 'pipe', 'pipe']
         }));
+        if (action === 'prepare') {
+            const digest = createHash('sha256').update(bytes).digest('hex');
+            if (receipt.version !== version || receipt.packageSha256 !== digest ||
+                receipt.relativeDirectory !== `releases/${digest}`) {
+                throw new Error('Startup preparation receipt differs from the selected package.');
+            }
+            // The subprocess prepares immutable files. Only this process can
+            // publish the selection, while the store holds the trust check.
+            store.withSelectedPackage((current) => {
+                if (current.version !== version || !current.bytes.equals(bytes)) {
+                    throw new Error('Startup package selection changed during preparation.');
+                }
+                publishSelection(root, receipt);
+            });
+        }
+        return receipt;
     }
 
     return {
         beginBoot(conditions) {
             const boot = store.beginBoot(conditions);
             try {
-                return { ...boot, installation: materialize('install') };
+                return { ...boot, installation: materialize('prepare') };
             } catch (error) {
                 if (boot.reason === 'confirmed-release' && error.status === installedFilesMismatch) {
                     const restored = store.restoreBaseline();
                     return { trialStarted: false, reason: 'confirmed-installation-mismatch', ...restored,
-                        installation: materialize('install') };
+                        installation: materialize('prepare') };
                 }
                 if (!boot.trialStarted) throw error;
                 store.finishBoot(boot.bootId, false);
-                return { trialStarted: false, reason: 'candidate-install-failed', installation: materialize('install') };
+                return { trialStarted: false, reason: 'candidate-install-failed', installation: materialize('prepare') };
             }
         },
 
@@ -43,21 +100,21 @@ export function startupLabInstaller({ store, root, python = process.platform ===
                     const restored = store.finishBoot(bootId, false);
                     if (!restored.baselineRestored) return restored;
                     return { accepted: false, reason: 'installation-mismatch', baselineRestored: true,
-                        installation: materialize('install') };
+                        installation: materialize('prepare') };
                 }
             }
             const result = store.finishBoot(bootId, healthy);
-            return result.baselineRestored ? { ...result, installation: materialize('install') } : result;
+            return result.baselineRestored ? { ...result, installation: materialize('prepare') } : result;
         },
 
         restoreBaseline() {
             const result = store.restoreBaseline();
-            return { ...result, installation: materialize('install') };
+            return { ...result, installation: materialize('prepare') };
         },
 
         withdrawStagedOffer() {
             const result = store.withdrawStagedOffer();
-            return result.baselineRestored ? { ...result, installation: materialize('install') } : result;
+            return result.baselineRestored ? { ...result, installation: materialize('prepare') } : result;
         }
     };
 }
