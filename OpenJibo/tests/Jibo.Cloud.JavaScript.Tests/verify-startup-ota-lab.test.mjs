@@ -471,6 +471,60 @@ test('recovers from an incomplete staged record or a corrupt staged package acro
     }
 });
 
+test('recovers when the configured OTA key no longer trusts a staged or confirmed package', async (t) => {
+    const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
+    const { startupLabInstaller } = await import('../../scripts/bootstrap/startup-ota-lab-installer.mjs');
+    const { candidate, baseline, offer } = buildFixture();
+    const replacement = generateKeyPairSync('ed25519');
+    const conditions = { optedIn: true, converted: true, nowMs };
+    const signed = (sequence, key = privateKey) => {
+        const input = request({ ...offer, sequence }, { packageBytes: candidate });
+        return { ...input, signature: sign(null, input.metadata, key) };
+    };
+
+    for (const confirmed of [false, true]) {
+        await t.test(confirmed ? 'confirmed package' : 'staged package', (t) => {
+            const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'openjibo-lab-key-replacement-'));
+            const options = {
+                databasePath: join(root, 'trial.sqlite'),
+                baselinePackage: baseline,
+                baselineSha256: createHash('sha256').update(baseline).digest('hex'),
+                publicKey, profile: 'ssm-3.8.3-int-developer',
+            };
+            let store = openStartupLabStore(options);
+            t.after(() => {
+                store?.close();
+                rmSync(root, { recursive: true, force: true });
+            });
+            let installer = startupLabInstaller({ store, root, python: process.env.PYTHON });
+            const baselineInstall = installer.beginBoot(conditions).installation;
+            assert.equal(store.stage(signed(3), conditions).accepted, true);
+            if (confirmed) {
+                const boot = installer.beginBoot(conditions);
+                assert.equal(boot.trialStarted, true);
+                assert.equal(installer.finishBoot(boot.bootId, true).confirmedSequence, 3);
+            }
+
+            store.close();
+            store = null;
+            store = openStartupLabStore({ ...options, publicKey: replacement.publicKey });
+            installer = startupLabInstaller({ store, root, python: process.env.PYTHON });
+            if (confirmed)
+                assert.throws(() => store.selectedPackage(), /failed its integrity check/u);
+            const recovered = installer.beginBoot(conditions);
+            assert.equal(recovered.trialStarted, false);
+            assert.equal(recovered.baselineRestored, true);
+            assert.deepEqual(recovered.installation, baselineInstall);
+            assert.equal(store.stage(signed(4), conditions).reason, 'unverified-metadata');
+            assert.equal(store.stage(signed(3, replacement.privateKey), conditions).reason, 'expired-or-stale');
+            assert.equal(store.stage(signed(4, replacement.privateKey), conditions).accepted, true);
+            const fresh = installer.beginBoot(conditions);
+            assert.equal(fresh.trialStarted, true);
+            assert.equal(installer.finishBoot(fresh.bootId, true).confirmedSequence, 4);
+        });
+    }
+});
+
 test('retains the signed confirmed package after offer expiry and rejects a replacement with a matching local digest', async (t) => {
     const { DatabaseSync } = await import('node:sqlite');
     const { openStartupLabStore } = await import('../../scripts/bootstrap/startup-ota-lab-store.mjs');
