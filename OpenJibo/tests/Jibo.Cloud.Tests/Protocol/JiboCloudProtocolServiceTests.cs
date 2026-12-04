@@ -2773,7 +2773,10 @@ public sealed class JiboCloudProtocolServiceTests
 
         Assert.Equal(200, start.StatusCode);
 
-        await Task.Delay(1000);
+        var downloading = await WaitForSchedulerDownloadDataKindAsync(JsonValueKind.Object);
+        Assert.Equal(JsonValueKind.Object, downloading.GetProperty("data").ValueKind);
+        var completed = await WaitForSchedulerDownloadDataKindAsync(JsonValueKind.Null);
+        Assert.Equal(JsonValueKind.Null, completed.GetProperty("data").ValueKind);
 
         var updates = await _service.DispatchAsync(new ProtocolEnvelope
         {
