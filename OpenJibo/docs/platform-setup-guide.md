@@ -227,6 +227,15 @@ choose a paid provider, infer cloud ownership from legacy credentials or make
 offline conversion depend on the managed service. Preserve personal and
 calibration data. Unknown device layouts require an audit result, not guessed writes.
 
+### Choose the backup that matches your task
+
+| Task | Keep this recovery material |
+| --- | --- |
+| Recover the robot's original storage after a conversion | Keep the verified recovery image for that exact robot. Use the supported backup and verification steps for your tool computer and robot in the [JiboAutoMod instructions](https://github.com/Jibo-Revival-Group/JiboAutoMod). |
+| Practice first-time provisioning on Ubuntu | [Use a detached copy of a verified backup](oobe-and-repeat-deployment-test-plan.md#rehearse-provisioning-against-a-verified-backup). Keep the original verification receipt and device credentials private. |
+| Rebuild a self-hosted OpenJibo server | Use the [server backup and recovery guide](self-hosted-recovery.md) to capture its data and configuration. Retain the matching recovery material for that installation. |
+| Recover supported device data from a managed backup | Scheduled robot backup and assisted restore are in qualification. Keep your device recovery image available while that path is being tested. |
+
 ## Delivery checklist
 
 | Milestone | Acceptance required before calling it delivered |
