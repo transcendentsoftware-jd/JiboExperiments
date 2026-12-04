@@ -16,6 +16,36 @@ function validateStateRoot(root) {
     }
 }
 
+function validCaptureReceipt(receipt) {
+    return receipt && typeof receipt.uploadId === 'string' && receipt.uploadId.length === 36 &&
+        uploadIdPattern.test(receipt.uploadId) && receipt.uploadId !== emptyId &&
+        Number.isSafeInteger(receipt.bytes) && receipt.bytes > 0 &&
+        typeof receipt.sha256 === 'string' && receipt.sha256.length === 64 && /^[a-f0-9]+$/.test(receipt.sha256);
+}
+
+function openDetachedBackupCapture(archiveFile, receipt) {
+    if (!validCaptureReceipt(receipt) || typeof archiveFile !== 'string' || !path.isAbsolute(archiveFile)) {
+        throw new Error('A detached backup requires an absolute archive path and a complete capture receipt.');
+    }
+    validateStateRoot(path.dirname(archiveFile));
+    var flags = fs.constants;
+    var fd = fs.openSync(archiveFile, flags.O_RDONLY | flags.O_NOFOLLOW | flags.O_NONBLOCK);
+    try {
+        var info = fs.fstatSync(fd);
+        if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid() ||
+            (info.mode & 63) !== 0 || info.size !== receipt.bytes) {
+            throw new Error('The detached backup is not a private regular file of the declared size.');
+        }
+        return {
+            stream: fs.createReadStream(archiveFile, { fd: fd }),
+            receipt: { uploadId: receipt.uploadId, bytes: receipt.bytes, sha256: receipt.sha256 }
+        };
+    } catch (error) {
+        fs.closeSync(fd);
+        throw error;
+    }
+}
+
 function writeAll(fd, buffer) {
     var offset = 0;
     while (offset < buffer.length) {
@@ -128,11 +158,24 @@ function runScheduledBackupOnce(options) {
             }
         }
 
+        var captureReceipt;
         return Promise.resolve().then(function () {
             return capture(id);
         }).then(function (source) {
+            if (source && typeof source.on !== 'function' && source.stream) {
+                captureReceipt = source.receipt;
+                source = source.stream;
+                if (!validCaptureReceipt(captureReceipt) ||
+                    captureReceipt.uploadId !== id || captureReceipt.bytes > limit) {
+                    source.destroy();
+                    throw new Error('The detached capture receipt does not match this backup attempt or size limit.');
+                }
+            }
             return spoolArchive(source, fd, limit);
         }).then(function (archive) {
+            if (captureReceipt && (captureReceipt.bytes !== archive.bytes || captureReceipt.sha256 !== archive.sha256)) {
+                throw new Error('The detached archive does not match its capture receipt.');
+            }
             fs.fsyncSync(fd);
             return Promise.resolve(upload({
                 uploadId: id, archivePath: archivePath, bytes: archive.bytes, sha256: archive.sha256
@@ -153,4 +196,7 @@ function runScheduledBackupOnce(options) {
     });
 }
 
-module.exports = { runScheduledBackupOnce: runScheduledBackupOnce };
+module.exports = {
+    runScheduledBackupOnce: runScheduledBackupOnce,
+    openDetachedBackupCapture: openDetachedBackupCapture
+};

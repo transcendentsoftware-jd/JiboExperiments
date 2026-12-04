@@ -28,8 +28,15 @@ and prevents replay. The loopback HTTPS transport supports this path. The
 forced-exit fixture kills the runner after reading the archive and verifies
 that the same ID is skipped and a fresh ID can complete.
 
-The supplied fixtures use synthetic capture and upload adapters. A stock
-archive export, a provider-authenticated upload adapter and physical recovery
+A local producer can pass a completed detached archive to
+openDetachedBackupCapture with the upload ID, byte count and SHA-256 it
+recorded. The archive must be a private regular file in an owned private
+directory. The adapter opens the file once, refuses links, and the runner
+checks the receipt against the staged bytes before invoking the upload adapter.
+The caller retains the producer's original file.
+
+The signed HTTPS fixture exercises this receipt-bound handoff with synthetic
+archive bytes. A stock archive producer, its data scope, and physical restore
 still need qualification before the runner can be installed.
 
 The signed HTTPS protocol is covered by a separate loopback fixture.

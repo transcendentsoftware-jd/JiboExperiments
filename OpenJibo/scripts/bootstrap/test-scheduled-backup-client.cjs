@@ -7,7 +7,8 @@ var fs = require('fs');
 var os = require('os');
 var path = require('path');
 var stream = require('stream');
-var run = require('./scheduled-backup-client').runScheduledBackupOnce;
+var backup = require('./scheduled-backup-client');
+var run = backup.runScheduledBackupOnce;
 
 var id = '1767daa7-057a-4688-8fe6-816ac0645eb0';
 var next = '9e5a3ea5-1b6f-473c-8e58-35927db4d6d1';
@@ -119,6 +120,51 @@ function emptyCapture() {
     return rejects(function () { return run(fixture); }, /capture was empty/);
 }
 
+function detachedCapture() {
+    var directory = path.join(root, 'producer');
+    fs.mkdirSync(directory, 448);
+    var archive = path.join(directory, 'archive.bin');
+    var linked = path.join(directory, 'link.bin');
+    fs.writeFileSync(archive, expected, { mode: 384 });
+    fs.symlinkSync(archive, linked);
+    var receipt = { uploadId: id, bytes: expected.length, sha256: digest };
+    assert.throws(function () { backup.openDetachedBackupCapture(linked, receipt); }, /ELOOP/);
+    fs.unlinkSync(linked);
+    fs.linkSync(archive, linked);
+    assert.throws(function () { backup.openDetachedBackupCapture(archive, receipt); }, /private regular file/);
+    fs.unlinkSync(linked);
+
+    function completedCapture(overrides) {
+        return backup.openDetachedBackupCapture(archive, Object.assign({}, receipt, overrides));
+    }
+    assert.throws(function () { completedCapture({ bytes: expected.length - 1 }); }, /declared size/);
+    fs.chmodSync(archive, 420);
+    assert.throws(function () { completedCapture(); }, /private regular file/);
+    fs.chmodSync(archive, 384);
+    var valid = options('detached-valid', { capture: function () { return completedCapture(); } });
+    var wrongId = options('detached-other-attempt', {
+        capture: function () { return completedCapture({ uploadId: next }); }, upload: unexpected
+    });
+    var changed = options('detached-changed', {
+        capture: function () {
+            var opened = completedCapture();
+            fs.writeFileSync(archive, Buffer.alloc(expected.length, 9));
+            return opened;
+        },
+        upload: unexpected
+    });
+    return run(valid).then(function (result) {
+        assert.strictEqual(result.status, 'uploaded');
+        return rejects(function () { return run(wrongId); }, /does not match this backup attempt/);
+    }).then(function () {
+        return rejects(function () { return run(changed); }, /does not match its capture receipt/);
+    }).then(function () {
+        assert.ok(fs.existsSync(archive));
+        fs.unlinkSync(archive);
+        fs.rmdirSync(directory);
+    });
+}
+
 function runCrashWorker(stateRoot) {
     run({
         stateRoot: stateRoot,
@@ -187,7 +233,7 @@ function cleanup() {
     fs.rmdirSync(root);
 }
 
-var cases = [idle, completedAndRepeated, concurrentPolls, oversize, malformedId, ambiguousReceipt, emptyCapture];
+var cases = [idle, completedAndRepeated, concurrentPolls, oversize, malformedId, ambiguousReceipt, emptyCapture, detachedCapture];
 if (process.platform === 'linux') cases.push(processExitDuringUpload);
 
 cases.reduce(function (done, test) { return done.then(function () { return check(test); }); }, Promise.resolve())

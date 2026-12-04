@@ -7,9 +7,8 @@ var https = require('https');
 var os = require('os');
 var path = require('path');
 var spawn = require('child_process').execFileSync;
-var Readable = require('stream').Readable;
 var transport = require('./scheduled-backup-transport').createScheduledBackupTransport;
-var run = require('./scheduled-backup-client').runScheduledBackupOnce;
+var backup = require('./scheduled-backup-client');
 
 var id = '1767daa7-057a-4688-8fe6-816ac0645eb0';
 var access = 'synthetic-access';
@@ -129,13 +128,11 @@ server.listen(0, '127.0.0.1', function () {
     var detached = path.join(root, 'detached.bin');
     fs.writeFileSync(detached, bytes, { mode: 384 });
     var pending = Object.assign({ archivePath: detached }, manifest);
-    run({
+    backup.runScheduledBackupOnce({
         anonymousSpool: process.platform === 'linux',
         stateRoot: stateRoot, maximumBytes: bytes.length,
         poll: adapters.poll, upload: adapters.upload,
-        capture: function () {
-            return new Readable({ read: function () { this.push(bytes); this.push(null); } });
-        }
+        capture: function () { return backup.openDetachedBackupCapture(detached, manifest); }
     }).then(function (result) {
         assert.strictEqual(result.status, 'uploaded');
         assert.deepStrictEqual(observations, ['poll', 'authorize', 'upload']);
