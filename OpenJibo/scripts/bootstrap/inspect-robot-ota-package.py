@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only inspector for the outer stock robot OTA tar envelope."""
+"""Read-only inspector for detached stock robot OTA packages and backup archives."""
 
 from __future__ import annotations
 
@@ -37,11 +37,12 @@ class InspectionError(Exception):
 class _BoundedBz2Reader:
     """Incremental bzip2 reader with compressed and expanded byte ceilings."""
 
-    def __init__(self, source: Any, compressed_limit: int, expanded_limit: int) -> None:
+    def __init__(self, source: Any, compressed_limit: int, expanded_limit: int, *, verify_digest: bool = False) -> None:
         self.source = source
         self.compressed_limit = compressed_limit
         self.expanded_limit = expanded_limit
         self.decoder = bz2.BZ2Decompressor()
+        self.compressed_digest = hashlib.sha256() if verify_digest else None
         self.compressed_bytes = 0
         self.decompressed_bytes = 0
         self.buffer = bytearray()
@@ -63,6 +64,8 @@ class _BoundedBz2Reader:
                 self.compressed_bytes += len(compressed)
                 if self.compressed_bytes > self.compressed_limit:
                     raise InspectionError("nested-compressed-byte-limit-exceeded")
+                if self.compressed_digest is not None:
+                    self.compressed_digest.update(compressed)
 
             output_limit = min(requested - len(self.buffer), READ_CHUNK_BYTES,
                                self.expanded_limit - self.decompressed_bytes + 1)
@@ -150,83 +153,93 @@ def _inspect_nested_filesystem(archive: tarfile.TarFile,
     if compressed is None:
         raise InspectionError("nested-filesystem-content-unreadable")
 
-    reader = _BoundedBz2Reader(compressed, MAX_NESTED_COMPRESSED_BYTES,
-                               MAX_NESTED_DECOMPRESSED_BYTES)
+    with compressed:
+        return _inspect_bz2_tar(compressed, filesystem_member.size)
+
+
+def _inspect_bz2_tar(compressed: Any, compressed_bytes: int, *,
+                     require_ustar: bool = False, inspect_executables: bool = True,
+                     expected_sha256: str | None = None) -> dict[str, Any]:
+    reader = _BoundedBz2Reader(compressed, compressed_bytes, MAX_NESTED_DECOMPRESSED_BYTES,
+                               verify_digest=expected_sha256 is not None)
     seen: dict[str, bool] = {}
     nested_directories: set[str] = set()
     files = directories = executable_files = 0
     total_declared = 0
     elf_headers: dict[tuple[int, str, int, int, int], int] = {}
-    try:
-        while True:
-            header = _read_exact(reader, 512)
-            if len(header) != 512:
+    while True:
+        header = _read_exact(reader, 512)
+        if len(header) != 512:
+            raise InspectionError("malformed-or-truncated-nested-tar")
+        if header == b"\0" * 512:
+            if _read_exact(reader, 512) != b"\0" * 512:
                 raise InspectionError("malformed-or-truncated-nested-tar")
-            if header == b"\0" * 512:
-                if _read_exact(reader, 512) != b"\0" * 512:
-                    raise InspectionError("malformed-or-truncated-nested-tar")
-                while chunk := reader.read(READ_CHUNK_BYTES):
-                    if any(chunk):
-                        raise InspectionError("nonzero-data-after-nested-tar-end")
-                break
+            while chunk := reader.read(READ_CHUNK_BYTES):
+                if any(chunk):
+                    raise InspectionError("nonzero-data-after-nested-tar-end")
+            break
 
-            if len(seen) >= MAX_NESTED_ENTRIES:
-                raise InspectionError("nested-entry-count-limit-exceeded")
-            try:
-                member = tarfile.TarInfo.frombuf(header, encoding="utf-8", errors="surrogateescape")
-            except tarfile.TarError as error:
-                raise InspectionError("malformed-nested-tar-header") from error
-            is_directory = member.type == tarfile.DIRTYPE
-            if member.type not in REGULAR_TYPES | {tarfile.DIRTYPE}:
-                raise InspectionError("nested-links-special-and-extension-members-unsupported")
-            normalized = _normalize_nested_path(member.name, is_directory)
-            if normalized in seen:
-                raise InspectionError("duplicate-normalized-nested-path")
-            parent = posixpath.dirname(normalized)
-            if not is_directory and normalized in nested_directories:
+        if require_ustar and header[257:265] != b"ustar\x0000":
+            raise InspectionError("backup-tar-header-is-not-ustar")
+        if len(seen) >= MAX_NESTED_ENTRIES:
+            raise InspectionError("nested-entry-count-limit-exceeded")
+        try:
+            member = tarfile.TarInfo.frombuf(header, encoding="utf-8", errors="surrogateescape")
+        except tarfile.TarError as error:
+            raise InspectionError("malformed-nested-tar-header") from error
+        is_directory = member.type == tarfile.DIRTYPE
+        if member.type not in REGULAR_TYPES | {tarfile.DIRTYPE}:
+            raise InspectionError("nested-links-special-and-extension-members-unsupported")
+        normalized = _normalize_nested_path(member.name, is_directory)
+        if normalized in seen:
+            raise InspectionError("duplicate-normalized-nested-path")
+        parent = posixpath.dirname(normalized)
+        if not is_directory and normalized in nested_directories:
+            raise InspectionError("file-directory-path-collision")
+        while parent and parent != ".":
+            if parent in seen and not seen[parent]:
                 raise InspectionError("file-directory-path-collision")
-            while parent and parent != ".":
-                if parent in seen and not seen[parent]:
-                    raise InspectionError("file-directory-path-collision")
-                nested_directories.add(parent)
-                parent = posixpath.dirname(parent)
-            seen[normalized] = is_directory
-            if member.mode & 0o6000:
-                raise InspectionError("setuid-or-setgid-mode-unsupported")
-            if member.size < 0 or member.size > MAX_NESTED_MEMBER_BYTES:
-                raise InspectionError("nested-member-byte-limit-exceeded")
-            if is_directory:
-                if member.size != 0:
-                    raise InspectionError("directory-with-content-unsupported")
-                directories += 1
-                continue
+            nested_directories.add(parent)
+            parent = posixpath.dirname(parent)
+        seen[normalized] = is_directory
+        if member.mode & 0o6000:
+            raise InspectionError("setuid-or-setgid-mode-unsupported")
+        if member.size < 0 or member.size > MAX_NESTED_MEMBER_BYTES:
+            raise InspectionError("nested-member-byte-limit-exceeded")
+        if is_directory:
+            if member.size != 0:
+                raise InspectionError("directory-with-content-unsupported")
+            directories += 1
+            continue
 
-            total_declared += member.size
-            if total_declared > MAX_NESTED_TOTAL_DECLARED_BYTES:
-                raise InspectionError("nested-total-declared-byte-limit-exceeded")
-            files += 1
-            if member.mode & 0o111:
-                executable_files += 1
-            prefix = _read_exact(reader, min(64, member.size))
-            if len(prefix) != min(64, member.size):
-                raise InspectionError("truncated-nested-member-content")
-            identity = _elf_header_identity(prefix)
-            if identity is not None:
-                if identity not in elf_headers and len(elf_headers) >= MAX_ELF_HEADER_VARIANTS:
-                    raise InspectionError("elf-header-variant-limit-exceeded")
-                elf_headers[identity] = elf_headers.get(identity, 0) + 1
-            _skip_exact(reader, member.size - len(prefix))
-            padding = (-member.size) % 512
-            if padding and _read_exact(reader, padding) != b"\0" * padding:
-                raise InspectionError("nonzero-nested-member-padding")
-    finally:
-        compressed.close()
+        total_declared += member.size
+        if total_declared > MAX_NESTED_TOTAL_DECLARED_BYTES:
+            raise InspectionError("nested-total-declared-byte-limit-exceeded")
+        files += 1
+        if member.mode & 0o111:
+            executable_files += 1
+        prefix_size = min(64, member.size) if inspect_executables else 0
+        prefix = _read_exact(reader, prefix_size)
+        if len(prefix) != prefix_size:
+            raise InspectionError("truncated-nested-member-content")
+        identity = _elf_header_identity(prefix)
+        if identity is not None:
+            if identity not in elf_headers and len(elf_headers) >= MAX_ELF_HEADER_VARIANTS:
+                raise InspectionError("elf-header-variant-limit-exceeded")
+            elf_headers[identity] = elf_headers.get(identity, 0) + 1
+        _skip_exact(reader, member.size - len(prefix))
+        padding = (-member.size) % 512
+        if padding and _read_exact(reader, padding) != b"\0" * padding:
+            raise InspectionError("nonzero-nested-member-padding")
+
 
     if files == 0:
         raise InspectionError("empty-or-noop-nested-tar")
+    if reader.compressed_digest is not None and reader.compressed_digest.hexdigest() != expected_sha256:
+        raise InspectionError("backup-changed-during-inspection")
     return {
         "Performed": True,
-        "CompressedBytes": filesystem_member.size,
+        "CompressedBytes": compressed_bytes,
         "DecompressedTarBytes": reader.decompressed_bytes,
         "EntryCount": len(seen),
         "RegularFileCount": files,
@@ -481,15 +494,71 @@ def _hash_archive(source: Any, file_size: int, include_sha1_compat: bool) -> dic
     return result
 
 
+def inspect_backup_archive(archive_path: str, *, expected_sha256: str, expected_bytes: int) -> dict[str, Any]:
+    """Check a stable private backup copy without extracting or naming its members."""
+    if not expected_sha256 or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256):
+        raise InspectionError("backup-receipt-sha256-required")
+    if expected_bytes is None or not 0 < expected_bytes <= MAX_NESTED_COMPRESSED_BYTES:
+        raise InspectionError("backup-receipt-bytes-outside-inspection-limit")
+    expected_sha256 = expected_sha256.lower()
+    if os.path.islink(archive_path) or not stat.S_ISREG(os.stat(archive_path).st_mode):
+        raise InspectionError("backup-input-is-not-a-regular-file")
+
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(archive_path, flags), "rb") as source:
+        opened = os.fstat(source.fileno())
+        if not stat.S_ISREG(opened.st_mode) or opened.st_size != expected_bytes:
+            raise InspectionError("backup-receipt-byte-count-mismatch")
+        if _hash_archive(source, expected_bytes, False)["sha256"] != expected_sha256:
+            raise InspectionError("backup-receipt-sha256-mismatch")
+        source.seek(0)
+        summary = _inspect_bz2_tar(source, expected_bytes, require_ustar=True, inspect_executables=False,
+                                    expected_sha256=expected_sha256)
+        if _archive_snapshot(os.fstat(source.fileno())) != _archive_snapshot(opened):
+            raise InspectionError("backup-changed-during-inspection")
+
+    return {
+        "BackupArchiveAccepted": True,
+        "ExpectedArchiveSha256Verified": True,
+        "FilesystemExtractionPerformed": False,
+        "PhysicalRestoreVerified": False,
+        "ArchiveSizeBytes": expected_bytes,
+        **{key: summary[key] for key in (
+            "DecompressedTarBytes", "EntryCount", "RegularFileCount", "DirectoryCount", "DeclaredRegularFileBytes"
+        )},
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("package", help="path to the outer OTA tar package")
+    parser.add_argument("package", help="path to the detached OTA package or backup archive")
     parser.add_argument("--sha1-compat", action="store_true",
                         help="include optional SHA-1 compatibility checksums; not publisher identity")
     parser.add_argument("--inspect-filesystem", action="store_true",
                         help="stream-inspect nested filesystem.tar.bz2 without disk extraction")
     parser.add_argument("--expected-sha256", help="verify a separately retained package SHA-256 before inspection")
+    parser.add_argument("--inspect-backup", action="store_true",
+                        help="inspect a receipt-bound bzip2 USTAR backup without extraction")
+    parser.add_argument("--expected-bytes", type=int, help="byte count from the detached backup receipt")
     args = parser.parse_args(argv)
+    if args.inspect_backup:
+        if args.sha1_compat or args.inspect_filesystem:
+            parser.error("backup inspection cannot be combined with OTA options")
+        try:
+            result = inspect_backup_archive(args.package, expected_sha256=args.expected_sha256,
+                                            expected_bytes=args.expected_bytes)
+        except (InspectionError, OSError, EOFError, ValueError) as error:
+            print(json.dumps({
+                "BackupArchiveAccepted": False,
+                "FilesystemExtractionPerformed": False,
+                "PhysicalRestoreVerified": False,
+                "Errors": [str(error) if isinstance(error, InspectionError) else "backup-read-or-format-error"],
+            }, indent=2))
+            return 2
+        print(json.dumps(result, indent=2))
+        return 0
+    if args.expected_bytes is not None:
+        parser.error("--expected-bytes requires --inspect-backup")
     try:
         result = inspect_package(args.package, args.sha1_compat, args.inspect_filesystem,
                                  expected_sha256=args.expected_sha256)
