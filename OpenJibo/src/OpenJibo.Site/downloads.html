@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Choose an OpenJibo server setup guide for Linux or Windows, or check the macOS and ARM64 options."><title>Get started with the server preview — OpenJibo</title><link rel="stylesheet" href="site.css"></head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="shell site-header"><a class="brand" href="index.html" aria-label="OpenJibo home"><span class="brand-eye" aria-hidden="true"></span>OpenJibo<span class="brand-dot">.</span></a><nav aria-label="Main"><a href="index.html#hosting">Ways to connect</a><a href="downloads.html" aria-current="page">Get started</a><a href="https://jiborevived.com/">Community ↗</a></nav></header>
+<header class="shell site-header"><a class="brand" href="index.html" aria-label="OpenJibo home"><span class="brand-eye" aria-hidden="true"></span>OpenJibo<span class="brand-dot">.</span></a><nav aria-label="Main"><a href="index.html#hosting">Ways to connect</a><a href="downloads.html" aria-current="page">Get started</a><a href="https://www.jiborevival.com/">Community ↗</a></nav></header>
 <main id="main">
 <section id="setup-options" class="shell section-block" aria-labelledby="setup-title">
   <div class="section-heading">
@@ -41,7 +41,7 @@
     </article>
   </div>
 </section>
-<section class="shell hero download-hero"><p class="crumb"><a href="index.html">Home</a> / Server preview</p><p class="eyebrow">For Linux tinkerers · Experimental preview</p><h1>Let’s get a test<br>server running.</h1><p class="lede">Try OpenJibo on your computer, without changing your robot. We’ll check your setup, verify the download, and start a separate test server.</p><div class="notice"><p><strong>A preview, not a robot installer.</strong> This guide is for a fresh native Linux x86_64 setup. Not a stable release, and not an update to an existing installation. If you’re looking for help with a physical Jibo, <a href="https://jiborevived.com/">start with the revival community</a>.</p></div></section>
+<section class="shell hero download-hero"><p class="crumb"><a href="index.html">Home</a> / Server preview</p><p class="eyebrow">For Linux tinkerers · Experimental preview</p><h1>Let’s get a test<br>server running.</h1><p class="lede">Try OpenJibo on your computer, without changing your robot. We’ll check your setup, verify the download, and start a separate test server.</p><div class="notice"><p><strong>A preview, not a robot installer.</strong> This guide is for a fresh native Linux x86_64 setup. Not a stable release, and not an update to an existing installation. If you’re looking for help with a physical Jibo, <a href="https://www.jiborevival.com/">start with the revival community</a>.</p></div></section>
 <div class="shell guide-layout">
 <aside class="guide-nav" aria-label="Guide contents"><strong>Your next steps</strong><ol><li><a href="#check">Check your computer</a></li><li><a href="#prepare">Prepare the preview</a></li><li><a href="#launch">Start your server</a></li><li><a href="#verify">Check that it works</a></li></ol><a href="#help">Something not working?</a><p class="small-note">Keep the same terminal window open as you work through the steps. Stop if a check fails—don’t skip ahead.</p></aside>
 <div class="guide-content">
@@ -130,7 +130,7 @@ printf 'Check this preview at http://127.0.0.1:%s/health\n' "$preview_port"
 <article><h3>Docker says “permission denied”</h3><p>Run the check again so sudo can prompt for your Linux password. If your account cannot use sudo with the local Docker daemon, follow your host’s Docker access instructions. For a rootless Docker setup, see the <a href="https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/self-hosted-runbook.md">self-hosted runbook</a>.</p></article>
 <article><h3>The folder or project already exists</h3><p>Keep it—especially its private settings and data. To bring back this existing Linux preview, <a href="#existing-preview">use Resume</a>. Use step 2 when you want a separate installation. Don’t delete an old directory, keys, or Docker volumes just to make a check pass.</p></article>
 <article><h3>The port is busy, or the page won’t open</h3><p>Run the launch check before starting. Choose an unused port consistently, and open the browser on the same Linux computer. If startup failed, inspect that failure first; don’t keep creating more stacks.</p></article>
-<article><h3>You’re still stuck</h3><p><a href="https://jiborevived.com/">Ask the revival community</a> or <a href="https://github.com/transcendentsoftware-jd/JiboExperiments/issues">report a tooling issue</a>. Include the failed step, software versions, and the error text. Remove secrets and personal information before posting.</p></article>
+<article><h3>You’re still stuck</h3><p><a href="https://www.jiborevival.com/">Ask the revival community</a> or <a href="https://github.com/transcendentsoftware-jd/JiboExperiments/issues">report a tooling issue</a>. Include the failed step, software versions, and the error text. Remove secrets and personal information before posting.</p></article>
 </div></section>
 <section class="step" id="technical"><p class="eyebrow">For a closer look</p><h2>Release details &amp; next steps.</h2><p>We’ve tested fresh Linux installs, recorded speech, restarts, and separate backup restores. There’s still work ahead before this becomes a stable, everyday install.</p>
 <details class="technical"><summary>Advanced: use the AVX2 build</summary><p>Use only when Docker runs on this same native Linux host and all CPU prerequisites pass. Do not reuse the portable directory. Prepare with <code>--cpu-profile avx2</code>; launch with <code>--avx2-local-daemon</code>, which confirms locality but does not select a profile automatically.</p>
@@ -176,7 +176,7 @@ python3 -B OpenJibo/scripts/cloud/launch-published-starter.py \
 </section>
 <p id="copy-status" class="copy-status" role="status" aria-live="polite"></p>
 </div></div></main>
-<footer class="site-footer"><div class="shell footer-inner"><a class="brand" href="index.html"><span class="brand-eye" aria-hidden="true"></span>OpenJibo<span class="brand-dot">.</span></a><p>An independent revival. Not affiliated with Jibo, Inc.<br>Portable previews for Ubuntu and Windows x86-64. For other hosts, see the setup options above.</p><a href="https://jiborevived.com/">Find your community ↗</a></div></footer>
+<footer class="site-footer"><div class="shell footer-inner"><a class="brand" href="index.html"><span class="brand-eye" aria-hidden="true"></span>OpenJibo<span class="brand-dot">.</span></a><p>An independent revival. Not affiliated with Jibo, Inc.<br>Portable previews for Ubuntu and Windows x86-64. For other hosts, see the setup options above.</p><a href="https://www.jiborevival.com/">Find your community ↗</a></div></footer>
 <script>
 if (window.isSecureContext && navigator.clipboard) {
   document.querySelectorAll('[data-copy]').forEach(function (button) {

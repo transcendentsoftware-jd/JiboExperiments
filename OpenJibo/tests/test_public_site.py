@@ -198,7 +198,7 @@ class PublicSiteTests(unittest.TestCase):
         home = (ROOT / 'index.html').read_text(encoding='utf-8')
         for phrase in ('I have a Jibo.', 'I want to try OpenJibo.',
                        'does not change or convert a physical robot',
-                       'Public signup is not open yet.', 'jiborevived.com'):
+                       'Public signup is not open yet.', 'www.jiborevival.com'):
             self.assertIn(phrase, home)
         page = (ROOT / 'downloads.html').read_text(encoding='utf-8')
         for anchor in ('check', 'prepare', 'launch', 'verify', 'help'):
@@ -211,11 +211,13 @@ class PublicSiteTests(unittest.TestCase):
     def test_setup_options_offer_os_guides_and_community_fallbacks(self):
         home = (ROOT / 'index.html').read_text(encoding='utf-8')
         self.assertIn('href="downloads.html#setup-options"', home)
+        self.assertNotIn('://jiborevived.com/', home)
         self.assertNotIn('public DNS setup is still pending', home)
         hosting = home.split('id="hosting"', 1)[1].split('</section>', 1)[0]
         self.assertIn('href="https://cloud.openjibo.com/"', hosting)
         self.assertIn('href="https://servers.jiborevival.com/"', hosting)
         page = (ROOT / 'downloads.html').read_text(encoding='utf-8')
+        self.assertNotIn('://jiborevived.com/', page)
         options = page.split('id="setup-options"', 1)[1].split('</section>', 1)[0]
         for link in ('href="#check"', 'windows-portable-runtime-preview-20261103.md',
                      'platform-setup-guide.md#linux-arm64-setup',
