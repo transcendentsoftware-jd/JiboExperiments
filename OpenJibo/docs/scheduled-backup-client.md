@@ -20,6 +20,14 @@ spool when the attempt returns. An abrupt process exit can leave an incomplete
 spool in the private attempt directory. Recovery can inspect that directory
 while the marker continues to suppress blind replay.
 
+On Linux, callers can set `anonymousSpool: true`. The runner unlinks the file
+before capture and passes an in-process procfs path to the upload adapter. The
+adapter must finish reading before its upload promise settles. The kernel
+releases the file after process exit. The empty attempt directory survives
+and prevents replay. The loopback HTTPS transport supports this path. The
+forced-exit fixture kills the runner after reading the archive and verifies
+that the same ID is skipped and a fresh ID can complete.
+
 The supplied fixtures use synthetic capture and upload adapters. A stock
 archive export, a provider-authenticated upload adapter and physical recovery
 still need qualification before the runner can be installed.

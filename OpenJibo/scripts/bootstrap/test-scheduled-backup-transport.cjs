@@ -130,6 +130,7 @@ server.listen(0, '127.0.0.1', function () {
     fs.writeFileSync(detached, bytes, { mode: 384 });
     var pending = Object.assign({ archivePath: detached }, manifest);
     run({
+        anonymousSpool: process.platform === 'linux',
         stateRoot: stateRoot, maximumBytes: bytes.length,
         poll: adapters.poll, upload: adapters.upload,
         capture: function () {

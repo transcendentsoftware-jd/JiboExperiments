@@ -78,6 +78,10 @@ function runScheduledBackupOnce(options) {
         throw new TypeError('Scheduled backup requires a size limit and poll, capture, and upload adapters.');
     }
     validateStateRoot(root);
+    var anonymousSpool = options.anonymousSpool === true;
+    if (anonymousSpool && process.platform !== 'linux') {
+        throw new Error('An anonymous backup spool requires Linux procfs.');
+    }
 
     return Promise.resolve().then(poll).then(function (command) {
         if (command === null) return { status: 'idle' };
@@ -100,9 +104,28 @@ function runScheduledBackupOnce(options) {
 
         var spool = path.join(attempt, 'archive.part');
         var fd = fs.openSync(spool, 'wx', 384);
+        var archivePath = spool;
         function cleanup() {
             try { fs.closeSync(fd); }
-            finally { fs.unlinkSync(spool); }
+            finally {
+                if (archivePath === spool) fs.unlinkSync(spool);
+            }
+        }
+
+        if (anonymousSpool) {
+            var descriptorPath = '/proc/self/fd/' + fd;
+            try {
+                var original = fs.fstatSync(fd);
+                var reopened = fs.statSync(descriptorPath);
+                if (original.dev !== reopened.dev || original.ino !== reopened.ino) {
+                    throw new Error('Linux procfs did not resolve the private backup spool.');
+                }
+                fs.unlinkSync(spool);
+                archivePath = descriptorPath;
+            } catch (error) {
+                cleanup();
+                throw error;
+            }
         }
 
         return Promise.resolve().then(function () {
@@ -112,7 +135,7 @@ function runScheduledBackupOnce(options) {
         }).then(function (archive) {
             fs.fsyncSync(fd);
             return Promise.resolve(upload({
-                uploadId: id, archivePath: spool, bytes: archive.bytes, sha256: archive.sha256
+                uploadId: id, archivePath: archivePath, bytes: archive.bytes, sha256: archive.sha256
             })).then(function (receipt) {
                 if (!receipt || receipt.uploadId !== id || receipt.bytes !== archive.bytes ||
                     receipt.sha256 !== archive.sha256) {

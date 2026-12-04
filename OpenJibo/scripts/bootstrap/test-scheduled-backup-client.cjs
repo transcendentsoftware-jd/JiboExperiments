@@ -2,6 +2,7 @@
 
 var assert = require('assert');
 var crypto = require('crypto');
+var fork = require('child_process').fork;
 var fs = require('fs');
 var os = require('os');
 var path = require('path');
@@ -14,6 +15,10 @@ var first = Buffer.from([0, 12, 45]);
 var second = Buffer.from([90, 253]);
 var expected = Buffer.concat([first, second]);
 var digest = crypto.createHash('sha256').update(expected).digest('hex');
+if (process.argv[2] === '--crash-worker') {
+    runCrashWorker(process.argv[3]);
+    return;
+}
 var temp = fs.realpathSync(os.tmpdir());
 var root = fs.mkdtempSync(path.join(temp, 'openjibo-backup-fixture-'));
 var casesPassed = 0;
@@ -114,6 +119,59 @@ function emptyCapture() {
     return rejects(function () { return run(fixture); }, /capture was empty/);
 }
 
+function runCrashWorker(stateRoot) {
+    run({
+        stateRoot: stateRoot,
+        anonymousSpool: true,
+        maximumBytes: expected.length,
+        poll: function () { return { uploadId: id }; },
+        capture: capture,
+        upload: function (candidate) {
+            assert.strictEqual(candidate.sha256, digest);
+            assert.strictEqual(fs.statSync(candidate.archivePath).nlink, 0);
+            assert.ok(fs.readFileSync(candidate.archivePath).equals(expected));
+            process.send('ready');
+            return new Promise(function () {});
+        }
+    }).catch(function (error) {
+        console.error(error);
+        process.exit(1);
+    });
+}
+
+function processExitDuringUpload() {
+    var fixture = options('forced-exit', { anonymousSpool: true });
+    var attempt = path.join(fixture.stateRoot, id);
+    return new Promise(function (resolve, reject) {
+        var child = fork(__filename, ['--crash-worker', fixture.stateRoot]);
+        var ready = false;
+        var timer = setTimeout(function () { child.kill('SIGKILL'); }, 5000);
+        child.once('error', function (error) { clearTimeout(timer); reject(error); });
+        child.once('message', function (message) {
+            ready = message === 'ready';
+            child.kill('SIGKILL');
+        });
+        child.once('exit', function (code, signal) {
+            clearTimeout(timer);
+            if (!ready || signal !== 'SIGKILL') {
+                reject(new Error('The crash fixture did not exit during upload.'));
+                return;
+            }
+            resolve();
+        });
+    }).then(function () {
+        assert.deepStrictEqual(fs.readdirSync(attempt), []);
+        return run(Object.assign({}, fixture, { capture: unexpected, upload: unexpected }));
+    }).then(function (result) {
+        assert.deepStrictEqual(result, { status: 'already-attempted', uploadId: id });
+        fixture.poll = function () { return { uploadId: next }; };
+        return run(fixture);
+    }).then(function (result) {
+        assert.strictEqual(result.uploadId, next);
+        assert.deepStrictEqual(fs.readdirSync(path.join(fixture.stateRoot, next)), []);
+    });
+}
+
 function cleanup() {
     assert.strictEqual(path.dirname(root), temp);
     assert.ok(/^openjibo-backup-fixture-/.test(path.basename(root)));
@@ -129,8 +187,10 @@ function cleanup() {
     fs.rmdirSync(root);
 }
 
-[idle, completedAndRepeated, concurrentPolls, oversize, malformedId, ambiguousReceipt, emptyCapture]
-    .reduce(function (done, test) { return done.then(function () { return check(test); }); }, Promise.resolve())
+var cases = [idle, completedAndRepeated, concurrentPolls, oversize, malformedId, ambiguousReceipt, emptyCapture];
+if (process.platform === 'linux') cases.push(processExitDuringUpload);
+
+cases.reduce(function (done, test) { return done.then(function () { return check(test); }); }, Promise.resolve())
     .then(function () {
         cleanup();
         console.log(JSON.stringify({ casesPassed: casesPassed, robotContacted: false, storageContacted: false }));
