@@ -70,6 +70,18 @@ class HostChecks(unittest.TestCase):
                 report = self.report(**(native | mismatch), native_arm64_source=True)
                 self.assertFalse(report['prerequisitesPassed'])
 
+    def test_arm64_source_guidance_names_the_host_that_can_run_it(self):
+        native = self.report(machine='aarch64', arch='arm64')
+        self.assertEqual(native['nextActions'], ['Rerun with --native-arm64-source.'])
+
+        for system, machine in (('Darwin', 'arm64'), ('Windows', 'AMD64'), ('Linux', 'x86_64')):
+            with self.subTest(system=system, machine=machine):
+                other = self.report(system, machine, arch='arm64')
+                self.assertFalse(other['prerequisitesPassed'])
+                self.assertEqual(other['nextActions'], [
+                    'For an ARM64 source build, run --native-arm64-source on the Linux ARM64 host.'
+                ])
+
     def test_failed_hung_and_malformed_engine_block_without_echoing_output(self):
         for status, output in [('timeout', None), ('failed', 'secret-error'), ('ok', '{"token":"secret"}'), ('ok', '[]')]:
             r = HOST.inspect(system='Linux', machine='x86_64', find=lambda _: 'docker', run=lambda *_: (status, output))

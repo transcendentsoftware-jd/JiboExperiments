@@ -86,8 +86,11 @@ def inspect(timeout=5, system=None, machine=None, find=shutil.which, run=probe,
             else 'Make docker compose version --short work with Compose v2 or later.',
             'docker-engine': 'Start the selected Docker engine and check its context/permissions; rerun this check.',
             'linux-containers': 'Select Linux containers in the Docker engine.',
-            'preview-architecture': 'Use a Linux/amd64 engine for the published preview.' if published_preview
-            else 'For a Linux ARM64 source build, rerun with --native-arm64-source.',
+            'preview-architecture': (
+                'Use a Linux/amd64 engine for the published preview.' if published_preview
+                else 'Rerun with --native-arm64-source.' if family == 'linux' and host_arch == 'arm64'
+                else 'For an ARM64 source build, run --native-arm64-source on the Linux ARM64 host.'
+            ),
             'arm64-source-engine': 'Select a Linux ARM64 Docker engine for the portable source build.',
         }[check['name']])
     return {'schema': 'openjibo.host-prerequisites.v1', 'hostOs': family,
