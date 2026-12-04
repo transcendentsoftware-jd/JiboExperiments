@@ -16,34 +16,102 @@ function validateStateRoot(root) {
     }
 }
 
+function validUploadId(id) {
+    return typeof id === 'string' && id.length === 36 && uploadIdPattern.test(id) && id !== emptyId;
+}
+
 function validCaptureReceipt(receipt) {
-    return receipt && typeof receipt.uploadId === 'string' && receipt.uploadId.length === 36 &&
-        uploadIdPattern.test(receipt.uploadId) && receipt.uploadId !== emptyId &&
+    return receipt && validUploadId(receipt.uploadId) &&
         Number.isSafeInteger(receipt.bytes) && receipt.bytes > 0 &&
         typeof receipt.sha256 === 'string' && receipt.sha256.length === 64 && /^[a-f0-9]+$/.test(receipt.sha256);
 }
 
-function openDetachedBackupCapture(archiveFile, receipt) {
-    if (!validCaptureReceipt(receipt) || typeof archiveFile !== 'string' || !path.isAbsolute(archiveFile)) {
-        throw new Error('A detached backup requires an absolute archive path and a complete capture receipt.');
-    }
+function openPrivateArchive(archiveFile, checkSize) {
     validateStateRoot(path.dirname(archiveFile));
     var flags = fs.constants;
     var fd = fs.openSync(archiveFile, flags.O_RDONLY | flags.O_NOFOLLOW | flags.O_NONBLOCK);
     try {
         var info = fs.fstatSync(fd);
         if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid() ||
-            (info.mode & 63) !== 0 || info.size !== receipt.bytes) {
+            (info.mode & 63) !== 0 || !checkSize(info.size)) {
             throw new Error('The detached backup is not a private regular file of the declared size.');
         }
-        return {
-            stream: fs.createReadStream(archiveFile, { fd: fd }),
-            receipt: { uploadId: receipt.uploadId, bytes: receipt.bytes, sha256: receipt.sha256 }
-        };
+        return { stream: fs.createReadStream(archiveFile, { fd: fd }), info: info };
     } catch (error) {
         fs.closeSync(fd);
         throw error;
     }
+}
+
+function openDetachedBackupCapture(archiveFile, receipt) {
+    if (!validCaptureReceipt(receipt) || typeof archiveFile !== 'string' || !path.isAbsolute(archiveFile)) {
+        throw new Error('A detached backup requires an absolute archive path and a complete capture receipt.');
+    }
+    var opened = openPrivateArchive(archiveFile, function (size) { return size === receipt.bytes; });
+    return {
+        stream: opened.stream,
+        receipt: { uploadId: receipt.uploadId, bytes: receipt.bytes, sha256: receipt.sha256 }
+    };
+}
+
+function syncDirectory(root) {
+    var fd = fs.openSync(root, 'r');
+    try { fs.fsyncSync(fd); }
+    finally { fs.closeSync(fd); }
+}
+
+function publishDetachedBackupArchive(options) {
+    var archiveFile = options.archiveFile;
+    var readyRoot = options.readyRoot;
+    var id = options.uploadId;
+    var limit = options.maximumBytes;
+    if (!validUploadId(id) || !Number.isSafeInteger(limit) || limit < 1 ||
+        typeof archiveFile !== 'string' || !path.isAbsolute(archiveFile)) {
+        throw new Error('A completed backup requires an absolute source, upload ID, and size limit.');
+    }
+    validateStateRoot(readyRoot);
+    var stage = fs.mkdtempSync(path.join(readyRoot, '.incoming-'));
+    var part = path.join(stage, 'archive.part');
+    var target = path.join(readyRoot, id + '.archive');
+    var output;
+    var initial;
+
+    function cleanup() {
+        try {
+            if (output !== undefined) {
+                try { fs.closeSync(output); }
+                finally { fs.unlinkSync(part); }
+            }
+        } finally { fs.rmdirSync(stage); }
+    }
+
+    return Promise.resolve().then(function () {
+        output = fs.openSync(part, 'wx', 384);
+        var opened = openPrivateArchive(archiveFile, function (size) { return size > 0 && size <= limit; });
+        initial = opened.info;
+        return spoolArchive(opened.stream, output, limit);
+    }).then(function (archive) {
+        var current = fs.lstatSync(archiveFile);
+        if (archive.bytes !== initial.size || current.dev !== initial.dev || current.ino !== initial.ino ||
+            current.size !== initial.size || current.mtime.getTime() !== initial.mtime.getTime() ||
+            current.ctime.getTime() !== initial.ctime.getTime()) {
+            throw new Error('The completed source archive changed during detachment.');
+        }
+
+        fs.fsyncSync(output);
+        fs.linkSync(part, target);
+        return {
+            archivePath: target,
+            receipt: { uploadId: id, bytes: archive.bytes, sha256: archive.sha256 }
+        };
+    }).then(function (published) {
+        cleanup();
+        syncDirectory(readyRoot);
+        return published;
+    }, function (error) {
+        cleanup();
+        throw error;
+    });
 }
 
 function writeAll(fd, buffer) {
@@ -116,7 +184,7 @@ function runScheduledBackupOnce(options) {
     return Promise.resolve().then(poll).then(function (command) {
         if (command === null) return { status: 'idle' };
         var id = command && command.uploadId;
-        if (typeof id !== 'string' || id.length !== 36 || !uploadIdPattern.test(id) || id === emptyId) {
+        if (!validUploadId(id)) {
             throw new Error('The scheduled backup command has an invalid upload ID.');
         }
 
@@ -128,9 +196,7 @@ function runScheduledBackupOnce(options) {
             throw error;
         }
 
-        var stateFd = fs.openSync(root, 'r');
-        try { fs.fsyncSync(stateFd); }
-        finally { fs.closeSync(stateFd); }
+        syncDirectory(root);
 
         var spool = path.join(attempt, 'archive.part');
         var fd = fs.openSync(spool, 'wx', 384);
@@ -198,5 +264,6 @@ function runScheduledBackupOnce(options) {
 
 module.exports = {
     runScheduledBackupOnce: runScheduledBackupOnce,
-    openDetachedBackupCapture: openDetachedBackupCapture
+    openDetachedBackupCapture: openDetachedBackupCapture,
+    publishDetachedBackupArchive: publishDetachedBackupArchive
 };
