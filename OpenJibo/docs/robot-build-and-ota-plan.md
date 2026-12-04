@@ -119,6 +119,17 @@ provider. Do not duplicate the robot protocol in the commercial application.
 
 ### Reproducible Startup OTA lab
 
+Use Python 3.12 and Node.js 22 with `node:sqlite` available on the lab host,
+as in the detached CI workflow. In the Node 22 series, SQLite is available
+without a flag starting at 22.13.0. Check the host before running the lab. The
+command opens and closes an in-memory database and prints the runtime, OS
+and architecture.
+[Node.js SQLite history](https://nodejs.org/download/release/v22.23.0/docs/api/sqlite.html)
+
+```sh
+node --input-type=module -e 'import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync(":memory:"); db.close(); console.log(process.version, process.platform, process.arch);'
+```
+
 From `OpenJibo`, build the offline Startup 0.3.0 baseline and 0.3.1
 candidate from the [Startup skill sources](../robot/skills/openjibo-startup/README.md).
 
@@ -318,6 +329,15 @@ timeout. The channel and observers still need to be attached to the stock
 processes and exercised on the study unit.
 
 ### Study SSM 3.8.3 startup boundary
+
+Stock Electron runs the Startup renderer and owns the display processes. The
+detached OTA coordinator and publisher have a separate Node.js SQLite
+runtime requirement. Before a physical OTA trial, choose and verify the
+coordinator runtime, its boot supervisor, and the local channel to stock SSM.
+Record the executable source, CPU and ABI, recovery path if the coordinator
+fails to start, and which process owns the launch and rollback receipts.
+The study preflight observes stock SSM and Electron. Run the SQLite check
+on the separate coordinator host or runtime when that path is selected.
 
 Read-only inspection of the study backup found two Electron entry points.
 `jibo-ssm.js` loads the main process that owns the waiting display.
