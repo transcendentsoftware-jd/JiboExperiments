@@ -74,6 +74,7 @@ This operation is covered by an offline HTTP fixture. The robot-side runner has
 a separate detached fixture for capture and upload receipts. The stock
 `Backup_*` operations retain their existing behavior.
 [Detached scheduled backup runner](scheduled-backup-client.md)
+[Offline robot backup archive inspection](robot-backup-offline-inspection.md)
 
 ## WebSocket Flows
 
