@@ -155,7 +155,7 @@ proceeding. For a busy mount, inspect the exact mountpoint with
 `findmnt --mountpoint` and `sudo fuser -vmM`. Both robots can stay disconnected.
 
 Sign in to GitHub CLI to download the kit from the
-[verified Ubuntu run](https://github.com/transcendentsoftware-jd/JiboExperiments/actions/runs/46852794228).
+[verified Ubuntu run](https://github.com/transcendentsoftware-jd/JiboExperiments/actions/runs/47291529418).
 When prompted, enter the actual backup path on Ubuntu and the SHA-256 from
 its verification receipt.
 
@@ -169,16 +169,17 @@ its verification receipt.
   [[ "$image_sha" =~ ^[0-9a-f]{64}$ ]]
 
   kit=$(mktemp -d "$HOME/openjibo-rehearsal-kit.XXXXXX")
-  gh run download 46852794228 \
+  gh run download 47291529418 \
     --repo transcendentsoftware-jd/JiboExperiments \
     --name openjibo-provisioning-rehearsal-kit --dir "$kit"
   (
     cd "$kit"
     printf '%s  %s\n' \
-      'e31d8ee3586d3d2ff1453dd2dfa9069b5c0bcc7954cf7099e229abb716623d1f' \
+      '42ba7610c0017a82e2874fcd0b8f9fae4f880148de7490b9068498035d4d4dfa' \
       SHA256SUMS | sha256sum --strict -c -
     sha256sum --strict -c SHA256SUMS
   )
+  printf 'Verified kit directory: %s\n' "$kit"
   bash "$kit/run-provisioning-rehearsal.sh" "$image" "$image_sha"
 )
 ```
@@ -193,51 +194,44 @@ It restored the original routing and mode files byte-for-byte, removed the
 temporary credentials and Jetstream config, reverified the source image hash,
 and detached the loop device it opened.
 
-On the updated kit, keep `rehearsal-receipt.json` from the private directory
-and record its printed `Rehearsal receipt SHA-256` separately. On transfer,
-run `sha256sum rehearsal-receipt.json` and compare it with that retained
-digest. Older kits retain the individual `apply.json`, `final-status.json`,
-and `source-backup-status.json` instead.
+Keep `rehearsal-receipt.json` from the private directory and record its printed
+`Rehearsal receipt SHA-256` separately. If you requested SSM inventory, keep
+`ssm-baseline.json` alongside it. Older kits may have individual apply, status
+and source-backup receipts instead.
 
-On kits that include `verify-provisioning-receipt.py`, run the review
-from the verified kit directory. This command needs only the transferred
-receipt, independently retained digests, and optional inventory file.
-It needs no backup image, loop device, network access, or `sudo`.
+To review a transferred receipt, use the verified kit directory printed by
+the setup command. This step uses the saved receipt and independently retained
+digests. It works offline and needs neither the backup image nor sudo.
 
 ```bash
-read -r -e -p 'Transferred rehearsal-receipt.json path: ' receipt
-read -r -p 'Receipt SHA-256 printed by the rehearsal: ' receipt_sha
-read -r -p 'Verified source backup SHA-256: ' backup_sha
-bash ./run-provisioning-rehearsal.sh --verify-receipt \
-  "$receipt" "$receipt_sha" "$backup_sha"
+(
+  set -euo pipefail
+  umask 077
+  read -r -e -p 'Verified kit directory: ' kit
+  read -r -e -p 'Transferred rehearsal-receipt.json path: ' receipt
+  read -r -p 'Receipt SHA-256 printed by the rehearsal: ' receipt_sha
+  read -r -p 'Verified source backup SHA-256: ' backup_sha
+  read -r -e -p 'Transferred ssm-baseline.json path (optional): ' inventory
+
+  (
+    cd "$kit"
+    printf '%s  %s\n' \
+      '42ba7610c0017a82e2874fcd0b8f9fae4f880148de7490b9068498035d4d4dfa' \
+      SHA256SUMS | sha256sum --strict -c -
+    sha256sum --strict -c SHA256SUMS
+  )
+  args=(--verify-receipt "$receipt" "$receipt_sha" "$backup_sha")
+  if [[ -n "$inventory" ]]; then args+=("$inventory"); fi
+  bash "$kit/run-provisioning-rehearsal.sh" "${args[@]}"
+)
 ```
 
-To verify the transferred SSM inventory too, add its path as the final
-argument. The wrapper supplies the kit's pinned lab ZIP digest.
-
-If you downloaded the older pinned kit above, use the
-[receipt verifier](../robot/startup-launcher/verify-provisioning-receipt.py)
-from the `OpenJibo` directory of a reviewed source checkout.
-Enter the three hashes from your retained notes, using the hash printed during
-the rehearsal for the receipt. Use the ZIP hash for the bundle, rather than
-the hash of its enclosing GitHub artifact or of `SHA256SUMS`.
-
-```bash
-read -r -e -p 'Transferred rehearsal-receipt.json path: ' receipt
-read -r -p 'Receipt SHA-256 printed by the rehearsal: ' receipt_sha
-read -r -p 'Verified source backup SHA-256: ' backup_sha
-read -r -p 'Provisioning lab ZIP SHA-256: ' bundle_sha
-python3 -B robot/startup-launcher/verify-provisioning-receipt.py "$receipt" \
-  --receipt-sha256 "$receipt_sha" --backup-sha256 "$backup_sha" \
-  --bundle-sha256 "$bundle_sha"
-```
-
-Expect `receiptVerified: true` and `baselineRestored: true`. If you also
-transferred the optional inventory, append `--inventory /path/to/ssm-baseline.json`.
-Require `ssmInventoryVerified: true` to count the inventory as checked.
-`ssmInventoryComplete` reports whether it includes the version and all
-three file records. Verification checks transferred evidence against the
-retained pins. Native behavior still requires a separate study test.
+Expect `receiptVerified: true` and `baselineRestored: true`. When you supply
+the inventory file, require `ssmInventoryVerified: true`. The
+`ssmInventoryComplete` field reports whether the inventory includes the
+version and all three file records. Verification checks transferred
+evidence against the retained pins. Native behavior still requires a
+separate study test.
 
 Keep the receipts, issued credentials, journal, and extracted files private.
 The rehearsal uses synthetic credentials. Firmware credential consumption,
