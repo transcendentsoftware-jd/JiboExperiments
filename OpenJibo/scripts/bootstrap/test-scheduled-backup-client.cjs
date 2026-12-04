@@ -176,6 +176,9 @@ function runCrashWorker(stateRoot) {
             assert.strictEqual(candidate.sha256, digest);
             assert.strictEqual(fs.statSync(candidate.archivePath).nlink, 0);
             assert.ok(fs.readFileSync(candidate.archivePath).equals(expected));
+            // A pending promise alone does not keep a Node subprocess alive.
+            var hold = setInterval(function () {}, 1000);
+            process.once('disconnect', function () { clearInterval(hold); });
             process.send('ready');
             return new Promise(function () {});
         }
