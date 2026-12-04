@@ -165,6 +165,45 @@ function detachedCapture() {
     });
 }
 
+function publishDetachedCapture() {
+    var input = path.join(root, 'publication-input');
+    var ready = path.join(root, 'publication-ready');
+    fs.mkdirSync(input, 448);
+    fs.mkdirSync(ready, 448);
+    var archiveFile = path.join(input, 'completed.bin');
+    fs.writeFileSync(archiveFile, expected, { mode: 384 });
+    var request = { archiveFile: archiveFile, readyRoot: ready, uploadId: id, maximumBytes: expected.length };
+    var readyPath = path.join(ready, id + '.archive');
+    return rejects(function () {
+        return backup.publishDetachedBackupArchive(Object.assign({}, request, { maximumBytes: expected.length - 1 }));
+    }, /private regular file/).then(function () {
+        assert.deepStrictEqual(fs.readdirSync(ready), []);
+        return backup.publishDetachedBackupArchive(request);
+    }).then(function (published) {
+        assert.strictEqual(published.archivePath, readyPath);
+        assert.deepStrictEqual(published.receipt, { uploadId: id, bytes: expected.length, sha256: digest });
+        assert.strictEqual(fs.statSync(readyPath).mode & 511, 384);
+        assert.strictEqual(fs.statSync(readyPath).nlink, 1);
+        assert.deepStrictEqual(fs.readdirSync(ready), [id + '.archive']);
+        var fixture = options('published-capture', { capture: function () {
+            return backup.openDetachedBackupCapture(published.archivePath, published.receipt);
+        } });
+        return run(fixture);
+    }).then(function (result) {
+        assert.strictEqual(result.status, 'uploaded');
+        fs.writeFileSync(archiveFile, Buffer.alloc(expected.length, 3));
+        return rejects(function () { return backup.publishDetachedBackupArchive(request); }, /EEXIST/);
+    }).then(function () {
+        assert.deepStrictEqual(fs.readdirSync(ready), [id + '.archive']);
+        assert.ok(fs.readFileSync(readyPath).equals(expected));
+        assert.ok(fs.readFileSync(archiveFile).equals(Buffer.alloc(expected.length, 3)));
+        fs.unlinkSync(readyPath);
+        fs.unlinkSync(archiveFile);
+        fs.rmdirSync(ready);
+        fs.rmdirSync(input);
+    });
+}
+
 function runCrashWorker(stateRoot) {
     run({
         stateRoot: stateRoot,
@@ -236,7 +275,7 @@ function cleanup() {
     fs.rmdirSync(root);
 }
 
-var cases = [idle, completedAndRepeated, concurrentPolls, oversize, malformedId, ambiguousReceipt, emptyCapture, detachedCapture];
+var cases = [idle, completedAndRepeated, concurrentPolls, oversize, malformedId, ambiguousReceipt, emptyCapture, detachedCapture, publishDetachedCapture];
 if (process.platform === 'linux') cases.push(processExitDuringUpload);
 
 cases.reduce(function (done, test) { return done.then(function () { return check(test); }); }, Promise.resolve())

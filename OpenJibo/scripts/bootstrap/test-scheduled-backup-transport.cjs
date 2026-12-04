@@ -25,6 +25,9 @@ spawn('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
 
 var stateRoot = path.join(root, 'state');
 fs.mkdirSync(stateRoot, 448);
+var readyRoot = path.join(root, 'ready');
+fs.mkdirSync(readyRoot, 448);
+var readyArchive = path.join(readyRoot, id + '.archive');
 var mode = 'accept';
 var observations = [];
 var fixtureError;
@@ -108,6 +111,8 @@ function cleanup(error) {
     server.close(function () {
         var spool = path.join(root, 'detached.bin');
         if (fs.existsSync(spool)) fs.unlinkSync(spool);
+        if (fs.existsSync(readyArchive)) fs.unlinkSync(readyArchive);
+        fs.rmdirSync(readyRoot);
         var attempted = path.join(stateRoot, id);
         if (fs.existsSync(attempted) && fs.readdirSync(attempted).length === 0) fs.rmdirSync(attempted);
         fs.rmdirSync(stateRoot);
@@ -132,7 +137,14 @@ server.listen(0, '127.0.0.1', function () {
         anonymousSpool: process.platform === 'linux',
         stateRoot: stateRoot, maximumBytes: bytes.length,
         poll: adapters.poll, upload: adapters.upload,
-        capture: function () { return backup.openDetachedBackupCapture(detached, manifest); }
+        capture: function (uploadId) {
+            return backup.publishDetachedBackupArchive({
+                archiveFile: detached, readyRoot: readyRoot, uploadId: uploadId, maximumBytes: bytes.length
+            }).then(function (published) {
+                assert.deepStrictEqual(published.receipt, manifest);
+                return backup.openDetachedBackupCapture(published.archivePath, published.receipt);
+            });
+        }
     }).then(function (result) {
         assert.strictEqual(result.status, 'uploaded');
         assert.deepStrictEqual(observations, ['poll', 'authorize', 'upload']);
