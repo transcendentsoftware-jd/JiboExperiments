@@ -14,6 +14,10 @@ MEMBERS = {
     "offline_provisioning.py": LAB / "offline_provisioning.py",
     "test_offline_provisioning.py": LAB / "test_offline_provisioning.py",
 }
+MEMBERS.update({
+    f"route-binding/{name}": LAB.parent / "route-binding" / name
+    for name in ("README.md", "client.js", "websocket.js", "inputs.js", "check-routes.js", "session.js")
+})
 
 
 def main():

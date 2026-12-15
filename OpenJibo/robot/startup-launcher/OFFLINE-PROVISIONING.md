@@ -1,5 +1,11 @@
 # Reversible offline provisioning trial
 
+For an enrolled OOBE lab using the owned API, Hub, and notification client, use
+the [post-enrollment route handoff](../route-binding/README.md). In the extracted
+provisioning ZIP, that guide is at `route-binding/README.md`. Its route profile
+is published after the issued credentials and revoked before rollback restores
+them.
+
 Use this lab ZIP on Ubuntu with Python 3.10 or newer. It operates on a private,
 detached Linux directory containing copies of four robot files. It has no
 network transport and makes no server or robot calls. Use the synthetic suite

@@ -11,12 +11,17 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
+import time
+from urllib.parse import urlsplit
 
 JETSTREAM = "usr/local/etc/jibo-jetstream-service.json"
 SERVER = "usr/local/etc/jibo-server-service.json"
 CREDENTIALS = "var/jibo/credentials.json"
 MODE = "var/jibo/mode.json"
-FILES = (JETSTREAM, SERVER, CREDENTIALS, MODE)
+STOCK_FILES = (JETSTREAM, SERVER, CREDENTIALS, MODE)
+ROUTES = "var/jibo/openjibo-routes.json"
+FILES = STOCK_FILES + (ROUTES,)
 BOOTS = ("normal", "oobe", "int-developer")
 LIMIT = 1024 * 1024
 MISSING_JETSTREAM = "allowMissingJetstreamForOfflineRehearsal"
@@ -155,16 +160,7 @@ def hostname(value):
         for label in value.split("."))
 
 
-def prepare(plan, before):
-    fields = {"credentials", "apiHost", "apiPort", "hubHost", "hubPort", "socketSuffix", "mode"}
-    require(set(plan) - {MISSING_JETSTREAM} == fields,
-            "Unexpected provisioning input fields")
-    if before[JETSTREAM] is None:
-        require(plan.get(MISSING_JETSTREAM) is True, "Missing Jetstream baseline requires offline rehearsal opt-in")
-        jetstream = {"HubClient": {"region-settings": {}}}
-    else:
-        require(MISSING_JETSTREAM not in plan, "Jetstream is already present in the baseline")
-        jetstream = parse(content(before[JETSTREAM]))
+def issued_credentials(plan):
     credentials = plan["credentials"]
     require(isinstance(credentials, dict) and set(credentials) == {"accessKeyId", "secretAccessKey", "region"},
             "Expected issued device credential fields")
@@ -173,6 +169,48 @@ def prepare(plan, before):
         require(isinstance(credentials[key], str) and re.fullmatch(pattern, credentials[key]),
                 "Invalid issued credential field")
     require(not any(char in credentials["accessKeyId"] for char in "/,"), "Invalid issued credential field")
+    return credentials
+
+
+def owned_routes(plan, before):
+    require(set(plan) == {"credentials", "mode", "routeBinding"}, "Unexpected owned route input fields")
+    require(before[ROUTES] is None, "An existing owned route profile requires its original journal")
+    profile = plan["routeBinding"]
+    fields = {"deviceId", "apiOrigin", "hubOrigin", "notificationOrigin"}
+    require(isinstance(profile, dict) and set(profile) == fields, "Invalid owned route profile")
+    name = profile["deviceId"]
+    require(isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", name),
+            "Invalid enrolled device ID")
+    for key, scheme in (("apiOrigin", "https"), ("hubOrigin", "wss"), ("notificationOrigin", "wss")):
+        value = profile[key]
+        require(isinstance(value, str) and re.fullmatch(rf"{scheme}://[A-Za-z0-9.-]+(?::[0-9]{{1,5}})?/?", value),
+                "Expected an explicit TLS origin")
+        host = urlsplit(value)
+        require(hostname(host.hostname) and (host.port is None or host.port > 0), "Invalid TLS route")
+    mode = parse(content(before[MODE]))
+    require(plan["mode"] in BOOTS and mode["mode"] in BOOTS, "Unsupported stock boot mode")
+    if mode["mode"] != plan["mode"]:
+        mode["mode"] = plan["mode"]
+        mode_record = record(render(mode), before[MODE])
+    else:
+        mode_record = before[MODE]
+    return {**before, CREDENTIALS: record(render(issued_credentials(plan)), before[CREDENTIALS], 0o600),
+            MODE: mode_record, ROUTES: record(render(profile))}
+
+
+def prepare(plan, before):
+    if "routeBinding" in plan:
+        return owned_routes(plan, before)
+    require(before[ROUTES] is None, "An owned route profile requires its original journal")
+    fields = {"credentials", "apiHost", "apiPort", "hubHost", "hubPort", "socketSuffix", "mode"}
+    require(set(plan) - {MISSING_JETSTREAM} == fields, "Unexpected provisioning input fields")
+    if before[JETSTREAM] is None:
+        require(plan.get(MISSING_JETSTREAM) is True, "Missing Jetstream baseline requires offline rehearsal opt-in")
+        jetstream = {"HubClient": {"region-settings": {}}}
+    else:
+        require(MISSING_JETSTREAM not in plan, "Jetstream is already present in the baseline")
+        jetstream = parse(content(before[JETSTREAM]))
+    credentials = issued_credentials(plan)
     require(plan["mode"] in BOOTS, "Unsupported stock boot mode")
     for key in ("apiHost", "hubHost"):
         require(hostname(plan[key]), "Invalid route hostname")
@@ -195,8 +233,8 @@ def prepare(plan, before):
     hub["override"] = {**hub.get("override", {}), **routes}
     notifications["serverURLSuffix"] = suffix
     mode["mode"] = plan["mode"]
-    candidate = {}
-    for path, value in zip(FILES, (jetstream, server, credentials, mode)):
+    candidate = {ROUTES: before[ROUTES]}
+    for path, value in zip(STOCK_FILES, (jetstream, server, credentials, mode)):
         data = render(value)
         require(len(data) <= LIMIT, "Candidate exceeds the offline file limit")
         candidate[path] = record(data, before[path], 0o600 if path == CREDENTIALS else None)
@@ -211,6 +249,26 @@ def save(journal, trial, stage):
     data = render(trial)
     wrapper = {"sha256": hashlib.sha256(data).hexdigest(), "payload": base64.b64encode(data).decode("ascii")}
     replace(journal, record(render(wrapper)), stage)
+
+
+def route_lease(state, wait=False):
+    fd = os.open(state / "route-session.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and private(info),
+                "Unexpected route session lock")
+        until = time.monotonic() + 5
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                if not wait or time.monotonic() >= until:
+                    raise ValueError("A route session still owns this journal")
+                time.sleep(0.05)
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def transact(action, root, state, plan=None):
@@ -241,7 +299,12 @@ def transact(action, root, state, plan=None):
             save(journal, {"root": identity, "before": current, "after": candidate, "rollbackStarted": False},
                  journal_stage)
             require(observe(root) == current, "Baseline changed during preparation")
-            return {"prepared": True, "syntheticJetstream": True} if current[JETSTREAM] is None else {"prepared": True}
+            result = {"prepared": True}
+            if candidate[ROUTES] != current[ROUTES]:
+                result["ownedRouteHandoff"] = True
+            elif current[JETSTREAM] is None:
+                result["syntheticJetstream"] = True
+            return result
 
         require(saved is not None, "Prepare a journal first")
         wrapper = parse(content(saved))
@@ -250,14 +313,26 @@ def transact(action, root, state, plan=None):
         trial = parse(data)
         require(trial["root"] == identity, "Journal belongs to a different copied tree")
         before, after = trial["before"], trial["after"]
+        if set(before) == set(after) == set(STOCK_FILES):
+            # Existing provisioning journals predate owned route activation.
+            require(current[ROUTES] is None, "Unexpected route profile beside a legacy journal")
+            before[ROUTES] = after[ROUTES] = None
         require(set(before) == set(after) == set(FILES), "Unexpected journal write set")
         clean = all(current[name] in (before[name], after[name]) for name in FILES)
+        owns_routes = before[ROUTES] is None and after[ROUTES] is not None
         if action == "status":
             pending = pending_files + pending_journal
             return {"baselineRestored": current == before and pending == 0,
                     "candidateInstalled": current == after and pending == 0, "pendingStagedFiles": pending,
                     "rollbackStarted": trial["rollbackStarted"], "unexpectedChanges": not clean}
         require(clean, "Unexpected change in write set; no changes made")
+        if action == "handoff":
+            require(owns_routes and not trial["rollbackStarted"] and current == after
+                    and not pending_files and not pending_journal,
+                    "Apply and verify the enrolled route profile before starting its session")
+            digest = hashlib.sha256(content(after[ROUTES])).hexdigest()
+            credential_digest = hashlib.sha256(content(after[CREDENTIALS])).hexdigest()
+            return route_lease(state), digest, credential_digest
         if action == "rollback":
             if not trial["rollbackStarted"]:
                 trial["rollbackStarted"] = True
@@ -273,26 +348,47 @@ def transact(action, root, state, plan=None):
                 replace(path, desired[name], staged[name])
             else:
                 discard_staging(staged[name])
+            if action == "rollback" and name == ROUTES and owns_routes:
+                # Revoke activation before waiting for the exact session to close.
+                os.close(route_lease(state, wait=True))
         discard_staging(journal_stage)
         require(observe(root) == desired and not any(has_staging(path) for path in staged.values())
                 and not has_staging(journal_stage), "Transaction readback failed")
         return {"baselineRestored": True} if action == "rollback" else {"candidateInstalled": True}
 
 
+def run_handoff(root, state, node, ca):
+    module = Path(__file__).resolve().parent / "route-binding" / "session.js"
+    if not module.is_file():
+        module = Path(__file__).resolve().parent.parent / "route-binding" / "session.js"
+    require(module.is_file(), "Owned route client is missing")
+    root = absolute(root)
+    fd, digest, credential_digest = transact("handoff", root, state)
+    try:
+        return subprocess.run([node, str(module), str(root / ROUTES), str(root / CREDENTIALS),
+                               str(ca), digest, credential_digest], pass_fds=(fd,), check=False).returncode
+    finally:
+        os.close(fd)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "apply", "status", "rollback"))
+    parser.add_argument("action", choices=("prepare", "apply", "status", "handoff", "rollback"))
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--input", type=Path)
+    parser.add_argument("--node", default="node")
+    parser.add_argument("--ca", type=Path, default=Path("/etc/ssl/certs/ca-certificates.crt"))
     args = parser.parse_args()
     if (args.action == "prepare") != (args.input is not None):
         parser.error("--input is required for prepare only")
     try:
+        if args.action == "handoff":
+            return run_handoff(args.root, args.state, args.node, args.ca)
         print(json.dumps(transact(args.action, args.root, args.state, args.input), sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         parser.exit(1, "Offline transaction stopped. Preserve the journal and inspect the copied tree.\n")
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
