@@ -119,6 +119,20 @@ The archive runs in a browser with synthetic Wi-Fi and enrollment. It ships
 the same Wi-Fi form, styling, and setup flow used in the factory trial, with
 no device installer or firmware.
 
+The preview workflow also exercises the extracted package in headless Chrome.
+Its DOM checks cover the network picker, QR and keyboard interaction, explicit
+enrollment, reconnect, and server rollback followed by Wi-Fi rollback. Run
+the same check on a verified extraction with `--preview` set to the extracted
+directory and `--browser` set to a local Chromium executable:
+
+```sh
+python3 -I -B OpenJibo/tests/welcome-preview-browser.py \
+  --browser google-chrome --preview welcome-0210-rc1-vm
+```
+
+This covers the packaged UI with synthetic input. Keep the stock Electron
+and physical touchscreen checks in WELCOME-01E and WELCOME-01F.
+
 Welcome 0.2.10 RC1 passed two detached stock SSM 3.8.3 and Electron 1.0.1
 userspace starts with simulated boot identities. The packaged helper verified
 both starts, missing-endpoint recovery, factory restore, and repeated rollback.

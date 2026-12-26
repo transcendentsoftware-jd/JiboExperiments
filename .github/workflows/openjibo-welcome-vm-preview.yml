@@ -6,12 +6,14 @@ on:
       - '.github/workflows/openjibo-welcome-vm-preview.yml'
       - 'OpenJibo/robot/skills/openjibo-welcome-preview/**'
       - 'OpenJibo/robot/skills/openjibo-startup/openjibo-hero.png'
+      - 'OpenJibo/tests/welcome-preview-browser.*'
   push:
     branches: [main]
     paths:
       - '.github/workflows/openjibo-welcome-vm-preview.yml'
       - 'OpenJibo/robot/skills/openjibo-welcome-preview/**'
       - 'OpenJibo/robot/skills/openjibo-startup/openjibo-hero.png'
+      - 'OpenJibo/tests/welcome-preview-browser.*'
   workflow_dispatch:
 
 permissions:
@@ -39,6 +41,11 @@ jobs:
           sha256sum -c "$ARCHIVE.sha256"
           python3 -I -B -m zipfile -e "$ARCHIVE" extracted
           (cd extracted && sha256sum -c SHA256SUMS)
+      - name: Exercise the packaged Welcome flow in headless Chrome
+        shell: bash
+        run: |
+          python3 -I -B OpenJibo/tests/welcome-preview-browser.py \
+            --browser google-chrome --preview "$RUNNER_TEMP/welcome-vm-preview/extracted"
       - uses: actions/upload-artifact@v4
         with:
           name: Welcome-VM-preview-0.2.10-RC1-${{ github.sha }}
