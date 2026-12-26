@@ -14,9 +14,56 @@ spec.loader.exec_module(sbom)
 spec = importlib.util.spec_from_file_location("sbom_verifier", ROOT / "OpenJibo/scripts/cloud/verify-runtime-sbom.py")
 verifier = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verifier)
+spec = importlib.util.spec_from_file_location("starter_policy", ROOT / "OpenJibo/scripts/cloud/prepare-published-starter.py")
+starter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(starter)
 
 
 class RuntimeSbomTests(unittest.TestCase):
+    def test_recommended_preview_pins_match_the_installer_and_reject_other_profiles(self):
+        with tempfile.TemporaryDirectory() as temp:
+            spdx = Path(temp) / "inventory.spdx.json"
+            attestation = Path(temp) / "inventory.jsonl"
+            document = {"spdxVersion": "SPDX-2.3", "SPDXID": "SPDXRef-DOCUMENT"}
+            spdx.write_text(json.dumps(document), encoding="utf-8")
+            for profile, other in (("portable", "avx2"), ("avx2", "portable")):
+                with self.subTest(profile=profile):
+                    source, digest = sbom.release_policy(starter.PRIVACY_VERSION, profile)
+                    install = starter.release_identity(starter.PRIVACY_VERSION, profile)
+                    self.assertEqual(install["source_commit"], source)
+                    self.assertEqual(install["runtime_image"], sbom.IMAGE + "@" + digest)
+                    inventory = self.fixture(profile)
+                    metadata = inventory["source"]["metadata"]
+                    metadata["manifestDigest"] = digest
+                    metadata["labels"]["org.opencontainers.image.revision"] = source
+                    metadata["labels"]["org.openjibo.ffmpeg-profile"] = "audio"
+                    report = sbom.review(inventory, profile, "a" * 64, starter.PRIVACY_VERSION)
+                    self.assertEqual(report["runtime_image"], install["runtime_image"])
+                    self.assertFalse(report["stable_promotion_allowed"])
+                    with self.assertRaises(ValueError):
+                        sbom.review(inventory, profile, "a" * 64, sbom.GUARDED_RELEASE)
+
+                    statement = {
+                        "_type": "https://in-toto.io/Statement/v1", "predicateType": verifier.PREDICATE,
+                        "subject": [{"name": sbom.IMAGE, "digest": {"sha256": digest[7:]}}],
+                        "predicate": document,
+                    }
+                    payload = base64.b64encode(json.dumps(statement).encode()).decode()
+                    attestation.write_text(json.dumps({"dsseEnvelope": {"payload": payload}}) + "\n", encoding="utf-8")
+                    with patch.object(verifier.subprocess, "run") as run:
+                        run.return_value = subprocess.CompletedProcess([], 0, '[{"verificationResult":{"verified":true}}]', '')
+                        result = verifier.verify(spdx, attestation, profile, source, starter.PRIVACY_VERSION)
+                        self.assertTrue(result["sbom_verified"])
+                        self.assertFalse(result["license_review_approved"])
+                        command = run.call_args.args[0]
+                        self.assertIn(verifier.PUBLISHER_WORKFLOW, command)
+                        self.assertIn(source, command)
+                        with self.assertRaises(ValueError):
+                            verifier.verify(spdx, attestation, other, source, starter.PRIVACY_VERSION)
+                        with self.assertRaises(ValueError):
+                            verifier.verify(spdx, attestation, profile, "a" * 40, starter.PRIVACY_VERSION)
+                        run.assert_called_once()
+
     def test_guarded_spdx_bytes_require_exact_publisher_and_source(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

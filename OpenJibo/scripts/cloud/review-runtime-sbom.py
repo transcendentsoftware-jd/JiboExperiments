@@ -24,13 +24,20 @@ GUARDED_DIGESTS = {
     "portable": "sha256:f8f475c3ca78fb89e2a78b18e989e39dfb4e51dbe70c323bf3a4f7895eb98468",
     "avx2": "sha256:e40b84cce0428fd75d2c2c938af587286253bee56caecd098b0d3e127c578881",
 }
-RELEASES = (LEGACY_RELEASE, AUDIO_RELEASE, GUARDED_RELEASE)
+PRIVACY_RELEASE = "runtime-preview-41768412801"
+PRIVACY_SOURCE = "cb33f0c46aacfa062e3fb351196f6e3be2641d8a"
+PRIVACY_DIGESTS = {
+    "portable": "sha256:e624e4b665c671270ce9ce1f7368799c61c6111e2156fd9049fa9845c6a81d5a",
+    "avx2": "sha256:0751de785ba77dd15725ba76ec5cee6c83624b1946c03eab6c212f64205abe92",
+}
+RELEASES = (LEGACY_RELEASE, AUDIO_RELEASE, GUARDED_RELEASE, PRIVACY_RELEASE)
 MAX_BYTES = 64 * 1024 * 1024
 
 
 def release_policy(release_version, profile):
     releases = {LEGACY_RELEASE: (SOURCE, DIGESTS), AUDIO_RELEASE: (AUDIO_SOURCE, AUDIO_DIGESTS),
-                GUARDED_RELEASE: (GUARDED_SOURCE, GUARDED_DIGESTS)}
+                GUARDED_RELEASE: (GUARDED_SOURCE, GUARDED_DIGESTS),
+                PRIVACY_RELEASE: (PRIVACY_SOURCE, PRIVACY_DIGESTS)}
     if release_version not in releases or profile not in DIGESTS:
         raise ValueError("Unreviewed release or CPU policy")
     source, digests = releases[release_version]

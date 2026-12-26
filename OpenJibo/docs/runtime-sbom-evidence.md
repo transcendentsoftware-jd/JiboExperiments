@@ -288,6 +288,50 @@ this first run predates SBOM signing and makes no signature claim.
 
 ## Signed inventory acceptance
 
+### Published signed preview for Ubuntu and Windows
+
+The [release's](https://github.com/transcendentsoftware-jd/JiboExperiments/releases/tag/runtime-preview-41768412801)
+portable and AVX2 SPDX inventories passed independent verification against the
+publisher workflow, source commit `cb33f0c46aacfa062e3fb351196f6e3be2641d8a`, and
+each profile's exact image digest. Both Syft inventories matched the published
+checksums and the source, platform, CPU profile, and audio build labels.
+
+| Profile | Published SPDX SHA-256 | Syft records | Records with incomplete SPDX expressions |
+| --- | --- | ---: | ---: |
+| Portable | `9fb2353c896511d22b5985287cec8a61e4e8c2f6d2a40932dbf078852b48eebf` | 210 | 179 |
+| AVX2 | `45805c32c12ea761678e56be2c042d72f9d2eb8f18978c52e7072657875494a6` | 210 | 179 |
+
+The scanner flags incomplete license expressions for owner review. Stable
+release still requires reviewed third-party notices and source evidence.
+
+To repeat the signed check, use Bash from a trusted repository checkout with
+GitHub CLI authenticated. Set `profile=avx2` to check that image.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  repo=transcendentsoftware-jd/JiboExperiments
+  release=runtime-preview-41768412801
+  profile=portable
+  case "$profile" in
+    portable) digest=e624e4b665c671270ce9ce1f7368799c61c6111e2156fd9049fa9845c6a81d5a ;;
+    avx2) digest=0751de785ba77dd15725ba76ec5cee6c83624b1946c03eab6c212f64205abe92 ;;
+  esac
+  checkout=$(git rev-parse --show-toplevel)
+  work=$(mktemp -d)
+  cd "$work"
+  gh release download "$release" --repo "$repo" --pattern "runtime-$profile.spdx.json"
+  gh attestation download \
+    "oci://ghcr.io/transcendent-software-llc/openjibo-runtime@sha256:$digest" \
+    --repo "$repo" --predicate-type https://spdx.dev/Document/v2.3
+  python3 -B "$checkout/OpenJibo/scripts/cloud/verify-runtime-sbom.py" \
+    --spdx "runtime-$profile.spdx.json" --attestation "sha256-$digest.jsonl" \
+    --cpu-profile "$profile" --release-version "$release" \
+    --evidence-commit cb33f0c46aacfa062e3fb351196f6e3be2641d8a
+)
+```
+
 ### Nonexecuting FFmpeg configuration collection
 
 `collect-ffmpeg-build-evidence.py` reads the concrete `libavutil.so.58.29.100`
