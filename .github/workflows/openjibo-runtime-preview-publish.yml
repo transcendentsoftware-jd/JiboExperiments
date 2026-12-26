@@ -205,12 +205,25 @@ jobs:
           bash OpenJibo/scripts/cloud/verify-runtime-app-publish.sh "$tag" "$APP_PUBLISH" \
             > release-evidence/application-publish.json
 
+      - name: Compare Linux x64 migrations with the current preview
+        if: env.APP_PUBLISH == 'linux-x64'
+        shell: bash
+        run: |
+          tag="$IMAGE:preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$PREVIEW_VARIANT"
+          python3 -B OpenJibo/scripts/cloud/verify-runtime-migration-upgrade.py \
+            --baseline-release runtime-preview-41768412801 --cpu-profile "$CPU_PROFILE" \
+            --candidate "$tag" --pull-baseline > release-evidence/migration-upgrade.json
+
       - name: Push preview and record registry digest
         id: image
         shell: bash
         run: |
           tag="$IMAGE:preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$PREVIEW_VARIANT"
           built_id=$(docker image inspect "$tag" --format '{{.Id}}')
+          if [ "$APP_PUBLISH" = linux-x64 ]; then
+            jq -e --arg image "$built_id" '.compatible == true and .candidateImageId == $image' \
+              release-evidence/migration-upgrade.json
+          fi
           docker push "$tag" | tee "$RUNNER_TEMP/openjibo-preview-push.txt"
           digest=$(awk '$2 == "digest:" && $4 == "size:" && NF == 5 {print $3}' "$RUNNER_TEMP/openjibo-preview-push.txt")
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]

@@ -79,6 +79,13 @@ recorded checksum. If an older locally built image recorded different script
 bytes, preserve its backup and image identity and investigate the mismatch
 before attempting the upgrade.
 
+Before pushing a Linux x64 preview, the publication workflow compares its
+migrations with the matching portable or AVX2 image from
+`runtime-preview-41768412801`. It checks stopped image contents and records
+the candidate image ID and script hashes. The comparison catches changed or
+removed historical files and CRLF in the candidate. The two-image recovery
+rehearsal below remains the check for actual data restoration.
+
 ## Recover under the old version in a separate project
 
 Stop the upgraded rehearsal's services. Use the **pre-upgrade** backup and old
