@@ -79,6 +79,12 @@ class AudioCandidateTests(unittest.TestCase):
         self.assertIn("provider=whisper-server-buffered-audio", workflow)
         self.assertIn("-page_duration 100000", workflow)
         self.assertIn("compose --profile self-hosted down --volumes", workflow)
+        self.assertIn("options: [portable, linux-x64]\n        default: portable", workflow)
+        self.assertIn("portable:amd64|portable:arm64|linux-x64:amd64", workflow)
+        self.assertIn('--build-arg OPENJIBO_APP_RUNTIME="$app_runtime"', workflow)
+        self.assertIn('org.openjibo.application-publish=$APP_PUBLISH', workflow)
+        self.assertLess(workflow.index('verify-runtime-app-publish.sh "openjibo-speech-preview:$CPU_PROFILE"'),
+                        workflow.index("Exercise full local runtime with synthetic acoustic turns"))
         self.assertNotIn("docker push", workflow)
         overlay = (ROOT / "OpenJibo/scripts/cloud/compose-speech-audio-candidate.yml").read_text()
         self.assertIn('OpenJibo__Stt__EnableAzureSpeech: "false"', overlay)

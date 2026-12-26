@@ -13,6 +13,11 @@ on:
         type: choice
         options: [distro, audio]
         default: distro
+      application_publish:
+        description: Application publish mode; Linux x64 is AMD64 only
+        type: choice
+        options: [portable, linux-x64]
+        default: portable
 
 permissions:
   contents: read
@@ -23,6 +28,7 @@ jobs:
     timeout-minutes: 60
     env:
       FFMPEG_PROFILE: ${{ inputs.ffmpeg_profile || 'distro' }}
+      APP_PUBLISH: ${{ inputs.application_publish || 'portable' }}
       TARGET_ARCH: ${{ inputs.architecture || 'amd64' }}
     strategy:
       fail-fast: false
@@ -38,6 +44,10 @@ jobs:
           python3 -B OpenJibo/tests/test_whisper_docker_build_contract.py
           python3 -B OpenJibo/tests/test_ffmpeg_audio_candidate.py
           case "$FFMPEG_PROFILE" in distro|audio) ;; *) exit 1 ;; esac
+          case "$APP_PUBLISH:$TARGET_ARCH" in
+            portable:amd64|portable:arm64|linux-x64:amd64) ;;
+            *) echo 'Linux x64 application publishing requires AMD64.' >&2; exit 1 ;;
+          esac
           case "$TARGET_ARCH:$CPU_PROFILE:$(uname -m)" in
             amd64:portable:x86_64|amd64:avx2:x86_64|arm64:portable:aarch64) ;;
             *) echo "The runner does not match the requested native CPU profile." >&2; exit 1 ;;
@@ -59,12 +69,16 @@ jobs:
         env:
           CPU_PROFILE: ${{ matrix.cpu_profile }}
         run: |
+          app_runtime=
+          if [ "$APP_PUBLISH" = linux-x64 ]; then app_runtime=linux-x64; fi
           docker build --progress plain --platform "linux/$TARGET_ARCH" \
             --build-arg ENABLE_LOCAL_WHISPER=true \
             --build-arg WHISPER_CPU_PROFILE="$CPU_PROFILE" \
             --build-arg WHISPER_MODEL=base.en \
             --build-arg WHISPER_BUILD_JOBS=2 \
             --build-arg FFMPEG_PROFILE="$FFMPEG_PROFILE" \
+            --build-arg OPENJIBO_APP_RUNTIME="$app_runtime" \
+            --label "org.openjibo.application-publish=$APP_PUBLISH" \
             -t "openjibo-speech-preview:$CPU_PROFILE" .
 
       - name: Retain source and compiled profile evidence
@@ -75,6 +89,8 @@ jobs:
           git rev-parse HEAD > build-evidence/source-commit.txt
           printf '%s\n' "$CPU_PROFILE" > build-evidence/cpu-profile.txt
           printf '%s\n' "$FFMPEG_PROFILE" > build-evidence/ffmpeg-profile.txt
+          bash OpenJibo/scripts/cloud/verify-runtime-app-publish.sh "openjibo-speech-preview:$CPU_PROFILE" "$APP_PUBLISH" \
+            > build-evidence/application-publish.json
           container=$(docker create --network none "openjibo-speech-preview:$CPU_PROFILE")
           docker cp "$container:/usr/bin/whisper.cpp/openjibo-source-commit.txt" build-evidence/whisper-source-commit.txt
           docker cp "$container:/usr/bin/whisper.cpp/openjibo-source.tar.gz" build-evidence/whisper-source.tar.gz
