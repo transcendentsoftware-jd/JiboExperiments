@@ -139,6 +139,42 @@ def write(path,raw):
         stream.write(raw); stream.flush(); os.fsync(stream.fileno())
 
 
+def read_packet_file(path, limit):
+    path = ordinary(path)
+    flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    with os.fdopen(os.open(path, flags), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= limit)
+        contents = stream.read(limit + 1)
+    require(len(contents) == info.st_size)
+    return contents
+
+
+def verify_target(packet, expected_report_sha):
+    require(re.fullmatch(r'[0-9a-f]{64}', expected_report_sha))
+    raw = read_packet_file(packet / 'readiness.json', 65536)
+    # Report hashes printed by the exporter exclude its one trailing LF.
+    require(raw.endswith(b'\n') and sha(raw[:-1]) == expected_report_sha)
+    report = json.loads(raw)
+    require(raw == canonical(report) + b'\n')
+    require(report['schema'] == 'openjibo.self-hosted-readiness.v1' and
+            report['reportComplete'] is True and report['targetExported'] is True and
+            report['observationsPassed'] is True and report['readyForApply'] is False and
+            report['apiOriginMatchesProbe'] is True and report['apiOrigin'] == report['probeOrigin'] and
+            type(report['allowIsolatedHttp']) is bool)
+    api = origin(report['apiOrigin'], report['allowIsolatedHttp'])
+    expected = canonical(dict(schema='openjibo.conversion-target.v1', mode='isolated',
+                              providerId='self-hosted', apiOrigin=api))
+    target = read_packet_file(packet / 'target.json', LIMIT)
+    target_hash = sha(target)
+    require(target == expected + b'\n' and report['targetSha256'] == target_hash and
+            report['targetCanonicalSha256'] == sha(expected))
+    entries = [item for item in report['files'] if item['file'] == 'target.json']
+    require(entries == [dict(file='target.json', sizeBytes=len(target), sha256=target_hash)])
+    return dict(targetVerified=True, targetSha256=target_hash,
+                reportSha256=expected_report_sha, readyForApply=False)
+
+
 def build(api_origin,hub_origin,output,allow_http=False,probe_origin=None,timeout=5,host=None,request=None,
           *,native_arm64_source=False):
     require(type(timeout) is int and 1<=timeout<=30 and type(allow_http) is bool and type(native_arm64_source) is bool)
@@ -196,6 +232,17 @@ def build(api_origin,hub_origin,output,allow_http=False,probe_origin=None,timeou
 def main():
     if len(sys.argv)==4 and sys.argv[1]=='--_probe':
         print(json.dumps(fetch(sys.argv[2],min(30,max(1,int(sys.argv[3])))),sort_keys=True)); return 0
+    if sys.argv[1:2] == ['--verify-target']:
+        if len(sys.argv) != 4:
+            print('Usage: prepare-self-hosted-readiness.py --verify-target PACKET REPORT_SHA256', file=sys.stderr)
+            return 2
+        try:
+            receipt = verify_target(Path(sys.argv[2]), sys.argv[3])
+        except (ValueError, OSError, UnicodeError, KeyError, TypeError, RecursionError):
+            print('Target verification failed. Use the original report hash and matching exported files.', file=sys.stderr)
+            return 2
+        print(json.dumps(receipt, sort_keys=True))
+        return 0
     class Parser(argparse.ArgumentParser):
         def error(self,message): self.exit(2,'Readiness packet refused; see docs/self-hosted-readiness.md.\n')
     parser=Parser(description=__doc__)

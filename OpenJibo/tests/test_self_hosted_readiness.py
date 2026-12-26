@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import ssl
 import subprocess
@@ -82,6 +83,40 @@ class Readiness(unittest.TestCase):
         value=self.build(probe_origin='http://127.0.0.1:8080')
         self.assertFalse(value['apiOriginMatchesProbe']); self.assertFalse(value['targetExported'])
         self.assertEqual(value['runtime']['status'],'ok')
+
+    def test_verify_target_accepts_copied_pair_against_original_hash(self):
+        report = self.build()
+        report_hash = Q.sha(Q.canonical(report))
+        copied = self.root / 'copied packet'
+        copied.mkdir()
+        for name in ('readiness.json', 'target.json'):
+            shutil.copyfile(self.output / name, copied / name)
+        result = subprocess.run([sys.executable, '-I', '-B', str(Path(Q.__file__)),
+                                 '--verify-target', str(copied), report_hash],
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), dict(targetVerified=True,
+            targetSha256=report['targetSha256'], reportSha256=report_hash, readyForApply=False))
+
+    def test_verify_target_rejects_edited_or_mismatched_files(self):
+        report = self.build()
+        report_hash = Q.sha(Q.canonical(report))
+        with self.assertRaises(ValueError):
+            Q.verify_target(self.output, '0' * 64)
+        target = self.output / 'target.json'
+        original = target.read_bytes()
+        target.write_bytes(original.replace(b'192.168.50.20', b'192.168.50.21'))
+        with self.assertRaises(ValueError):
+            Q.verify_target(self.output, report_hash)
+        target.write_bytes(original)
+        (self.output / 'readiness.json').write_bytes(Q.canonical(dict(report, reportComplete=False)) + b'\n')
+        with self.assertRaises(ValueError):
+            Q.verify_target(self.output, report_hash)
+
+    def test_verify_target_refuses_a_report_that_withheld_export(self):
+        report = self.build(probe_origin='http://127.0.0.1:8080')
+        with self.assertRaises(ValueError):
+            Q.verify_target(self.output, Q.sha(Q.canonical(report)))
 
     def test_http_requires_explicit_acknowledgement_and_private_origin(self):
         for url,allow in [('http://192.168.0.2',False),('http://example.test',True),('http://8.8.8.8',True)]:
