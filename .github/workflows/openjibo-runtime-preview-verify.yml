@@ -29,6 +29,11 @@ on:
         type: choice
         options: [legacy, distro, audio]
         default: legacy
+      application_publish:
+        description: Expected application publish mode; legacy skips this check
+        type: choice
+        options: [legacy, portable, linux-x64]
+        default: legacy
 
 permissions:
   contents: read
@@ -50,6 +55,7 @@ jobs:
       AVX2_DIGEST: ${{ inputs.avx2_digest }}
       PUBLICATION_RUN_ID: ${{ inputs.publication_run_id }}
       FFMPEG_PROFILE: ${{ inputs.ffmpeg_profile }}
+      APP_PUBLISH: ${{ inputs.application_publish || 'legacy' }}
       TARGET_ARCH: ${{ inputs.architecture || 'amd64' }}
       PROFILE_SET: ${{ inputs.architecture == 'arm64' && 'portable' || 'portable avx2' }}
     steps:
@@ -73,6 +79,10 @@ jobs:
           esac
           test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/$TARGET_ARCH"
           case "$FFMPEG_PROFILE" in legacy|distro|audio) ;; *) exit 1 ;; esac
+          case "$APP_PUBLISH:$TARGET_ARCH" in
+            legacy:*|portable:amd64|portable:arm64|linux-x64:amd64) ;;
+            *) echo 'Linux x64 application verification requires AMD64.' >&2; exit 1 ;;
+          esac
           if [ -n "$PUBLICATION_RUN_ID" ]; then
             [[ "$PUBLICATION_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
           fi
@@ -124,6 +134,10 @@ jobs:
                 --predicate-type https://spdx.dev/Document/v2.3 --format json \
                 > "verification/$profile-sbom-provenance.json"
             fi
+            if [ "$APP_PUBLISH" != legacy ]; then
+              bash OpenJibo/scripts/cloud/verify-runtime-app-publish.sh "$IMAGE@$digest" "$APP_PUBLISH" \
+                > "verification/$profile-application-publish.json"
+            fi
             if [ "$FFMPEG_PROFILE" = audio ]; then
               container=$(docker create --network none "$IMAGE@$digest")
               docker cp "$container:/usr/share/openjibo-ffmpeg" "verification/$profile-ffmpeg-source"
@@ -159,6 +173,9 @@ jobs:
             if [ "$TARGET_ARCH" = arm64 ]; then variant="arm64-$profile"; fi
             gh run download "$PUBLICATION_RUN_ID" --repo "$GITHUB_REPOSITORY" \
               --name "runtime-preview-$variant-$SOURCE_COMMIT" --dir "$directory"
+            if [ "$APP_PUBLISH" != legacy ]; then
+              cmp "$directory/application-publish.json" "verification/$profile-application-publish.json"
+            fi
             CPU_PROFILE="$profile" python3 - <<'PY'
           import json, os, re
           from pathlib import Path

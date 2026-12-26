@@ -14,6 +14,11 @@ on:
         options: [distro, audio]
         default: distro
         required: true
+      application_publish:
+        description: Application publish mode; Linux x64 is AMD64 only
+        type: choice
+        options: [portable, linux-x64]
+        default: portable
       arm64_source_run_id:
         description: Successful ARM64 source startup and restore run for this exact revision
         type: string
@@ -47,6 +52,7 @@ jobs:
       IMAGE: ghcr.io/transcendent-software-llc/openjibo-runtime
       CPU_PROFILE: ${{ matrix.cpu_profile }}
       FFMPEG_PROFILE: ${{ inputs.ffmpeg_profile }}
+      APP_PUBLISH: ${{ inputs.application_publish || 'portable' }}
       TARGET_ARCH: ${{ inputs.architecture || 'amd64' }}
       PREVIEW_VARIANT: ${{ inputs.architecture == 'arm64' && 'arm64-portable' || matrix.cpu_profile }}
     steps:
@@ -61,6 +67,10 @@ jobs:
           test -n "$PUBLISH_TOKEN" || { echo 'Missing release-environment package token'; exit 1; }
           test -n "$PUBLISH_USER" || { echo 'Missing release-environment publishing username'; exit 1; }
           case "$FFMPEG_PROFILE" in distro|audio) ;; *) exit 1 ;; esac
+          case "$APP_PUBLISH:$TARGET_ARCH" in
+            portable:amd64|portable:arm64|linux-x64:amd64) ;;
+            *) echo 'Linux x64 application publishing requires AMD64.' >&2; exit 1 ;;
+          esac
           case "$TARGET_ARCH:$CPU_PROFILE:$(uname -m)" in
             amd64:portable:x86_64|amd64:avx2:x86_64|arm64:portable:aarch64) ;;
             *) echo 'The runner does not match the requested native platform.' >&2; exit 1 ;;
@@ -124,15 +134,19 @@ jobs:
       - name: Build preview candidate
         working-directory: OpenJibo
         run: |
+          app_runtime=
+          if [ "$APP_PUBLISH" = linux-x64 ]; then app_runtime=linux-x64; fi
           docker build --progress plain --platform "linux/$TARGET_ARCH" \
             --build-arg ENABLE_LOCAL_WHISPER=true \
             --build-arg WHISPER_CPU_PROFILE="$CPU_PROFILE" \
             --build-arg WHISPER_MODEL=base.en \
             --build-arg WHISPER_BUILD_JOBS=2 \
+            --build-arg OPENJIBO_APP_RUNTIME="$app_runtime" \
             --build-arg FFMPEG_PROFILE="$FFMPEG_PROFILE" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.openjibo.cpu-profile=$CPU_PROFILE" \
+            --label "org.openjibo.application-publish=$APP_PUBLISH" \
             --label "org.openjibo.ffmpeg-profile=$FFMPEG_PROFILE" \
             -t "$IMAGE:preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$PREVIEW_VARIANT" .
 
@@ -183,6 +197,13 @@ jobs:
             docker rm "$container"
             (cd release-evidence/ffmpeg-source && sha256sum --check SOURCE-SHA256SUMS)
           fi
+
+      - name: Verify application publish mode before push
+        shell: bash
+        run: |
+          tag="$IMAGE:preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$PREVIEW_VARIANT"
+          bash OpenJibo/scripts/cloud/verify-runtime-app-publish.sh "$tag" "$APP_PUBLISH" \
+            > release-evidence/application-publish.json
 
       - name: Push preview and record registry digest
         id: image

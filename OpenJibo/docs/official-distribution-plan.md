@@ -265,6 +265,14 @@ docker build --platform linux/amd64 \
   --tag openjibo-runtime:linux-x64-candidate .
 ```
 
+For a signed preview, select `application_publish=linux-x64` with
+`architecture=amd64` in the protected publication workflow. The default is
+`portable`. The publisher records the selected mode and checks both
+application dependency targets before pushing either candidate. The
+independent verifier can use the same mode to check the pulled digests and
+compare the receipt with the publisher's artifact. Its default `legacy`
+mode allows reviewing existing previews from before this label was added.
+
 The detached publish rehearsal removed 34 foreign-platform files per app.
 It verified SQLite and SQL Server through both application dependency trees,
 and checked PostgreSQL migrations, API startup, and persisted account login
