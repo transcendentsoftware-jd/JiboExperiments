@@ -144,6 +144,7 @@ def verify_conversion_target(stack, work, planner, revision):
            "--source-revision", revision)
     result = json.loads((evidence / "proof.json").read_bytes())
     if (result.get("autoModPlanChecked") is not True or result.get("targetContractChecked") is not True or
+        result.get("targetTransferVerified") is not True or
         result.get("robotAcceptanceVerified") is not False or result.get("readyForApply") is not False):
         raise ValueError("The published runtime did not produce the expected handoff receipt")
 

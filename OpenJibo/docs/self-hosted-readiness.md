@@ -132,8 +132,10 @@ and later separately scoped reset/recovery tests. A fresh OOBE robot may have no
 credential region; the current credentialed conversion review must not infer one.
 
 CI exports synthetic packets on all three OSes and checks the actual disposable
-runtime route before and after stack restart. That verifies the wire contract
-and process availability. It does not certify real robot deployment, data survival,
+runtime route before and after stack restart. When a target is exported, CI
+copies and verifies the two handoff files and passes the verified copy to
+AutoMod in the published starter rehearsal. That verifies the wire and
+transfer contracts. It does not certify real robot deployment, data survival,
 host installation, recovery or a newly published runtime image.
 
 The [signed portable rehearsal](https://github.com/transcendentsoftware-jd/JiboExperiments/actions/runs/46829987207)

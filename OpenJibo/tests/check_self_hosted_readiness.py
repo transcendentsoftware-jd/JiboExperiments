@@ -14,7 +14,22 @@ import test_self_hosted_readiness as fixture
 Q=fixture.Q
 
 
-def check_automod_plan(planner, root, report):
+def verify_transferred_target(root, report):
+    received = root / 'received-packet'
+    received.mkdir(mode=0o700)
+    for name in ('readiness.json', 'target.json'):
+        shutil.copyfile(root / 'packet' / name, received / name)
+    report_sha = Q.sha(Q.canonical(report))
+    result = subprocess.run([sys.executable, '-I', '-B', str(Path(Q.__file__)),
+                             '--verify-target', str(received), report_sha],
+                            capture_output=True, check=True, timeout=15)
+    assert json.loads(result.stdout) == dict(targetVerified=True, reportSha256=report_sha,
+                                            targetSha256=report['targetSha256'], readyForApply=False)
+    (root / 'target-verification.json').write_bytes(result.stdout)
+    return received / 'target.json'
+
+
+def check_automod_plan(planner, root, report, verified_target):
     inventory = root / 'synthetic-inventory.json'
     plan_path = root / 'automod-plan.json'
     inventory.write_text(json.dumps({
@@ -26,10 +41,10 @@ def check_automod_plan(planner, root, report):
         'backups': [],
     }), encoding='utf-8')
     subprocess.run([sys.executable, '-I', '-B', str(planner), '--inventory', str(inventory),
-                    '--target', str(root / 'packet/target.json'), '--output', str(plan_path)],
+                    '--target', str(verified_target), '--output', str(plan_path)],
                    capture_output=True, check=True, timeout=15)
     plan = json.loads(plan_path.read_bytes())
-    assert plan['target'] == json.loads((root / 'packet/target.json').read_bytes())
+    assert plan['target'] == json.loads(verified_target.read_bytes())
     assert plan['targetSha256'] == report['targetCanonicalSha256']
     assert not any(plan[field] for field in (
         'providerOnboardingRequired', 'managedMembershipRequiredForIsolatedMode', 'executionSupported',
@@ -62,10 +77,11 @@ def main():
                                                'restoreVerified','robotProtocolVerified','oobeDeploymentVerified','repeatDeploymentVerified'))
     for item in report['files']:
         assert Q.sha((root/'packet'/item['file']).read_bytes())==item['sha256']
+    verified_target = verify_transferred_target(root, report) if report['targetExported'] else None
     if args.automod_planner:
-        assert report['targetExported'], 'AutoMod requires an exported target'
+        assert verified_target is not None, 'AutoMod requires a verified target'
         planner = args.automod_planner.resolve(strict=True)
-        check_automod_plan(planner, root, report)
+        check_automod_plan(planner, root, report, verified_target)
     sources=root/'reviewed-source'; sources.mkdir()
     for name in ('prepare-self-hosted-readiness.py','inspect-openjibo-host.py'):
         shutil.copyfile(Path(Q.__file__).with_name(name),sources/name)
@@ -77,7 +93,7 @@ def main():
     proof=dict(schema='openjibo.self-hosted-readiness-check.v1',sourceRevision=args.source_revision,
                liveDisposableRuntimeObserved=bool(args.live_origin),syntheticHostAndRuntime=not bool(args.live_origin),
                targetContractChecked=report['targetExported'],apiOriginMatchesProbe=report['apiOriginMatchesProbe'],
-               autoModPlanChecked=bool(args.automod_planner),
+               autoModPlanChecked=bool(args.automod_planner), targetTransferVerified=verified_target is not None,
                readyForApply=False,robotAcceptanceVerified=False,
                files=[dict(file=p.relative_to(root).as_posix(),sizeBytes=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())
                       for p in sorted(root.rglob('*')) if p.is_file()])

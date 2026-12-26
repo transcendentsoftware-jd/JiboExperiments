@@ -27,7 +27,7 @@ class RestoreTests(unittest.TestCase):
                 output = args[args.index("--output") + 1]
                 output.mkdir()
                 (output / "proof.json").write_text(json.dumps({
-                    "autoModPlanChecked": True, "targetContractChecked": True,
+                    "autoModPlanChecked": True, "targetContractChecked": True, "targetTransferVerified": True,
                     "robotAcceptanceVerified": False, "readyForApply": False}))
 
             with patch.object(rehearsal, "run", side_effect=[b"fixture-container", b"172.20.0.4"]), \
