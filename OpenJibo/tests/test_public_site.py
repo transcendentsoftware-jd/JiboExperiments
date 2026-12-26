@@ -323,7 +323,7 @@ const script = JSON.parse(process.argv[1]);
                                         capture_output=True, timeout=15)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_copied_linux_check_refuses_remote_context_before_daemon_access(self):
+    def test_copied_linux_check_gates_platform_tools_and_daemon_access(self):
         git_bash = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'Git/bin/bash.exe'
         bash = str(git_bash) if git_bash.is_file() else shutil.which('bash')
         if not bash:
@@ -331,33 +331,61 @@ const script = JSON.parse(process.argv[1]);
         page = Page()
         page.feed((ROOT / 'downloads.html').read_text(encoding='utf-8'))
         scenario = """
-uname() { echo x86_64; }
+uname() {
+  case $1 in
+    -s) printf '%s\\n' "$TEST_SYSTEM" ;;
+    -m) printf '%s\\n' "$TEST_MACHINE" ;;
+    *) return 19 ;;
+  esac
+}
 git() { :; }
 python3() { :; }
 openssl() { :; }
-gh() { :; }
+gh() { [[ $TEST_ATTESTATION == yes ]]; }
 sudo() {
-  if [[ $1 == -v ]]; then return 0; fi
+  if [[ $1 == -v ]]; then echo 'sudo-validated'; return 0; fi
   if [[ $* == *'docker context inspect'* ]]; then
     printf '%s\\n' "$TEST_ENDPOINT"
     return 0
   fi
-  if [[ $* == *'--host unix:///var/run/docker.sock info'* ]]; then return 0; fi
-  if [[ $* == *'--host unix:///var/run/docker.sock compose version'* ]]; then return 0; fi
+  if [[ $* == *'--host unix:///var/run/docker.sock info'* ]]; then
+    echo 'daemon-contacted' >&2
+    return 0
+  fi
+  if [[ $* == *'--host unix:///var/run/docker.sock compose version --short'* ]]; then
+    printf '%s\\n' "$TEST_COMPOSE"
+    return 0
+  fi
   echo 'Unexpected Docker invocation' >&2
   return 19
 }
 """
-        for endpoint in ('ssh://another-machine', 'unix:///var/run/docker.sock'):
-            with self.subTest(endpoint=endpoint):
+        local = 'unix:///var/run/docker.sock'
+        cases = (
+            ('Linux', 'x86_64', 'yes', local, '2.24.4', None, True, True),
+            ('Linux', 'amd64', 'yes', local, 'v2.25.0-desktop.1', None, True, True),
+            ('Linux', 'aarch64', 'yes', local, '2.24.4', 'Linux x86-64', False, False),
+            ('Darwin', 'x86_64', 'yes', local, '2.24.4', 'Linux x86-64', False, False),
+            ('Linux', 'x86_64', 'no', local, '2.24.4', 'gh attestation verify', False, False),
+            ('Linux', 'x86_64', 'yes', 'ssh://another-machine', '2.24.4', 'Select a local Docker context', True, False),
+            ('Linux', 'x86_64', 'yes', local, '2.24.3', 'Docker Compose 2.24.4 or newer', True, False),
+            ('Linux', 'x86_64', 'yes', local, 'unrecognized', 'Docker Compose 2.24.4 or newer', True, False),
+        )
+        for system, machine, attestation, endpoint, compose, error, sudo, daemon in cases:
+            with self.subTest(system=system, machine=machine, endpoint=endpoint, compose=compose, error=error):
                 result = subprocess.run([bash], input=scenario + page.commands['check-command'],
-                                        env={**os.environ, 'TEST_ENDPOINT': endpoint}, text=True,
+                                        env={**os.environ, 'TEST_SYSTEM': system, 'TEST_MACHINE': machine,
+                                             'TEST_ATTESTATION': attestation, 'TEST_ENDPOINT': endpoint,
+                                             'TEST_COMPOSE': compose}, text=True,
                                         capture_output=True, timeout=15)
                 self.assertNotIn('Unexpected Docker invocation', result.stderr)
-                if endpoint.startswith('ssh:'):
+                self.assertNotIn(endpoint, result.stderr)
+                self.assertEqual('sudo-validated' in result.stdout, sudo)
+                self.assertEqual('daemon-contacted' in result.stderr, daemon)
+                if error:
                     self.assertEqual(result.returncode, 1)
-                    self.assertIn('Select a local Docker context', result.stderr)
-                    self.assertNotIn(endpoint, result.stderr)
+                    self.assertIn(error, result.stderr)
+                    self.assertNotIn('Tool checks completed.', result.stdout)
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('Tool checks completed.', result.stdout)

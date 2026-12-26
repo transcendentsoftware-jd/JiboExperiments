@@ -52,10 +52,19 @@
 <div class="command-heading"><span>Check tools · Linux terminal</span><button type="button" class="copy-button" data-copy="check-command" hidden>Copy commands</button></div>
 <pre><code id="check-command">(
 set -euo pipefail
-uname -m
+machine=$(uname -m)
+if [[ $(uname -s) != Linux || ( $machine != x86_64 &amp;&amp; $machine != amd64 ) ]]; then
+  echo 'This guide requires Linux x86-64. Choose your platform under Choose your setup.' &gt;&amp;2
+  exit 1
+fi
+printf '%s\n' "$machine"
 git --version
 python3 --version
 openssl version
+if ! gh attestation verify --help &gt;/dev/null; then
+  echo 'Install a GitHub CLI version with gh attestation verify, then rerun this check.' &gt;&amp;2
+  exit 1
+fi
 sudo -v
 local_docker() {
   sudo -n env -u DOCKER_HOST -u DOCKER_CONTEXT -u DOCKER_CONFIG docker "$@"
@@ -65,12 +74,23 @@ if [[ $endpoint != unix:///?* ]]; then
   echo 'Select a local Docker context on this computer, then rerun this check.' &gt;&amp;2
   exit 1
 fi
+if ! compose_version=$(local_docker --host "$endpoint" compose version --short) ||
+   [[ ! $compose_version =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)([-+].*)?$ ]]; then
+  echo 'Docker Compose 2.24.4 or newer is required. Install the Compose plugin and rerun this check.' &gt;&amp;2
+  exit 1
+fi
+major=$((10#${BASH_REMATCH[1]}))
+minor=$((10#${BASH_REMATCH[2]}))
+patch=$((10#${BASH_REMATCH[3]}))
+if (( major &lt; 2 || (major == 2 &amp;&amp; (minor &lt; 24 || (minor == 24 &amp;&amp; patch &lt; 4))) )); then
+  echo 'Docker Compose 2.24.4 or newer is required. Update Compose and rerun this check.' &gt;&amp;2
+  exit 1
+fi
+printf 'Docker Compose %s\n' "$compose_version"
 local_docker --host "$endpoint" info &gt;/dev/null
-local_docker --host "$endpoint" compose version
-gh attestation verify --help &gt;/dev/null
 echo "Tool checks completed."
 )</code></pre>
-<div class="success-note"><p><strong>Look for:</strong> <code>x86_64</code>, your tool versions, and <code>Tool checks completed.</code> Check that Compose is at least 2.24.4. These are basic checks; the helper also checks GitHub CLI’s full verification capabilities in step 2. If the Docker context is remote, select a local context on this computer and rerun the check. Fix any missing tools or permission errors before continuing.</p></div>
+<div class="success-note"><p><strong>Look for:</strong> your CPU architecture, tool versions, and <code>Tool checks completed.</code> If a check fails, follow its message and rerun it before you prepare the preview.</p></div>
 <details class="technical"><summary>Get the project tools on this computer</summary><p>The commands below use a trusted, updated checkout at <code>~/JiboExperiments</code>. Downloading a ZIP alone does not run the guided installer.</p><p><strong>First time?</strong> If that folder does not already exist, clone the project:</p>
 <div class="command-heading"><span>First checkout only</span><button type="button" class="copy-button" data-copy="clone-command" hidden>Copy commands</button></div>
 <pre><code id="clone-command">(
