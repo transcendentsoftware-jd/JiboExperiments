@@ -341,8 +341,9 @@ hashes match across profiles. The SDK verified 51 package content hashes
 against the scanner's declarations. The two `10.0.14` runtime packs,
 `Microsoft.AspNetCore.App.Runtime.linux-x64` and
 `Microsoft.NETCore.App.Runtime.linux-x64`, supplied notices and manifests
-and still need a separate image-to-package file comparison. The scanner also
-reported six .NET records outside the NuGet package selection.
+but have no scanner content hash. The stopped-image comparison below covers
+their runtime payloads. The scanner also reported six .NET records outside
+the NuGet package selection.
 
 | Profile | Supplemental NuGet notice archive SHA-256 |
 | --- | --- |
@@ -364,6 +365,38 @@ tool's `global.json`. For the commands below, start in `OpenJibo` and set
     --content-verifier scripts/cloud/nuget-content-verifier/bin/Debug/net10.0/NugetContentVerifier.dll \
     --fetch --output "$output"
 )
+```
+
+### .NET framework files in the recommended preview
+
+The portable and AVX2 images for `runtime-preview-41768412801` each matched
+all 332 selected payload files from the two public NuGet `10.0.14` archives.
+The ASP.NET Core pack matched 143 files. The .NET Core pack matched 189,
+including `libhostfxr.so` at its installed path. Each image also contained
+a `.version` file in each framework directory, outside the NuGet payload.
+No selected payload files were missing or differed.
+
+The comparison copied `/usr/share/dotnet/shared` and
+`/usr/share/dotnet/host/fxr/10.0.14/libhostfxr.so` from stopped containers
+created from the published image digests. Neither container was started.
+Both downloaded archives matched the SHA-256 values recorded in the notice
+review. These results establish file equality for the selected payloads.
+
+| Profile | Framework comparison receipt SHA-256 |
+| --- | --- |
+| Portable | `39ed1ad71c6773703c2e2df309dfb632a1b667943f29afe413f316a1fcce4e8d` |
+| AVX2 | `66b00786716ddadb112cf92897422042423ab6eb8940407bf33ecd302599cc9a` |
+
+Use the retained Syft JSON for the selected profile and set `framework_tar`
+and `hostfxr_tar` to the respective `docker cp` TAR outputs. From `OpenJibo`,
+pass a new report path as `output`.
+
+```bash
+python3 -B scripts/cloud/compare-runtime-framework-files.py \
+  --inventory "$inventory" --cpu-profile "$profile" \
+  --release-version runtime-preview-41768412801 \
+  --framework-tar "$framework_tar" --hostfxr-tar "$hostfxr_tar" \
+  --output "$output"
 ```
 
 ### Nonexecuting FFmpeg configuration collection

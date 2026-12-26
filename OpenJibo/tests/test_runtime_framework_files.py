@@ -29,9 +29,9 @@ def inventory(candidate=False):
     return document
 
 
-def package(name, extra=()):
+def package(name, extra=(), version=framework.VERSION):
     stream = io.BytesIO()
-    manifest = f"<package><metadata><id>{name}</id><version>{framework.VERSION}</version></metadata></package>"
+    manifest = f"<package><metadata><id>{name}</id><version>{version}</version></metadata></package>"
     with zipfile.ZipFile(stream, "w") as archive:
         archive.writestr("framework.nuspec", manifest)
         archive.writestr("runtimes/linux-x64/lib/net10.0/Test.dll", b"exact bytes")
@@ -40,10 +40,10 @@ def package(name, extra=()):
     return stream.getvalue()
 
 
-def copied_tar(entries=None):
+def copied_tar(entries=None, version=framework.VERSION):
     stream = io.BytesIO()
     if entries is None:
-        entries = [(f"shared/{name}/{framework.VERSION}/Test.dll", b"exact bytes", tarfile.REGTYPE)
+        entries = [(f"shared/{name}/{version}/Test.dll", b"exact bytes", tarfile.REGTYPE)
                    for name in framework.FRAMEWORKS.values()]
     with tarfile.open(fileobj=stream, mode="w") as archive:
         for name, data, kind in entries:
@@ -78,15 +78,15 @@ class FrameworkFilesTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 1)
         self.assertNotIn("untrusted metadata", diagnostic.getvalue())
 
-    def run_comparison(self, document, raw=None, release=None):
+    def run_comparison(self, document, raw=None, release=None, version=framework.VERSION):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             inv, copied, output = [root / name for name in ("inventory.json", "framework.tar", "review.json")]
             inv.write_text(json.dumps(document))
-            copied.write_bytes(copied_tar() if raw is None else raw)
+            copied.write_bytes(copied_tar(version=version) if raw is None else raw)
             def fetch(url):
                 name = next(name for name in framework.FRAMEWORKS if name.lower() in url)
-                return package(name)
+                return package(name, version=version)
             return framework.compare(inv, "portable", copied, output,
                                      release or framework.policy.LEGACY_RELEASE, fetch)
 
@@ -99,6 +99,21 @@ class FrameworkFilesTests(unittest.TestCase):
             self.assertFalse(item["scanner_content_hash_verified"])
             self.assertFalse(item["package_signature_trust_verified"])
         self.assertFalse(report["stable_promotion_allowed"])
+
+    def test_recommended_preview_requires_its_pinned_framework_version(self):
+        policy = framework.policy
+        document = inventory(True)
+        identity = document["source"]["metadata"]
+        identity["manifestDigest"] = policy.PRIVACY_DIGESTS["portable"]
+        identity["labels"]["org.opencontainers.image.revision"] = policy.PRIVACY_SOURCE
+        with self.assertRaisesRegex(ValueError, "exact framework package"):
+            self.run_comparison(document, release=policy.PRIVACY_RELEASE)
+
+        document["artifacts"] = [fixture.artifact(name, "10.0.14") for name in framework.FRAMEWORKS]
+        with self.assertRaisesRegex(ValueError, "Unexpected file"):
+            self.run_comparison(document, raw=copied_tar(), release=policy.PRIVACY_RELEASE)
+        report = self.run_comparison(document, release=policy.PRIVACY_RELEASE, version="10.0.14")
+        self.assertTrue(all(item["all_selected_payload_files_match"] for item in report["packages"]))
 
     def test_candidate_is_explicit_and_output_cannot_be_overwritten(self):
         with self.assertRaises(ValueError):

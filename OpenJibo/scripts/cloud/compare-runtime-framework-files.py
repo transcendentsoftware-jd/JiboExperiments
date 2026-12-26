@@ -15,6 +15,7 @@ policy = notices.metadata.policy
 FRAMEWORKS = {"Microsoft.AspNetCore.App.Runtime.linux-x64": "Microsoft.AspNetCore.App",
               "Microsoft.NETCore.App.Runtime.linux-x64": "Microsoft.NETCore.App"}
 VERSION = "10.0.12"
+FRAMEWORK_VERSIONS = {policy.PRIVACY_RELEASE: "10.0.14"}
 MAX_TAR = 512 * 1024 * 1024
 MAX_FILE = 64 * 1024 * 1024
 MAX_MEMBERS = 4000
@@ -42,7 +43,7 @@ def digest_stream(stream, size):
     return digest.hexdigest()
 
 
-def image_files(path):
+def image_files(path, version=VERSION):
     if not 0 < Path(path).stat().st_size <= MAX_TAR:
         raise ValueError("Invalid copied TAR size")
     files, seen, total = {}, set(), 0
@@ -59,7 +60,7 @@ def image_files(path):
                 continue
             if (not member.isfile() or member.sparse is not None or len(parts) < 4
                     or parts[0] != "shared" or parts[1] not in FRAMEWORKS.values()
-                    or parts[2] != VERSION):
+                    or parts[2] != version):
                 raise ValueError("Unexpected file or unsupported TAR member")
             total += member.size
             if total > MAX_TAR:
@@ -73,6 +74,7 @@ def image_files(path):
 def package_files(data, item):
     # Reuse bounded ZIP safety and exact manifest-identity validation.
     notices.inspect_package(data, item)
+    version = item["version"]
     files, total = {}, 0
     prefixes = ("runtimes/linux-x64/lib/net10.0/", "runtimes/linux-x64/native/")
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -82,9 +84,9 @@ def package_files(data, item):
                 continue
             relative = member.filename[len(prefix):]
             safe_path(relative)
-            target = f"shared/{FRAMEWORKS[item['name']]}/{VERSION}/{relative}"
+            target = f"shared/{FRAMEWORKS[item['name']]}/{version}/{relative}"
             if item["name"] == "Microsoft.NETCore.App.Runtime.linux-x64" and relative == "libhostfxr.so":
-                target = f"host/fxr/{VERSION}/libhostfxr.so"
+                target = f"host/fxr/{version}/libhostfxr.so"
             if target.casefold() in {name.casefold() for name in files}:
                 raise ValueError("Ambiguous package payload mapping")
             total += member.file_size
@@ -97,7 +99,7 @@ def package_files(data, item):
     return files
 
 
-def hostfxr_files(path):
+def hostfxr_files(path, version=VERSION):
     if not 0 < Path(path).stat().st_size <= MAX_FILE:
         raise ValueError("Invalid hostfxr TAR size")
     with tarfile.open(path, mode="r:") as archive:
@@ -108,7 +110,7 @@ def hostfxr_files(path):
         digest = digest_stream(archive.extractfile(member), member.size)
         if archive.next() is not None:
             raise ValueError("Unexpected extra hostfxr members")
-    return {f"host/fxr/{VERSION}/libhostfxr.so": digest}
+    return {f"host/fxr/{version}/libhostfxr.so": digest}
 
 
 def compare(inventory, profile, copied_tar, output, release_version=policy.LEGACY_RELEASE,
@@ -119,14 +121,16 @@ def compare(inventory, profile, copied_tar, output, release_version=policy.LEGAC
     identity = policy.review(document, profile, inventory_hash, release_version)
     selected, _ = notices.metadata.packages(document)
     items = [item for item in selected if item["name"] in FRAMEWORKS]
-    if len(items) != 2 or any(item["version"] != VERSION for item in items):
+    version = FRAMEWORK_VERSIONS.get(release_version, VERSION)
+    if {item["name"] for item in items} != set(FRAMEWORKS) or len(items) != len(FRAMEWORKS) or any(
+            item["version"] != version for item in items):
         raise ValueError("Expected both exact framework package identities")
-    shipped = image_files(copied_tar)
+    shipped = image_files(copied_tar, version)
     with Path(copied_tar).open("rb") as stream:
         copied_hash = hashlib.file_digest(stream, "sha256").hexdigest()
     hostfxr_hash = None
     if hostfxr_tar is not None:
-        shipped.update(hostfxr_files(hostfxr_tar))
+        shipped.update(hostfxr_files(hostfxr_tar, version))
         with Path(hostfxr_tar).open("rb") as stream:
             hostfxr_hash = hashlib.file_digest(stream, "sha256").hexdigest()
     report = {"schema_version": 1, "release_version": release_version,
@@ -142,7 +146,7 @@ def compare(inventory, profile, copied_tar, output, release_version=policy.LEGAC
         missing = sorted(set(expected) - set(shipped))
         mismatched = sorted(name for name, digest in expected.items()
                             if name in shipped and shipped[name] != digest)
-        root = f"shared/{FRAMEWORKS[item['name']]}/{VERSION}/"
+        root = f"shared/{FRAMEWORKS[item['name']]}/{version}/"
         extras = sorted(name for name in shipped if name.startswith(root) and name not in expected)
         report["packages"].append({"name": item["name"], "version": item["version"],
             "package_url": notices.package_url(item), "archive_sha256": hashlib.sha256(data).hexdigest(),
