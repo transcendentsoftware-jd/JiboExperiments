@@ -262,14 +262,18 @@ WELCOME-01E in the next Welcome trial.
 
 On Ubuntu, use the [offline provisioning lab](../robot/startup-launcher/OFFLINE-PROVISIONING.md).
 The [ZIP builder](../robot/startup-launcher/build-offline-provisioning-lab.py)
-reproduces the v3 archive with SHA-256
-`e8cc6b0d20e55d78f43cc8197610230028f2678d462a38eab4b5d025cb2de76b`.
+builds the v4 archive, which checks for staging files left by a different
+provisioning journal. Its SHA-256 is
+`b38bc289193bc4aae5f8bde5725f266064d40643b4b28e19cbd8d101bdc80082`.
 The [backup rehearsal runner](../robot/startup-launcher/rehearse-study-backup.sh)
-takes the backup path, its verified SHA-256, the v3 ZIP path, and its SHA-256
+takes the backup path, its verified SHA-256, the v4 ZIP path, and its SHA-256
 in that order. Add `--inspect-ssm` before the image path to record the SSM
 version and file hashes from the retained services partition in
 `ssm-baseline.json`. That receipt identifies the saved software before any
 live trial. Keep the image, credential journal and receipts private.
+
+For earlier v3 receipts, retain the original v3 archive and its recorded
+SHA-256 `e8cc6b0d20e55d78f43cc8197610230028f2678d462a38eab4b5d025cb2de76b`.
 
 This fresh OOBE profile expects `/etc/jibo-server-service.json` on the
 `services` partition and `/jibo/mode.json` on `var`, with Jetstream config

@@ -22,6 +22,10 @@ LIMIT = 1024 * 1024
 MISSING_JETSTREAM = "allowMissingJetstreamForOfflineRehearsal"
 
 
+class ForeignStagingError(ValueError):
+    pass
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -112,6 +116,16 @@ def has_staging(stage):
         return False
     require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "Unexpected trial staging entry")
     return True
+
+
+def count_foreign_staging(staged):
+    count = 0
+    for name, owned in staged.items():
+        prefix = f".{Path(name).name}.openjibo-"
+        for path in owned.parent.glob(f"{prefix}*.tmp"):
+            if path != owned and re.fullmatch(r"[0-9a-f]{24}\.tmp", path.name[len(prefix):]):
+                count += 1
+    return count
 
 
 def discard_staging(stage):
@@ -229,6 +243,9 @@ def transact(action, root, state, plan=None):
         pending_files = sum(has_staging(path) for path in staged.values())
         pending_journal = has_staging(journal_stage)
         current = observe(root)
+        foreign_staging = count_foreign_staging(staged)
+        if action != "status" and foreign_staging:
+            raise ForeignStagingError("Staged files belong to a different journal")
         saved = read_file(journal, confidential=True, limit=16 * LIMIT)
         if action == "prepare":
             require(saved is None, "Use a fresh journal directory")
@@ -254,9 +271,11 @@ def transact(action, root, state, plan=None):
         clean = all(current[name] in (before[name], after[name]) for name in FILES)
         if action == "status":
             pending = pending_files + pending_journal
-            return {"baselineRestored": current == before and pending == 0,
-                    "candidateInstalled": current == after and pending == 0, "pendingStagedFiles": pending,
-                    "rollbackStarted": trial["rollbackStarted"], "unexpectedChanges": not clean}
+            settled = pending == 0 and foreign_staging == 0
+            return {"baselineRestored": current == before and settled,
+                    "candidateInstalled": current == after and settled,
+                    "pendingStagedFiles": pending, "foreignStagedFiles": foreign_staging,
+                    "rollbackStarted": trial["rollbackStarted"], "unexpectedChanges": not clean or foreign_staging > 0}
         require(clean, "Unexpected change in write set; no changes made")
         if action == "rollback":
             if not trial["rollbackStarted"]:
@@ -290,6 +309,8 @@ def main():
         parser.error("--input is required for prepare only")
     try:
         print(json.dumps(transact(args.action, args.root, args.state, args.input), sort_keys=True))
+    except ForeignStagingError:
+        parser.exit(1, "Offline transaction stopped. Resume recovery with the journal that owns the staged files.\n")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         parser.exit(1, "Offline transaction stopped. Preserve the journal and inspect the copied tree.\n")
 

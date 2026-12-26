@@ -8,7 +8,7 @@ first. Do not mount a robot, boot a robot, or point the helper at a live root.
 ```bash
 umask 077
 trial=$(mktemp -d "$HOME/openjibo-provisioning-lab.XXXXXX") &&
-python3 -m zipfile -e "$HOME/Downloads/openjibo-provisioning-offline-v3.zip" "$trial" &&
+python3 -m zipfile -e "$HOME/Downloads/openjibo-provisioning-offline-v4.zip" "$trial" &&
 cd "$trial" &&
 python3 -B -m unittest -v
 ```
@@ -78,6 +78,10 @@ If `pendingStagedFiles` is positive, the process exited before it could publish
 or remove one or more staging files. The next apply or rollback for the same
 trial clears those files. Expect zero after recovery. If the first preparation
 exited before creating the journal, rerun `prepare` with the same inputs.
+If `foreignStagedFiles` is positive, locate the original journal and use it with
+this copied tree. Preserve the staging files for that recovery. Once the
+original journal reports successful rollback or completion, check the tree
+again before starting another trial.
 Once rollback begins, the old journal cannot apply again. If
 `unexpectedChanges: true`, preserve the tree and journal for inspection.
 Keep the tree quiescent for the trial. Each file is replaced atomically,

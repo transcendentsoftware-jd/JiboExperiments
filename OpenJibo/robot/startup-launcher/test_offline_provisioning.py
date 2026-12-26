@@ -120,6 +120,9 @@ class OfflineProvisioningTests(unittest.TestCase):
     def test_process_exit_with_staged_credentials_leaves_recoverable_trial(self):
         baseline = provision.observe(self.root)
         self.run_trial("prepare")
+        other_state = self.parent / "other-private"
+        other_state.mkdir(mode=0o700)
+        provision.transact("prepare", self.root, other_state, self.plan)
         child = """
 import os
 from pathlib import Path
@@ -142,10 +145,37 @@ provision.transact("apply", root, state)
         self.assertEqual(status["pendingStagedFiles"], 1)
         self.assertFalse(status["baselineRestored"])
         self.assertFalse(status["candidateInstalled"])
+        fresh_state = self.parent / "fresh-private"
+        fresh_state.mkdir(mode=0o700)
+        interrupted = provision.observe(self.root)
+        stage, = self.root.rglob("*.openjibo-*.tmp")
+        staged_bytes = stage.read_bytes()
+        with self.assertRaisesRegex(ValueError, "different journal"):
+            provision.transact("prepare", self.root, fresh_state, self.plan)
+        cli = subprocess.run(
+            [sys.executable, "-B", provision.__file__, "prepare", "--root", str(self.root),
+             "--state", str(fresh_state), "--input", str(self.plan)],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(cli.returncode, 1)
+        self.assertIn("journal that owns the staged files", cli.stderr)
+        self.assertNotIn(str(self.root), cli.stderr)
+        self.assertFalse((fresh_state / "journal.json").exists())
+        other_status = provision.transact("status", self.root, other_state)
+        self.assertEqual(other_status["foreignStagedFiles"], 1)
+        self.assertTrue(other_status["unexpectedChanges"])
+        self.assertFalse(other_status["baselineRestored"])
+        self.assertFalse(other_status["candidateInstalled"])
+        for action in ("apply", "rollback"):
+            with self.assertRaisesRegex(ValueError, "different journal"):
+                provision.transact(action, self.root, other_state)
+        self.assertEqual(stage.read_bytes(), staged_bytes)
+        self.assertEqual(provision.observe(self.root), interrupted)
         self.assertTrue(self.run_trial("rollback")["baselineRestored"])
         self.assertEqual(self.run_trial("status")["pendingStagedFiles"], 0)
         self.assertFalse(list(self.root.rglob("*.openjibo-*.tmp")))
         self.assertEqual(provision.observe(self.root), baseline)
+        self.assertEqual(provision.transact("prepare", self.root, fresh_state, self.plan), {"prepared": True})
 
     def test_drift_and_wrong_tree_refuse_before_writes(self):
         self.run_trial("prepare")

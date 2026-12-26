@@ -237,6 +237,9 @@ jobs:
       - name: Validate offline robot OTA envelope inspector
         run: python3 -B -m unittest discover -s scripts/bootstrap -p test_inspect_robot_ota_package.py
 
+      - name: Validate detached provisioning recovery and receipts
+        run: python3 -B -m unittest discover -s robot/startup-launcher -p 'test_*provisioning*.py'
+
       - name: Validate offline standalone starter packaging
         run: python3 -B -m unittest discover -s tests -p test_prepare_openjibo_starter_bundle.py
 
