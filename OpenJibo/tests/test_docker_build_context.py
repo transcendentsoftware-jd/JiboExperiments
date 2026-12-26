@@ -16,6 +16,17 @@ class DockerBuildContextTests(unittest.TestCase):
                      '**/artifact-output/', '**/backups/', '**/node_modules/'):
             self.assertIn(rule, rules)
 
+    def test_postgresql_migrations_preserve_published_line_endings(self):
+        migrations = ROOT / "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Migrations/Migrations/PostgreSql"
+        scripts = sorted(migrations.glob("*.sql"))
+        self.assertTrue(scripts)
+        for script in scripts:
+            self.assertNotIn(b"\r\n", script.read_bytes(), script.name)
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        canonicalize = "RUN sed -i 's/\\r$//' " + migrations.relative_to(ROOT).as_posix() + "/*.sql"
+        publish = 'RUN dotnet publish "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Migrations/Jibo.Cloud.Migrations.csproj"'
+        self.assertLess(dockerfile.index(canonicalize), dockerfile.index(publish))
+
     @unittest.skipUnless(os.environ.get('OPENJIBO_TEST_DOCKER_CONTEXT') == '1',
                          'opt-in scratch Docker build; no image pull required')
     def test_docker_excludes_synthetic_private_files(self):

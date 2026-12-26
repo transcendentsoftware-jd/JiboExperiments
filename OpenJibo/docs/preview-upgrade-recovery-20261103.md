@@ -73,6 +73,12 @@ Then exercise issued-token sockets and recorded local speech. Repeat the
 persistence checks after a real down/up with the selected profile and retained
 volumes. A health response alone does not prove data continuity.
 
+PostgreSQL migration files use LF in both the repository and Docker publish
+output. The migration runner checks the applied script's text against its
+recorded checksum. If an older locally built image recorded different script
+bytes, preserve its backup and image identity and investigate the mismatch
+before attempting the upgrade.
+
 ## Recover under the old version in a separate project
 
 Stop the upgraded rehearsal's services. Use the **pre-upgrade** backup and old

@@ -1,2 +1,3 @@
 *.sh text eol=lf
 *.py text eol=lf
+OpenJibo/src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Migrations/Migrations/PostgreSql/*.sql text eol=lf

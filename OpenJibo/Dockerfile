@@ -56,6 +56,8 @@ RUN dotnet publish "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Api/Jibo.Cloud.Api.cspr
     -p:RuntimeIdentifier="$OPENJIBO_APP_RUNTIME" \
     --self-contained false \
     -p:UseAppHost=false
+# Published migration checksums must match across host checkout settings.
+RUN sed -i 's/\r$//' src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Migrations/Migrations/PostgreSql/*.sql
 RUN dotnet publish "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Migrations/Jibo.Cloud.Migrations.csproj" \
     -c Release \
     -o /app/publish/migrations \
