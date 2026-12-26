@@ -1,0 +1,48 @@
+name: Welcome VM preview
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/openjibo-welcome-vm-preview.yml'
+      - 'OpenJibo/robot/skills/openjibo-welcome-preview/**'
+      - 'OpenJibo/robot/skills/openjibo-startup/openjibo-hero.png'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/openjibo-welcome-vm-preview.yml'
+      - 'OpenJibo/robot/skills/openjibo-welcome-preview/**'
+      - 'OpenJibo/robot/skills/openjibo-startup/openjibo-hero.png'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      ARCHIVE: openjibo-welcome-0210-rc1-vm-preview.zip
+      REVIEWED_SHA256: 8444a22a8e8d8470a4512c8f14831ecc5825fc4b8842f63bb88fba706ca2f536
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and verify the reviewed offline preview
+        shell: bash
+        run: |
+          output="$RUNNER_TEMP/welcome-vm-preview"
+          mkdir -m 700 "$output"
+          python3 -I -B OpenJibo/robot/skills/openjibo-welcome-preview/build-vm-preview.py "$output/$ARCHIVE" > "$output/$ARCHIVE.sha256"
+          cd "$output"
+          printf '%s  %s\n' "$REVIEWED_SHA256" "$ARCHIVE" | sha256sum -c -
+          sha256sum -c "$ARCHIVE.sha256"
+          python3 -I -B -m zipfile -e "$ARCHIVE" extracted
+          (cd extracted && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Welcome-VM-preview-0.2.10-RC1-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/welcome-vm-preview/${{ env.ARCHIVE }}
+            ${{ runner.temp }}/welcome-vm-preview/${{ env.ARCHIVE }}.sha256
+          if-no-files-found: error

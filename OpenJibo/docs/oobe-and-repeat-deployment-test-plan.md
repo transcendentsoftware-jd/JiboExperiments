@@ -103,7 +103,9 @@ Fingertip accuracy and scrolling remain open on the physical display.
 ### WELCOME-01O · Factory boot and interrupted recovery
 
 Build the [offline Welcome VM preview](../robot/skills/openjibo-welcome-preview/README.md)
-from the repository root before practicing the UI checks:
+from the repository root before practicing the UI checks, or download the
+ZIP and checksum from a successful [Welcome VM preview workflow](../../.github/workflows/openjibo-welcome-vm-preview.yml)
+for the revision you are testing:
 
 ```sh
 python3 -B OpenJibo/robot/skills/openjibo-welcome-preview/build-vm-preview.py openjibo-welcome-0210-rc1-vm-preview.zip
