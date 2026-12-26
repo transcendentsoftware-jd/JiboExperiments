@@ -332,6 +332,40 @@ GitHub CLI authenticated. Set `profile=avx2` to check that image.
 )
 ```
 
+### NuGet notices for the recommended preview
+
+The portable and AVX2 inventories selected the same 53 exact NuGet packages
+and scanner hash declarations. The review preserved 80 files from each
+profile, including the package manifests and available notices. Their file
+hashes match across profiles. The SDK verified 51 package content hashes
+against the scanner's declarations. The two `10.0.14` runtime packs,
+`Microsoft.AspNetCore.App.Runtime.linux-x64` and
+`Microsoft.NETCore.App.Runtime.linux-x64`, supplied notices and manifests
+and still need a separate image-to-package file comparison. The scanner also
+reported six .NET records outside the NuGet package selection.
+
+| Profile | Supplemental NuGet notice archive SHA-256 |
+| --- | --- |
+| Portable | `de7a7f2e6d1f782a5e9b858aa94efb6a2b9cf3ad657f4861a41d01d7062aa953` |
+| AVX2 | `9ec1b904696a6cf10af045b06454fdbf50d3fa10330f62855fe21b0a0c4c569c` |
+
+Build the verifier from its directory so the .NET SDK resolver uses the
+tool's `global.json`. For the commands below, start in `OpenJibo` and set
+`inventory` to the retained Syft JSON for the selected `profile`. Set
+`output` to a new ZIP path.
+
+```bash
+(
+  set -euo pipefail
+  (cd scripts/cloud/nuget-content-verifier && dotnet build --nologo)
+  python3 -B scripts/cloud/collect-runtime-nuget-notices.py \
+    --inventory "$inventory" --cpu-profile "$profile" \
+    --release-version runtime-preview-41768412801 \
+    --content-verifier scripts/cloud/nuget-content-verifier/bin/Debug/net10.0/NugetContentVerifier.dll \
+    --fetch --output "$output"
+)
+```
+
 ### Nonexecuting FFmpeg configuration collection
 
 `collect-ffmpeg-build-evidence.py` reads the concrete `libavutil.so.58.29.100`

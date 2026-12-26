@@ -100,7 +100,7 @@ class NugetNoticesTests(unittest.TestCase):
 
     def test_actual_sdk_verifier_accepts_expected_content_and_refuses_tampering(self):
         verifier = ROOT / "OpenJibo/scripts/cloud/nuget-content-verifier/bin/Debug/net10.0/NugetContentVerifier.dll"
-        self.assertTrue(verifier.is_file(), "Build NugetContentVerifier before running this suite")
+        self.assertTrue(verifier.is_file(), "Run dotnet build in the nuget-content-verifier directory first")
         data = package((("LICENSE", b"original"),))
         expected = "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
         result = notices.verify_content(data, item([expected]), verifier)

@@ -77,7 +77,7 @@ jobs:
         env:
           PROFILE: ${{ matrix.cpu_profile }}
         run: |
-          dotnet build OpenJibo/scripts/cloud/nuget-content-verifier/NugetContentVerifier.csproj --nologo
+          (cd OpenJibo/scripts/cloud/nuget-content-verifier && dotnet build --nologo)
           python3 -B OpenJibo/scripts/cloud/collect-runtime-nuget-notices.py \
             --inventory evidence/runtime.syft.json --cpu-profile "$PROFILE" \
             --content-verifier OpenJibo/scripts/cloud/nuget-content-verifier/bin/Debug/net10.0/NugetContentVerifier.dll \

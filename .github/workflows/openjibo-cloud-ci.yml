@@ -272,7 +272,7 @@ jobs:
         run: python3 -B -m unittest discover -s tests -p test_runtime_nuget_metadata.py
       - name: Validate bounded NuGet archive notices
         run: |
-          dotnet build scripts/cloud/nuget-content-verifier/NugetContentVerifier.csproj --nologo
+          (cd scripts/cloud/nuget-content-verifier && dotnet build --nologo)
           python3 -B -m unittest discover -s tests -p test_runtime_nuget_notices.py
       - name: Validate bounded FFmpeg source evidence
         run: python3 -B -m unittest discover -s tests -p test_runtime_ffmpeg_source.py
