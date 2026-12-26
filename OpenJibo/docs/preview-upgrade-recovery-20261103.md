@@ -109,6 +109,43 @@ finished and retain keys, volumes, exports and verified recovery material.
 
 ## Acceptance record
 
+### Linux x64 audio candidate upgrade and recovery
+
+Both `runtime-preview-41768412801` profiles were upgraded in disposable Linux
+x64 Compose projects to local `linux-x64` application builds using the audio
+FFmpeg profile. The candidate build source was
+`f4f7db570fbf191f0672deb1a65a8ed9459969ee`. The identifiers below refer to
+local image IDs, which cannot be used to pull an image from the registry.
+
+| CPU profile | Published predecessor digest | Local candidate image ID |
+| --- | --- | --- |
+| Portable | `sha256:e624e4b665c671270ce9ce1f7368799c61c6111e2156fd9049fa9845c6a81d5a` | `sha256:a0c3c71af13843eb7832694d0cc6596fe7d2f9de5af95c800af0a426b47c5348` |
+| AVX2 | `sha256:0751de785ba77dd15725ba76ec5cee6c83624b1946c03eab6c212f64205abe92` | `sha256:c6f5f5a8e5aa8f9f1339974fe0de35bfa1f6ae2a2df3c16ad9d7348f3d2b3564` |
+
+For each profile, the backup helper captured and verified both PostgreSQL
+dumps, the API data archive and the synthetic configuration. All 19 historical
+SQL files matched the predecessor byte for byte. The state migration ledger
+advanced from 18 to 19 entries, while the memory ledger stayed at 3. The
+upgraded API accepted the original synthetic account and preserved the
+database and volume markers. Recorded speech returned the expected phrase
+through local Whisper over the robot Listen socket.
+
+Recovery restored the verified backup into separate API and database volumes,
+then brought up the original signed image. The original state ledger, account
+and volume marker returned, the account created after backup was absent, and
+the recorded speech probe passed again. Writes in recovery left the upgraded
+installation unchanged. The earlier CRLF candidate failed migration validation
+and was excluded from this result. The disposable projects were removed after
+the trial.
+
+The private run evidence archive `linux-x64-preview-upgrade-recovery.zip` has
+SHA-256 `e6220b63c3d328c8d661eb4d77238dad063b8b9fe5934dc098aed75ada9e8422`.
+These results qualify the exact image pairs under synthetic traffic. External
+integrations, physical robots and any future published digest require separate
+acceptance.
+
+### Earlier signed preview rehearsal
+
 Both exact profiles passed on native Ubuntu 24.04.5 x86_64 with an i5-8250U/8GB,
 Docker 29.8.2 and Compose 5.6.0. The source installation used
 [`runtime-preview-38165346370`](guarded-source-preview-publication-20261011.md),

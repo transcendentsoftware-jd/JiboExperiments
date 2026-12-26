@@ -35,6 +35,7 @@ layouts/features stop that profile's admission; do not guess GPT labels or mount
 | HOST-01 | Fresh isolated server | Source/image/config pins, explicit Linux engine/CPU, secrets initialized once, database migration/health and selected endpoint observations |
 | HOST-02 | Same server, repeat startup | Same encryption keys, data volumes and selected image; migration ledger and existing ownership/state survive; no duplicate records |
 | HOST-03 | Separate restore rehearsal | Verified backup, distinct database and API volumes, both databases and media restored, matching keys, recovered writes survive restart, and original state stays unchanged |
+| HOST-04 | Supported version-pair upgrade and recovery | Pin both image identities and CPU profile. Preserve historical SQL bytes, verify the backup before upgrading, exercise the original state and synthetic speech on the candidate, and recover the prior state and speech in a separate project on the original image. |
 | HOST-ARM64-01 | Physical Raspberry Pi running 64-bit Linux | Record board, RAM, OS, native Docker engine and exact source revision. Run HOST-01 through HOST-03 and the synthetic socket and local speech probes on the same board. |
 | OOBE-01 | A initial baseline | Observed installed release, mode, partition/filesystem mapping and device-specific recovery checks; no invented credential region |
 | WELCOME-01 | A local welcome and Wi-Fi | Welcome once per boot across two boots; input at the actual touchscreen size; Cancel after address assignment and before the DHCP handoff; verify return to the Wi-Fi and boot baselines |
@@ -136,6 +137,17 @@ missing-endpoint probe for the second boot. Verify Retry recovery keeps
 Connect disabled until the baseline is verified. After rollback, verify the
 original factory mode and files. If apply or rollback fails, retain the
 status receipt and complete recovery before rebooting.
+
+### HOST-04 · Version-pair upgrade and recovery
+
+Use the [preview upgrade and recovery guide](preview-upgrade-recovery-20261103.md).
+Retain the old and candidate image identities, backup manifest checksum, both
+migration ledger results, and the socket and recorded-speech results before
+declaring a version pair supported. Record the upgrade and the separate restore
+as distinct outcomes. Repeat for each supported CPU profile and candidate
+digest. The recorded Linux x64 audio results cover the portable and AVX2 local
+candidate image IDs in the guide. Qualification of a published candidate
+digest remains open.
 
 ### HOST-ARM64-01 · Physical hardware
 
