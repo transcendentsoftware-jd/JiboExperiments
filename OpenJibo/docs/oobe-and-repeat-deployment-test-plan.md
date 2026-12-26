@@ -102,6 +102,20 @@ Fingertip accuracy and scrolling remain open on the physical display.
 
 ### WELCOME-01O · Factory boot and interrupted recovery
 
+Build the [offline Welcome VM preview](../robot/skills/openjibo-welcome-preview/README.md)
+from the repository root before practicing the UI checks:
+
+```sh
+python3 -B OpenJibo/robot/skills/openjibo-welcome-preview/build-vm-preview.py openjibo-welcome-0210-rc1-vm-preview.zip
+```
+
+Use `py -3 -B` on Windows. The builder prints the ZIP checksum and includes
+a manifest for the extracted files. The reference RC1 archive SHA-256 is
+`8444a22a8e8d8470a4512c8f14831ecc5825fc4b8842f63bb88fba706ca2f536`.
+The archive runs in a browser with synthetic Wi-Fi and enrollment. It ships
+the same Wi-Fi form, styling, and setup flow used in the factory trial, with
+no device installer or firmware.
+
 Welcome 0.2.10 RC1 passed two detached stock SSM 3.8.3 and Electron 1.0.1
 userspace starts with simulated boot identities. The packaged helper verified
 both starts, missing-endpoint recovery, factory restore, and repeated rollback.
