@@ -61,7 +61,22 @@ For local setup inspection before exposing the API to the selected LAN, add
 `--probe-origin http://127.0.0.1:8080`. This observes local configuration but
 **withholds target export** because the probed API differs from the selected
 robot-facing origin. Probe the actual selected API origin before exporting its
-target. The Hub origin is an explicit selection, not a tested socket endpoint.
+target.
+
+## Check the Hub transport
+
+Add `--check-hub-transport` to either command above to check the selected
+Hub from the computer running the report. For isolated HTTP, `tcp-connected`
+means the port accepted a TCP connection. For HTTPS, `tls-verified` also
+requires a successful TLS handshake with the selected hostname and the host's
+normal certificate trust. A failed requested check produces an attention report
+and withholds the target. Review `hubTransportStatus` in the HTML or JSON, fix
+the selected address, port or TLS configuration, and rerun with a new output
+folder.
+
+The transport probe sends no HTTP or WebSocket request and uses no robot
+credential. Use the separate issued-token and robot-network checks to verify
+the Hub routes, stock TLS trust and device connectivity.
 
 The output parent must exist and the output directory must be new. Exit 0 means
 the checked host/configuration/origin conditions passed and a target was exported.
@@ -94,9 +109,9 @@ selected context. A separate supervised Python child makes one unauthenticated
 GET to `/health/self-hosted`; no credentials, cookies, proxy configuration or
 redirects are used. Response bytes are limited to 8 KiB. The parent kills and
 reaps a child exceeding `--timeout` (default 5 seconds, 1–30). The host checks
-have their own per-command timeout. This is not one shared deadline for the whole
-packet. Raw response bodies, CLI diagnostics, paths, environment values and
-exception messages are omitted. Selected origins intentionally remain visible.
+have their own per-command timeout, and the optional Hub probe has its own
+supervised child with the same deadline. Reports include the selected origins
+and redacted status fields.
 
 The runtime route is available only in explicit `self-hosted-isolated` mode and
 returns a fixed configuration schema. State/personal-memory backend names are

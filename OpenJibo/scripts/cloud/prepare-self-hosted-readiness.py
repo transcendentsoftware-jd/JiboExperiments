@@ -111,18 +111,56 @@ def fetch(origin_value,timeout):
     except (ValueError,OSError,UnicodeError,TypeError,KeyError,RecursionError): return dict(status='invalid-response',profile=None)
 
 
+def run_probe(option, origin_value, timeout):
+    result = subprocess.run([sys.executable, '-I', '-B', str(Path(__file__).resolve()), option, origin_value, str(timeout)],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=False, shell=False)
+    require(result.returncode == 0)
+    return parse(result.stdout)
+
+
 def query(origin_value,timeout):
     try:
-        result=subprocess.run([sys.executable,'-I','-B',str(Path(__file__).resolve()),'--_probe',origin_value,str(timeout)],
-                              stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=timeout,check=False,shell=False)
-        require(result.returncode==0)
-        value=parse(result.stdout)
+        value = run_probe('--_probe', origin_value, timeout)
         require(set(value)=={'status','profile'} and value['status'] in ('ok','http-error','tls-error','unavailable','timeout','invalid-response'))
         if value['status']=='ok': profile(value['profile'])
         else: require(value['profile'] is None)
         return value
     except subprocess.TimeoutExpired: return dict(status='timeout',profile=None)
     except (ValueError,OSError,UnicodeError,RecursionError): return dict(status='invalid-response',profile=None)
+
+
+def probe_hub(origin_value, timeout):
+    """Open the selected transport without sending application data."""
+    try:
+        endpoint = urllib.parse.urlsplit(origin(origin_value, True, loopback=True))
+        https = endpoint.scheme == 'https'
+        port = endpoint.port or (443 if https else 80)
+        with socket.create_connection((endpoint.hostname, port), timeout=timeout) as connection:
+            if https:
+                with ssl.create_default_context().wrap_socket(connection, server_hostname=endpoint.hostname):
+                    return 'tls-verified'
+            return 'tcp-connected'
+    except ssl.SSLError:
+        return 'tls-error'
+    except (socket.timeout, TimeoutError):
+        return 'timeout'
+    except OSError:
+        return 'unavailable'
+    except (ValueError, UnicodeError):
+        return 'invalid-response'
+
+
+def query_hub(origin_value, timeout):
+    try:
+        result = run_probe('--_probe-hub', origin_value, timeout)
+        require(set(result) == {'status'})
+        success = 'tls-verified' if origin_value.startswith('https:') else 'tcp-connected'
+        require(result['status'] in (success, 'tls-error', 'timeout', 'unavailable', 'invalid-response'))
+        return result['status']
+    except subprocess.TimeoutExpired:
+        return 'timeout'
+    except (ValueError, OSError, UnicodeError, RecursionError):
+        return 'invalid-response'
 
 
 def ordinary(path):
@@ -176,8 +214,9 @@ def verify_target(packet, expected_report_sha):
 
 
 def build(api_origin,hub_origin,output,allow_http=False,probe_origin=None,timeout=5,host=None,request=None,
-          *,native_arm64_source=False):
+          *,native_arm64_source=False,check_hub_transport=False):
     require(type(timeout) is int and 1<=timeout<=30 and type(allow_http) is bool and type(native_arm64_source) is bool)
+    require(type(check_hub_transport) is bool)
     api=origin(api_origin,allow_http); hub=origin(hub_origin,allow_http)
     probe=origin(probe_origin or api,allow_http,loopback=True)
     output=Path(output).absolute(); ordinary(output.parent); require(not output.exists())
@@ -188,19 +227,24 @@ def build(api_origin,hub_origin,output,allow_http=False,probe_origin=None,timeou
     host_ok=host_report['prerequisitesPassed'] is True
     profile_ok=observation['status']=='ok' and observation['profile']['persistentStorageConfigured'] is True
     matched=api==probe
-    passed=host_ok and profile_ok and matched
+    hub_status = query_hub(hub, timeout) if check_hub_transport else 'not-requested'
+    hub_ok = not check_hub_transport or hub_status in ('tcp-connected', 'tls-verified')
+    passed=host_ok and profile_ok and matched and hub_ok
     actions=[]
     if not host_ok: actions.extend(host_report['nextActions'])
     if observation['status']!='ok': actions.append('Run a runtime containing /health/self-hosted and check the selected origin, HTTP acknowledgement and host TLS trust.')
     elif not profile_ok: actions.append('Configure PostgreSql for state and personal memory using the self-hosted runbook.')
     if not matched: actions.append('Probe the selected robot-facing API origin before exporting its conversion target; loopback-only observation is insufficient.')
+    if not hub_ok:
+        actions.append('Check the selected Hub address and port. For HTTPS, also check the hostname and certificate chain from this computer.')
     actions.extend(['Verify database connectivity, migrations, restart persistence and isolated restore.',
                     'Verify robot reachability, issued-token API/Hub sockets and speech; configuration is not protocol acceptance.'])
     if observation['status']=='ok' and observation['profile']['tokenlessSingleRobotHubConfigured']:
         actions.append('Tokenless compatibility admits one client address only; multi-robot/OOBE tests require issued tokens or separately isolated instances.')
     report=dict(schema='openjibo.self-hosted-readiness.v1',checkedAtUtc=datetime.now(timezone.utc).isoformat(),
                 apiOrigin=api,hubOrigin=hub,probeOrigin=probe,allowIsolatedHttp=allow_http,
-                host=host_report,runtime=observation,apiOriginMatchesProbe=matched,observationsPassed=passed,targetExported=passed,
+                host=host_report,runtime=observation,apiOriginMatchesProbe=matched,hubTransportStatus=hub_status,
+                observationsPassed=passed,targetExported=passed,
                 configurationOnly=True,databaseConnectivityVerified=False,migrationsVerified=False,restartPersistenceVerified=False,
                 restoreVerified=False,engineToRuntimeAssociationVerified=False,runtimeImageDigestVerified=False,
                 robotNetworkingVerified=False,robotProtocolVerified=False,oobeDeploymentVerified=False,repeatDeploymentVerified=False,
@@ -219,7 +263,8 @@ def build(api_origin,hub_origin,output,allow_http=False,probe_origin=None,timeou
           '<style>body{font:16px system-ui;max-width:850px;margin:40px auto;padding:20px}td{padding:8px;border-bottom:1px solid #ddd}li{margin:10px 0}</style>'
           '<h1>Self-hosted setup observations</h1><p>'+('Observations passed' if passed else 'Needs attention')+' · Installation and robot acceptance unverified</p>'
           '<h2>Host prerequisites</h2><table>'+rows+'</table><h2>Runtime configuration</h2><p>API: '+escape(api)+'<br>Hub: '+escape(hub)+'<br>Probe: '+escape(probe)+
-          '<br>Profile response: '+escape(observation['status'])+'</p><p>These observations do not test database connectivity or robot protocols.</p>'+
+          '<br>Profile response: '+escape(observation['status'])+'<br>Hub transport: '+escape(hub_status)+
+          '</p><p>Database connectivity and robot protocols require separate checks.</p>'+
           ('<p><a href="target.json">Generated conversion target</a></p>' if passed else '<p>Conversion target not exported.</p>')+
           '<h2>Next checks</h2><ul>'+''.join('<li>'+escape(action)+'</li>' for action in actions)+'</ul><a href="readiness.json">Report and file hashes</a></html>').encode('utf-8')
     write(output/'readiness.html',page)
@@ -232,6 +277,9 @@ def build(api_origin,hub_origin,output,allow_http=False,probe_origin=None,timeou
 def main():
     if len(sys.argv)==4 and sys.argv[1]=='--_probe':
         print(json.dumps(fetch(sys.argv[2],min(30,max(1,int(sys.argv[3])))),sort_keys=True)); return 0
+    if len(sys.argv) == 4 and sys.argv[1] == '--_probe-hub':
+        print(json.dumps(dict(status=probe_hub(sys.argv[2], min(30, max(1, int(sys.argv[3])))))))
+        return 0
     if sys.argv[1:2] == ['--verify-target']:
         if len(sys.argv) != 4:
             print('Usage: prepare-self-hosted-readiness.py --verify-target PACKET REPORT_SHA256', file=sys.stderr)
@@ -248,17 +296,19 @@ def main():
     parser=Parser(description=__doc__)
     for name in ('api-origin','hub-origin','output'): parser.add_argument('--'+name,required=True,type=Path if name=='output' else str)
     parser.add_argument('--probe-origin')
+    parser.add_argument('--check-hub-transport', action='store_true',
+                        help='Check TCP and, for HTTPS, host TLS trust for the selected Hub.')
     parser.add_argument('--allow-isolated-http',action='store_true')
     parser.add_argument('--native-arm64-source',action='store_true',
                         help='Check Linux ARM64 source-build host prerequisites.')
     parser.add_argument('--timeout',type=int,choices=range(1,31),default=5)
     args=parser.parse_args()
     try: report=build(args.api_origin,args.hub_origin,args.output,args.allow_isolated_http,args.probe_origin,args.timeout,
-                     native_arm64_source=args.native_arm64_source)
+                     native_arm64_source=args.native_arm64_source,check_hub_transport=args.check_hub_transport)
     except (ValueError,OSError,UnicodeError,KeyError,TypeError,RecursionError):
         parser.exit(2,'Readiness packet refused; check explicit origins, isolated HTTP acknowledgement and new output.\n')
     print(json.dumps(dict(reportExported=True,observationsPassed=report['observationsPassed'],targetExported=report['targetExported'],
-                          reportSha256=sha(canonical(report)),readyForApply=False),sort_keys=True))
+                          hubTransportStatus=report['hubTransportStatus'],reportSha256=sha(canonical(report)),readyForApply=False),sort_keys=True))
     return 0 if report['observationsPassed'] else 2
 
 

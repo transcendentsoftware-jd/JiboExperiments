@@ -84,6 +84,26 @@ class Readiness(unittest.TestCase):
         self.assertFalse(value['apiOriginMatchesProbe']); self.assertFalse(value['targetExported'])
         self.assertEqual(value['runtime']['status'],'ok')
 
+    def test_requested_hub_transport_gates_export_at_the_selected_origin(self):
+        for status in ('tcp-connected', 'tls-error', 'unavailable', 'timeout'):
+            with self.subTest(status=status):
+                self.output = self.root / status
+                with patch.object(Q, 'query_hub', return_value=status) as probe:
+                    value = self.build(check_hub_transport=True)
+                    probe.assert_called_once_with('http://hub.local:8080', 5)
+                expected = status == 'tcp-connected'
+                self.assertEqual(value['hubTransportStatus'], status)
+                self.assertEqual(value['targetExported'], expected)
+                self.assertEqual((self.output / 'target.json').exists(), expected)
+                self.assertFalse(value['robotProtocolVerified'])
+                self.assertFalse(value['readyForApply'])
+
+    def test_default_handoff_preserves_export_without_contacting_the_hub(self):
+        with patch.object(Q, 'query_hub', side_effect=AssertionError('unexpected Hub probe')):
+            value = self.build()
+        self.assertEqual(value['hubTransportStatus'], 'not-requested')
+        self.assertTrue(value['targetExported'])
+
     def test_verify_target_accepts_copied_pair_against_original_hash(self):
         report = self.build()
         report_hash = Q.sha(Q.canonical(report))
@@ -209,6 +229,28 @@ class Readiness(unittest.TestCase):
         value=Q.query(url,5)
         self.assertEqual(value,dict(status='ok',profile=profile()))
         self.assertEqual(requests,['/health/self-hosted'])
+
+    def test_real_supervised_hub_tcp_probe_sends_no_http_request(self):
+        url, requests = self.server()
+        self.assertEqual(Q.query_hub(url, 5), 'tcp-connected')
+        self.assertEqual(requests, [])
+
+    def test_hub_tls_uses_the_selected_hostname_and_default_trust(self):
+        url = 'https://hub.example.test:8443'
+        error = ssl.SSLCertVerificationError('PRIVATE_CERTIFICATE')
+        with patch.object(Q.socket, 'create_connection') as connect, patch.object(Q.ssl, 'create_default_context') as context:
+            self.assertEqual(Q.probe_hub(url, 3), 'tls-verified')
+            connect.assert_called_once_with(('hub.example.test', 8443), timeout=3)
+            context.return_value.wrap_socket.assert_called_once_with(
+                connect.return_value.__enter__.return_value, server_hostname='hub.example.test')
+            context.return_value.wrap_socket.side_effect = error
+            self.assertEqual(Q.probe_hub(url, 3), 'tls-error')
+
+    def test_hub_child_timeout_and_invalid_output_return_bounded_status(self):
+        for failure, expected in ((subprocess.TimeoutExpired('hub', 1), 'timeout'),
+                                  (ValueError('PRIVATE_OUTPUT'), 'invalid-response')):
+            with self.subTest(expected=expected), patch.object(Q, 'run_probe', side_effect=failure):
+                self.assertEqual(Q.query_hub('https://hub.example.test', 1), expected)
 
     def test_redirect_and_sensitive_invalid_or_oversized_json_are_not_exported(self):
         for body,status in [(None,302),(b'{"password":"PRIVATE_RESPONSE"}',200),(b'x'*8193,200),
