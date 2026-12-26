@@ -27,7 +27,14 @@ RUN if [ "$USE_AZURE_APT_MIRROR" = true ]; then \
     fi
 
 FROM sdk AS build
+ARG TARGETARCH
+ARG OPENJIBO_APP_RUNTIME
 WORKDIR /src
+
+RUN case "$OPENJIBO_APP_RUNTIME:$TARGETARCH" in \
+      :*|linux-x64:amd64) ;; \
+      *) echo "OPENJIBO_APP_RUNTIME must be empty or linux-x64 on linux/amd64" >&2; exit 1 ;; \
+    esac
 
 COPY ["OpenJibo.slnx", "./"]
 COPY ["src/Jibo.Runtime.Abstractions/Jibo.Runtime.Abstractions.csproj", "src/Jibo.Runtime.Abstractions/"]
@@ -37,18 +44,24 @@ COPY ["src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Infrastructure/Jibo.Cloud.Infrastruc
 COPY ["src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Api/Jibo.Cloud.Api.csproj", "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Api/"]
 COPY ["src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Migrations/Jibo.Cloud.Migrations.csproj", "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Migrations/"]
 
-RUN dotnet restore "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Api/Jibo.Cloud.Api.csproj"
-RUN dotnet restore "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Migrations/Jibo.Cloud.Migrations.csproj"
+RUN dotnet restore "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Api/Jibo.Cloud.Api.csproj" \
+    -p:RuntimeIdentifier="$OPENJIBO_APP_RUNTIME"
+RUN dotnet restore "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Migrations/Jibo.Cloud.Migrations.csproj" \
+    -p:RuntimeIdentifier="$OPENJIBO_APP_RUNTIME"
 
 COPY . .
 RUN dotnet publish "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Api/Jibo.Cloud.Api.csproj" \
     -c Release \
     -o /app/publish/api \
-    /p:UseAppHost=false
+    -p:RuntimeIdentifier="$OPENJIBO_APP_RUNTIME" \
+    --self-contained false \
+    -p:UseAppHost=false
 RUN dotnet publish "src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Migrations/Jibo.Cloud.Migrations.csproj" \
     -c Release \
     -o /app/publish/migrations \
-    /p:UseAppHost=false
+    -p:RuntimeIdentifier="$OPENJIBO_APP_RUNTIME" \
+    --self-contained false \
+    -p:UseAppHost=false
 
 # Builds whisper.cpp and downloads its model at the legacy Linux paths the
 # .NET STT path resolver already falls back to, so self-hosted containers

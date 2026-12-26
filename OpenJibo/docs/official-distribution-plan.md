@@ -248,6 +248,29 @@ passed the checks recorded below; actual robot speech playback remains a D3 gap.
 Stable release trust remains D2 work. Do not infer hybrid or managed-provider certification from these isolated
 tests.
 
+### Linux x64 application payload candidate
+
+The Docker build accepts `OPENJIBO_APP_RUNTIME=linux-x64` for
+`--platform linux/amd64`. This selects the Linux x64 native application
+assets for both the API and the migration runner while keeping their .NET
+publishes framework-dependent. An omitted argument uses the existing
+portable publish. ARM64 and other targets continue to use that path.
+
+For a local candidate, run from `OpenJibo`.
+
+```bash
+docker build --platform linux/amd64 \
+  --build-arg OPENJIBO_APP_RUNTIME=linux-x64 \
+  --build-arg USE_UBUNTU_HTTPS=true \
+  --tag openjibo-runtime:linux-x64-candidate .
+```
+
+The detached publish rehearsal removed 34 foreign-platform files per app.
+It verified SQLite and SQL Server through both application dependency trees,
+and checked PostgreSQL migrations, API startup, and persisted account login
+on the portable and AVX2 runtime bases. The candidate must pass the image
+smoke before it is considered for the public preview.
+
 ### Native Linux progress, 2026-09-30
 
 The [native Ubuntu record](native-linux-acceptance-20260928.md) now covers fresh
