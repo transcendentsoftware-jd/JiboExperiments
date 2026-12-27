@@ -372,8 +372,9 @@ tool's `global.json`. For the commands below, start in `OpenJibo` and set
 In both `runtime-preview-41768412801` images, 60 native SQLite file paths
 matched the corresponding files in the exact
 [SourceGear.sqlite3 3.50.4.5 archive](https://www.nuget.org/packages/SourceGear.sqlite3/3.50.4.5).
-These are 30 distinct package assets, installed in both the API and migrator.
-The package came from the installed application dependency manifests. Its declared
+The API and migrator each contain the same 30 package paths, with 27 unique
+binary hashes across those paths. The package came from the installed
+application dependency manifests. Its declared
 license-file text and NuGet content hash were retained by the app asset review.
 
 Each of the 30 package assets contains the source identifier published for
@@ -394,7 +395,7 @@ recipe, complete third-party notices and owner approval remain open.
 
 The local `runtime-sqlite-source-review.zip` evidence packet records the image
 identities, all checked paths and the verifier. Its SHA-256 is
-`3f4b38b2ed3ba30d7240753a85f4006cb092979e904ec193a17921860a2d30f0`.
+`6dc657f1d1481889ab58932e6fae694d8de9688cf77ac6576488fc05d2734e52`.
 
 ### .NET framework files in the recommended preview
 
