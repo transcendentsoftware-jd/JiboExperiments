@@ -135,27 +135,32 @@ class PublishedStarterTests(unittest.TestCase):
         version = installer.GUARDED_VERSION
         identity = installer.release_identity(version)
         self.assertEqual(identity["runtime_platform"], "linux/amd64")
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            archive = root / "arm64.zip"
-            builder.write_bundle(ROOT, identity["runtime_image"], archive, runtime_platform="linux/arm64")
-            data = archive.read_bytes()
-            identity["archive_sha256"] = hashlib.sha256(data).hexdigest()
-            destination = root / "prepared"
+        for platform, declaration, other_platform in (
+            ("linux/amd64", None, "linux/arm64"),
+            ("linux/arm64", "linux/arm64", "linux/amd64"),
+        ):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                archive = root / "portable.zip"
+                builder.write_bundle(ROOT, identity["runtime_image"], archive, runtime_platform=declaration)
+                data = archive.read_bytes()
+                destination = root / "prepared"
+                reviewed = dict(identity, archive_sha256=hashlib.sha256(data).hexdigest(),
+                                runtime_platform=other_platform)
 
-            with patch.object(installer, "release_identity", return_value=identity):
-                with patch.object(installer, "verify_provenance") as verify:
-                    with self.assertRaisesRegex(ValueError, "Starter platform differs"):
-                        installer.prepare(data, destination, version=version)
-                    verify.assert_not_called()
-                    self.assertFalse(destination.exists())
+                with patch.object(installer, "release_identity", return_value=reviewed):
+                    with patch.object(installer, "verify_provenance") as verify:
+                        with self.assertRaisesRegex(ValueError, "Starter platform differs"):
+                            installer.prepare(data, destination, version=version)
+                        verify.assert_not_called()
+                        self.assertFalse(destination.exists())
 
-                    identity["runtime_platform"] = "linux/arm64"
-                    result = installer.prepare(data, destination, version=version)
-                    verify.assert_called_once_with(data, None, version)
-                    self.assertEqual(result["runtime_platform"], "linux/arm64")
-                    self.assertTrue(result["provenance_verified"])
-                    self.assertFalse(result["docker_started"])
+                        reviewed["runtime_platform"] = platform
+                        result = installer.prepare(data, destination, version=version)
+                        verify.assert_called_once_with(data, None, version)
+                        self.assertEqual(result["runtime_platform"], platform)
+                        self.assertTrue(result["provenance_verified"])
+                        self.assertFalse(result["docker_started"])
 
     def test_avx2_is_explicit_signed_and_profile_bound(self):
         identity = installer.release_identity(installer.AUDIO_VERSION, 'avx2')
