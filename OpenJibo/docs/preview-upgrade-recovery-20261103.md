@@ -163,6 +163,38 @@ keys. Restore both database dumps with exit-on-error into empty databases, then
 restore the API volume before starting the old API. Use the same PostgreSQL
 major version and reviewed image as the backup.
 
+### Recover the reviewed portable preview with one command
+
+For the two reviewed portable versions, prepare the original signed starter into
+a fresh directory and keep the original image and PostgreSQL image cached. This
+command uses a verified backup with the standard integration path under `/data`.
+For a backup that requires separate integration retention, follow the full
+recovery procedure with those private files.
+
+From `OpenJibo` on Windows, set `$oldStarterDir` to the freshly prepared original
+starter. Use the original project, port and independently retained backup
+checksum. Choose a new private `$recoveryDir`, a new `$recoveryProject`, and an
+unused `$recoveryPort` distinct from the original port.
+
+```powershell
+py -3 -I -B scripts/cloud/restore-published-portable-preview.py `
+  --starter "$oldStarterDir" --backup "$backupDir" `
+  --expected-manifest-sha256 "$manifestSha256" `
+  --original-project "$project" --original-port "$port" `
+  --project "$recoveryProject" --port "$recoveryPort" --output "$recoveryDir"
+```
+
+On Linux x86-64, use `python3 -I -B` and, if required for the local engine,
+`--sudo-docker`. Recovery checks the separate volume identities before writing
+either database. It restores both dumps into empty databases, restores the
+API data in a network-disabled container, and verifies health on the specified
+loopback port. A successful run writes `restore-result.json` in the recovery
+directory. Verify restored data and sockets in that project before switching
+traffic. Retain an incomplete recovery directory and inspect its receipt and
+project state before trying a new destination.
+
+### Verify restored state and integrations
+
 Follow the [separate-installation recovery steps](self-hosted-recovery.md#rehearse-recovery-into-a-separate-installation).
 Verify original identity timestamps, loop associations, memory and binary file
 bytes before API startup. Run the old package's migrations and API, confirm its

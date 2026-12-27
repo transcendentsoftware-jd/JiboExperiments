@@ -284,6 +284,8 @@ jobs:
         run: python3 -B -m unittest discover -s tests -p test_runtime_migration_upgrade.py
       - name: Validate staging from a verified preview backup
         run: python3 -B -m unittest discover -s tests -p test_stage_published_starter.py
+      - name: Validate separate preview recovery
+        run: python3 -B -m unittest discover -s tests -p test_restore_published_starter.py
       - name: Validate nonexecuting framework file comparison
         run: python3 -B -m unittest discover -s tests -p test_runtime_framework_files.py
       - name: Validate opt-in audio FFmpeg candidate
