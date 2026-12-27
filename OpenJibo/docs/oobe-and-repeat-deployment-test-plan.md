@@ -42,6 +42,8 @@ layouts/features stop that profile's admission; do not guess GPT labels or mount
 | WELCOME-01 | A local welcome and Wi-Fi | Welcome once per boot across two boots; input at the actual touchscreen size; Cancel after address assignment and before the DHCP handoff; verify return to the Wi-Fi and boot baselines |
 | WELCOME-01E | A physical Wi-Fi picker | Swipe without selecting, then select a long SSID with one tap and confirm it stays selected |
 | WELCOME-01F | A physical QR editor and keyboard | Keep QR controls visible, verify one character per tap, and verify that selecting another network clears the previous QR draft and passphrase |
+| WELCOME-LAB-01 | Detached study runtime in a generic ARMv7 guest | Verify stock Welcome launch, native TLS and all three route channels, reconnect, renderer restart recovery and stock waiting-screen restoration |
+| WELCOME-LAB-02 | Detached factory transaction without robot services | Simulate a new boot with SSH and SSM unavailable. Restore factory mode, stock files and metadata from a separate local maintenance process. Verify a second rollback succeeds. |
 | WELCOME-01O | A factory-to-Welcome boot and rollback | Confirm the exact factory baseline and independent recovery first. Verify Welcome on two boots, missing-endpoint recovery, and restoration of the original factory files and mode. |
 | OOBE-02 | A first provisioning | Owner/loop/robot association, issued credentials/tokens, selected API/Hub/DNS/TLS route, normal-mode transition and speech; exact logs/readback hashes |
 | OOBE-02A | Offline loop, target and recovery binding | Attempts to replace a selected loop, an explicit prepared target or a recovery reference return 409 before the device or loop changes. A completed token preserves the effective registration host across later request hosts. The original setup or retry still works. |
@@ -165,6 +167,35 @@ rollback before Wi-Fi profile removal. Missing or unsafe socket permissions and
 unverified recovery kept Wi-Fi setup blocked. A simulated mode-file write
 failure interrupted apply and, in a separate run, rollback. Retrying rollback
 restored the factory files, permissions and ownership in both cases.
+
+#### Detached recovery evidence
+
+**WELCOME-LAB-01 passed.** The generic ARMv7 guest used study SSM 3.8.3,
+Electron 1.0.1 and the stock Node 4.1.2 route client with Welcome 0.2.10 RC1.
+Wi-Fi, DHCP, peripherals, credentials and the TLS issuer were fixtures.
+After a Listen drop, the renderer showed reconnecting before the fixture
+allowed fresh tokens, then returned to ready with all three channels open.
+After a renderer restart, the new instance blocked joining until it restored
+the provisioning files, then removed the trial Wi-Fi profile. The test
+verified channel closure, both stock skill registries, the stock waiting
+window and the unchanged guest disk image. The redacted run receipt SHA-256
+is `8abc40ce897cfd09c6a6ac5370710f4d6f67fd2efb614d58177f343443dc2f57`.
+
+**WELCOME-LAB-02 passed.** A separate run staged the RC1 factory package in a
+disposable ARM userspace overlay and created a separate maintenance namespace
+with a different simulated boot identity. It had no TCP listeners, and
+Welcome had made no launch attempt. The packaged stock Node transaction
+restored the original mode, SSM bytes, ownership and permissions, preserved
+the stock configuration, removed the trial files and passed a second
+rollback. The redacted receipt SHA-256 is
+`e79373689cb7ac9b853292fb4e3cf6373edd16345bc59070d7f62e7432e83cba`.
+
+For WELCOME-01O, retain separate receipts for the detached image rehearsal and
+the recovery method demonstrated on the physical study unit with SSH unavailable.
+Record whether that method reaches a maintenance interface, identifies the same
+study baseline and supports verification of the original mode and SSM files.
+The ARM guest used a generic kernel, and the maintenance namespace was local
+to the lab. The physical boot and recovery results remain open.
 
 The physical trial remains open. Verify the retained image with the kit's
 detached rehearsal and verify recovery independent of SSH before staging.

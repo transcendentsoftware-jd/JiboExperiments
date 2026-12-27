@@ -60,9 +60,10 @@ Linux. It checks for an x86-64 tool computer, a Linux/amd64 Docker engine and
 Compose 2.24.4 or newer. Use the default check for source-build prerequisites,
 including the macOS source-build path. The preview launcher performs additional
 checks on the chosen release, daemon memory, disk space and project name.
-For a published preview, choose a local Docker context first. The launcher
-pins the local Unix socket on Linux or Docker Desktop’s local named pipe
-on Windows for that command. To host on a separate machine, open a terminal
+For a published preview, choose a local Docker context first. The checker and
+launcher ignore `DOCKER_*` environment overrides and pin the selected local
+Unix socket on Linux or local named pipe on Windows for their Docker probes.
+To host on a separate machine, open a terminal
 on that machine and run its platform guide there.
 
 For the portable Linux ARM64 source candidate, run this explicit check from
@@ -76,9 +77,10 @@ This checks the Linux ARM64 host, the selected Linux ARM64 Docker engine and
 Compose v2. For the tested build and speech configuration, follow the
 [native ARM64 rehearsal](ffmpeg-audio-candidate.md#native-linux-arm64-source-rehearsal).
 
-The checker queries `docker compose version --short` and `docker version` on
-the selected Docker context, with a five-second deadline for each query. It
-does not initialize `.env`, download images, build, start containers, migrate a
+The checker queries Compose and the Docker engine with a five-second deadline
+for each query. Published-preview mode first inspects the local context and
+stops before querying a remote engine. Source modes use the selected Docker
+context. The checker does not initialize `.env`, download images, build, start containers, migrate a
 database or contact a robot. Docker itself may contact its configured engine.
 It reports only allowlisted status and platform fields; it does not print
 environment variables, daemon responses, paths or configuration secrets.

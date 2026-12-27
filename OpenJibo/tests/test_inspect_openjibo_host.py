@@ -21,6 +21,12 @@ class HostChecks(unittest.TestCase):
                **mode):
         def run(args, timeout):
             self.assertEqual(timeout, 5)
+            endpoint = 'npipe:////./pipe/dockerDesktopLinuxEngine' if system == 'Windows' else 'unix:///var/run/docker.sock'
+            if args[1] == 'context':
+                return 'ok', endpoint
+            if mode.get('published_preview'):
+                self.assertEqual(args[1:3], ['--host', endpoint])
+                args = args[2:]
             return ('ok', compose if args[1] == 'compose' else '{"Os":"' + engine + '","Arch":"' + arch + '"}')
         return HOST.inspect(system=system, machine=machine, find=lambda _: 'docker', run=run,
                             **mode)
@@ -69,6 +75,21 @@ class HostChecks(unittest.TestCase):
             with self.subTest(mismatch=mismatch):
                 report = self.report(**(native | mismatch), native_arm64_source=True)
                 self.assertFalse(report['prerequisitesPassed'])
+
+    def test_published_preview_refuses_remote_context_before_probing_daemon(self):
+        for system, endpoint in [('Linux', 'ssh://private-host'), ('Windows', 'tcp://private-host:2376'),
+                                 ('Linux', 'unix:///'), ('Linux', 'unix:///tmp/invalid\nsocket')]:
+            with self.subTest(system=system, endpoint=endpoint):
+                with patch.object(HOST, 'probe', return_value=('ok', endpoint)) as probe:
+                    with patch.dict(HOST.os.environ, {'DOCKER_HOST': 'ssh://override', 'DOCKER_CONTEXT': 'override'}):
+                        report = HOST.inspect(system=system, machine='x86_64', find=lambda _: 'docker', published_preview=True)
+                self.assertEqual(probe.call_count, 1)
+                self.assertEqual(probe.call_args.args[0][:3], ['docker', 'context', 'inspect'])
+                self.assertNotIn('DOCKER_HOST', probe.call_args.kwargs['env'])
+                self.assertNotIn('DOCKER_CONTEXT', probe.call_args.kwargs['env'])
+                self.assertFalse(report['prerequisitesPassed'])
+                self.assertIn({'name': 'docker-local-context', 'status': 'local-context-required'}, report['checks'])
+                self.assertNotIn(endpoint, str(report))
 
     def test_arm64_source_guidance_names_the_host_that_can_run_it(self):
         native = self.report(machine='aarch64', arch='arm64')
