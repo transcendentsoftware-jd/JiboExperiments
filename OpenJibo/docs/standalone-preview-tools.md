@@ -69,6 +69,8 @@ After `targetVerified: true`, use that exact `target.json` in the
 If your planner's help lists `--target-file-sha256`, pass the
 `targetSha256` from the verification output to that option. This binds
 the plan to the file bytes you verified.
+With that planner version, the [combined offline handoff](https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/self-hosted-readiness.md#verify-and-export-an-offline-plan-in-one-step)
+can verify the packet and export a plan in one command.
 Device inventory, compatibility, and recovery evidence are required
 before applying a conversion.
 

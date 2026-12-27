@@ -138,6 +138,32 @@ class Readiness(unittest.TestCase):
         with self.assertRaises(ValueError):
             Q.verify_target(self.output, Q.sha(Q.canonical(report)))
 
+    def test_offline_planner_receives_the_raw_hash_of_the_verified_target(self):
+        report = self.build()
+        report_hash = Q.sha(Q.canonical(report))
+        planner = self.root / 'trusted planner.py'
+        planner.touch()
+        inventory = self.root / 'inventory.json'
+        plan_output = self.root / 'plan.json'
+        plan = dict(planExported=True, planSha256='a' * 64, readyForApply=False,
+                    deviceWritesPerformed=False, networkRequestsPerformed=False)
+        complete = subprocess.CompletedProcess([], 0, json.dumps(plan).encode(), b'')
+        with patch.object(Q.subprocess, 'run', return_value=complete) as run:
+            receipt = Q.plan_verified_target(self.output, report_hash, planner, inventory, plan_output)
+            run.assert_called_once_with([sys.executable, '-I', '-B', str(planner), '--inventory', str(inventory),
+                '--target', str(self.output / 'target.json'), '--target-file-sha256', report['targetSha256'],
+                '--output', str(plan_output)], capture_output=True, timeout=15, check=False)
+        self.assertEqual(receipt, dict(targetVerified=True, reportSha256=report_hash,
+            targetSha256=report['targetSha256'], planExported=True, planSha256='a' * 64, readyForApply=False))
+
+    def test_edited_target_stops_before_starting_the_planner(self):
+        report = self.build()
+        (self.output / 'target.json').write_bytes(b'{}')
+        with patch.object(Q.subprocess, 'run') as run, self.assertRaises(ValueError):
+            Q.plan_verified_target(self.output, Q.sha(Q.canonical(report)), self.root / 'planner.py',
+                                   self.root / 'inventory.json', self.root / 'plan.json')
+        run.assert_not_called()
+
     def test_http_requires_explicit_acknowledgement_and_private_origin(self):
         for url,allow in [('http://192.168.0.2',False),('http://example.test',True),('http://8.8.8.8',True)]:
             with self.subTest(url=url),self.assertRaises(ValueError): Q.origin(url,allow)

@@ -104,6 +104,24 @@ AutoMod planner. Verification checks transfer integrity against the hash you
 retained. Robot compatibility, installation and apply readiness are still
 separate checks.
 
+### Verify and export an offline plan in one step
+
+If your trusted AutoMod planner supports `--target-file-sha256`, use the
+combined handoff from the extracted Open Jibo tools folder. Supply the original
+report hash, that planner's local `conversion_plan.py`, your existing inventory,
+and a new output path.
+
+```bash
+python3 -I -B scripts/cloud/prepare-self-hosted-readiness.py --plan-target /path/to/copied-packet YOUR_REPORT_SHA256 --automod-planner /path/to/conversion_plan.py --inventory /path/to/inventory.json --output plan.json
+```
+
+The handoff verifies the copied packet and passes the raw target hash to the
+planner so it can check the exact bytes it consumes. Review `preparationBlockers`
+in the resulting plan. The combined command runs the local offline planner with
+the supplied inventory. It performs no device discovery, server probes or apply.
+If your AutoMod version lacks the flag, use the separate verification above and
+follow that version's offline planning guide.
+
 ## What is observed
 
 The host checker makes its existing read-only Docker/Compose queries on the

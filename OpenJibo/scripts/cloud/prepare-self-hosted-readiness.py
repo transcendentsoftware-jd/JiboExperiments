@@ -213,6 +213,22 @@ def verify_target(packet, expected_report_sha):
                 reportSha256=expected_report_sha, readyForApply=False)
 
 
+def plan_verified_target(packet, report_sha, planner, inventory, output):
+    packet = packet.absolute()
+    receipt = verify_target(packet, report_sha)
+    # The selected planner rechecks the bytes when it reads the target.
+    command = [sys.executable, '-I', '-B', str(planner.resolve(strict=True)),
+               '--inventory', str(inventory.absolute()), '--target', str(packet / 'target.json'),
+               '--target-file-sha256', receipt['targetSha256'], '--output', str(output.absolute())]
+    result = subprocess.run(command, capture_output=True, timeout=15, check=False)
+    require(result.returncode == 0 and len(result.stdout) <= 4096)
+    plan = json.loads(result.stdout)
+    require(plan['planExported'] is True and plan['readyForApply'] is False and
+            plan['deviceWritesPerformed'] is False and plan['networkRequestsPerformed'] is False and
+            re.fullmatch(r'[0-9a-f]{64}', plan['planSha256']))
+    return dict(receipt, planExported=True, planSha256=plan['planSha256'])
+
+
 def build(api_origin,hub_origin,output,allow_http=False,probe_origin=None,timeout=5,host=None,request=None,
           *,native_arm64_source=False,check_hub_transport=False):
     require(type(timeout) is int and 1<=timeout<=30 and type(allow_http) is bool and type(native_arm64_source) is bool)
@@ -280,6 +296,25 @@ def main():
     if len(sys.argv) == 4 and sys.argv[1] == '--_probe-hub':
         print(json.dumps(dict(status=probe_hub(sys.argv[2], min(30, max(1, int(sys.argv[3])))))))
         return 0
+    if sys.argv[1:2] == ['--plan-target']:
+        parser = argparse.ArgumentParser(usage='%(prog)s --plan-target PACKET REPORT_SHA256 '
+            '--automod-planner PATH --inventory PATH --output PATH',
+            description='Verify a copied readiness packet and run a trusted local offline AutoMod planner.')
+        parser.add_argument('packet', type=Path)
+        parser.add_argument('report_sha256')
+        parser.add_argument('--automod-planner', type=Path, required=True)
+        parser.add_argument('--inventory', type=Path, required=True)
+        parser.add_argument('--output', type=Path, required=True)
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            receipt = plan_verified_target(args.packet, args.report_sha256, args.automod_planner,
+                                           args.inventory, args.output)
+        except (ValueError, OSError, UnicodeError, KeyError, TypeError, RecursionError, subprocess.TimeoutExpired):
+            print('Plan handoff stopped. Check the original report hash, target, planner version, inventory and new output path.',
+                  file=sys.stderr)
+            return 2
+        print(json.dumps(receipt, sort_keys=True))
+        return 0
     if sys.argv[1:2] == ['--verify-target']:
         if len(sys.argv) != 4:
             print('Usage: prepare-self-hosted-readiness.py --verify-target PACKET REPORT_SHA256', file=sys.stderr)
@@ -302,6 +337,7 @@ def main():
     parser.add_argument('--native-arm64-source',action='store_true',
                         help='Check Linux ARM64 source-build host prerequisites.')
     parser.add_argument('--timeout',type=int,choices=range(1,31),default=5)
+    parser.epilog = 'For an offline plan from a verified packet, run --plan-target --help.'
     args=parser.parse_args()
     try: report=build(args.api_origin,args.hub_origin,args.output,args.allow_isolated_http,args.probe_origin,args.timeout,
                      native_arm64_source=args.native_arm64_source,check_hub_transport=args.check_hub_transport)
