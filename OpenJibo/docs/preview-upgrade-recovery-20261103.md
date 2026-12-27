@@ -55,11 +55,13 @@ the native runner, backs up its disposable Compose project, and verifies the
 backup before building the candidate. It checks candidate startup with the
 same PostgreSQL and API volumes and unchanged migration ledgers. It then
 restores the pre-upgrade backup under the earlier image on separate volumes
-and verifies independent writes and restored restart.
+and verifies independent writes and restored restart. It checks authenticated
+sockets and three local speech turns on each installation.
 
 Use `upgrade-result.json` and `restore-result.json` to verify the exact
 source pair, both local image IDs, and the backup manifest hash. The CI
-rehearsal covers a source pair with matching Compose inputs and migration
+rehearsal also retains socket and speech receipts for both installations.
+It covers a source pair with matching Compose inputs and migration
 ledgers. Published ARM64 packages, physical robot behavior, and installations
 with changed migration ledgers require separate acceptance.
 

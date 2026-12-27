@@ -274,6 +274,44 @@ jobs:
             cat "$evidence/upgrade-result.json"
           fi
 
+      - uses: actions/setup-node@v6
+        if: inputs.upgrade_from_v1_0_20
+        with:
+          node-version: '24'
+
+      - name: Check authenticated sockets and local speech after upgrade and recovery
+        if: inputs.upgrade_from_v1_0_20
+        run: |
+          evidence="$RUNNER_TEMP/arm64-source-rehearsal"
+          target="$RUNNER_TEMP/arm64-source-restore"
+          restore=(env OPENJIBO_RUNTIME_IMAGE=openjibo-cloud:arm64-recovery-baseline docker compose
+            --project-name "${COMPOSE_PROJECT_NAME}-restore" --project-directory "$target"
+            --env-file "$target/.env" --file "$target/docker-compose.yml"
+            --file "$target/scripts/cloud/compose-speech-audio-candidate.yml")
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
+          espeak-ng -v en-us -s 140 -w "$RUNNER_TEMP/upgrade-speech.wav" 'cloud version'
+          ffmpeg -y -i "$RUNNER_TEMP/upgrade-speech.wav" -c:a libopus -page_duration 100000 "$RUNNER_TEMP/upgrade-speech.ogg"
+          npm --prefix src/Jibo.Cloud/node ci --ignore-scripts
+
+          verify_runtime() {
+            local result="$1" port="$2"
+            shift 2
+            test "$("$@" exec -T api printenv OpenJibo__Stt__EnableAzureSpeech)" = false
+            node src/Jibo.Cloud/node/invoke-jetstream-compatibility-probe.mjs \
+              --entrypoint-url "http://127.0.0.1:$port" --hub-url "ws://127.0.0.1:$port" \
+              --notification-url "ws://127.0.0.1:$port" --mode authenticated --robots 2 \
+              --device-prefix "arm64-pair-$result" --skip-turn > "$evidence/$result-sockets.json"
+            node src/Jibo.Cloud/node/invoke-real-audio-probe.mjs \
+              --audio "$RUNNER_TEMP/upgrade-speech.ogg" --base-url "http://127.0.0.1:$port" \
+              --robot-id "arm64-pair-$result-speech" --turns 3 > "$evidence/$result-speech.json"
+            "$@" logs --no-color api | grep 'Resolve transcript succeeded.*provider=whisper-server-buffered-audio' \
+              > "$evidence/$result-local-whisper.log"
+            test "$(wc -l < "$evidence/$result-local-whisper.log")" -ge 3
+          }
+          verify_runtime upgraded 8080 docker compose
+          verify_runtime restored 8081 "${restore[@]}"
+
       - name: Remove disposable stack
         if: always()
         run: |
