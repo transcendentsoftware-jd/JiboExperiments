@@ -204,6 +204,8 @@ def read_input(path):
     return json.loads(path.read_bytes())
 
 def plan(inventory, target):
+    if inventory.get('mutateTarget'):
+        target['apiOrigin'] = 'https://other.example.test'
     result = dict(schema='openjibo.conversion-preparation-plan.v1', target=target,
                   blockers=inventory['blockers'], executionSupported=False, readyForApply=False,
                   deviceWritesPerformed=False, networkRequestsPerformed=False)
@@ -249,11 +251,20 @@ def export(candidate, output):
                 self.assertEqual(result.stdout, '')
                 self.assertFalse(plan_output.exists())
 
+        inventory.write_text(json.dumps(dict(fixtures, mutateTarget=True)), encoding='utf-8')
+        result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, '')
+        self.assertFalse(plan_output.exists())
+
         inventory.write_text(json.dumps(fixtures), encoding='utf-8')
         target_file.write_bytes(target_file.read_bytes().replace(b'192.168.50.20', b'192.168.50.21'))
         result = subprocess.run(command, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, '')
+        self.assertIn('target.json does not match the pinned report', result.stderr)
+        self.assertNotIn(str(self.output), result.stderr)
+        self.assertNotIn(target['apiOrigin'], result.stderr)
         self.assertFalse(plan_output.exists())
 
     def test_plan_target_cli_refuses_bad_worker_receipts(self):

@@ -262,7 +262,8 @@ def export_verified_plan(planner_path, inventory, output):
     planner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(planner)
     plan = planner.plan(planner.read_input(inventory), target)
-    require(plan['schema'] == 'openjibo.conversion-preparation-plan.v1' and plan['target'] == target and
+    require(plan['schema'] == 'openjibo.conversion-preparation-plan.v1' and
+            canonical(plan['target']) + b'\n' == target_bytes and
             plan['executionSupported'] is False and plan['readyForApply'] is False and
             plan['deviceWritesPerformed'] is False and plan['networkRequestsPerformed'] is False)
     plan_sha = planner.digest(plan)
@@ -359,6 +360,9 @@ def main():
         try:
             receipt = plan_verified_target(args.packet, args.report_sha256, args.automod_planner,
                                            args.inventory, args.output)
+        except TargetVerificationError as error:
+            print(f'Plan handoff stopped. {error}', file=sys.stderr)
+            return 2
         except (ValueError, OSError, UnicodeError, KeyError, TypeError, RecursionError, subprocess.TimeoutExpired):
             print('Plan handoff stopped. Check the original report hash, target, trusted planner, inventory and new output path.',
                   file=sys.stderr)
