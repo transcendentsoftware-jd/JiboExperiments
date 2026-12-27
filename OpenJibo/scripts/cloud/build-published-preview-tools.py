@@ -71,9 +71,14 @@ def build(root, revision, output):
             stream.flush()
             os.fsync(stream.fileno())
         archive_sha256 = hashlib.sha256(Path(staged).read_bytes()).hexdigest()
-        os.link(staged, output)
+        # Windows rename fails if the destination already exists. On POSIX,
+        # hard-link the completed file to preserve the same no-overwrite rule.
+        if os.name == "nt":
+            os.rename(staged, output)
+        else:
+            os.link(staged, output)
     finally:
-        Path(staged).unlink()
+        Path(staged).unlink(missing_ok=True)
     return {"sourceRevision": revision, "archiveSha256": archive_sha256}
 
 
