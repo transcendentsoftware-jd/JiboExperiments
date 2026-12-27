@@ -53,6 +53,11 @@ def check_automod_plan(planner, root, report, verified_target):
     assert set(plan['preparationBlockers']) == {
         'unknown-device-release-needs-audit', 'calibration-recovery-evidence-missing',
         'affected-storage-recovery-evidence-missing'}
+    combined = root / 'automod-combined-plan.json'
+    subprocess.run([sys.executable, '-I', '-B', str(Path(Q.__file__)), '--plan-target', str(verified_target.parent),
+                    Q.sha(Q.canonical(report)), '--automod-planner', str(planner), '--inventory', str(inventory),
+                    '--output', str(combined)], capture_output=True, check=True, timeout=20)
+    assert combined.read_bytes() == plan_path.read_bytes()
 
 
 def main():

@@ -138,7 +138,7 @@ class Readiness(unittest.TestCase):
         with self.assertRaises(ValueError):
             Q.verify_target(self.output, Q.sha(Q.canonical(report)))
 
-    def test_offline_planner_receives_the_raw_hash_of_the_verified_target(self):
+    def test_offline_planner_receives_the_verified_target_without_reopening_the_packet(self):
         report = self.build()
         report_hash = Q.sha(Q.canonical(report))
         planner = self.root / 'trusted planner.py'
@@ -150,9 +150,9 @@ class Readiness(unittest.TestCase):
         complete = subprocess.CompletedProcess([], 0, json.dumps(plan).encode(), b'')
         with patch.object(Q.subprocess, 'run', return_value=complete) as run:
             receipt = Q.plan_verified_target(self.output, report_hash, planner, inventory, plan_output)
-            run.assert_called_once_with([sys.executable, '-I', '-B', str(planner), '--inventory', str(inventory),
-                '--target', str(self.output / 'target.json'), '--target-file-sha256', report['targetSha256'],
-                '--output', str(plan_output)], capture_output=True, timeout=15, check=False)
+            run.assert_called_once_with([sys.executable, '-I', '-B', str(Path(Q.__file__).resolve()),
+                '--_export-verified-plan', str(planner), str(inventory), str(plan_output)],
+                input=(self.output / 'target.json').read_bytes(), capture_output=True, timeout=15, check=False)
         self.assertEqual(receipt, dict(targetVerified=True, reportSha256=report_hash,
             targetSha256=report['targetSha256'], planExported=True, planSha256='a' * 64, readyForApply=False))
 

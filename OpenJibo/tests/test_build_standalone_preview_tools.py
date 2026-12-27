@@ -90,6 +90,30 @@ class PreviewToolsTests(unittest.TestCase):
         self.assertEqual(receipt, original_receipt)
         self.assertTrue(receipt["targetVerified"])
         self.assertFalse(receipt["readyForApply"])
+        planner = self.scratch / "offline planner.py"
+        planner.write_text("""import hashlib, json
+from pathlib import Path
+def read_input(path):
+    return json.loads(path.read_bytes())
+def plan(inventory, target):
+    return dict(schema='openjibo.conversion-preparation-plan.v1', target=target,
+                executionSupported=False, readyForApply=False,
+                deviceWritesPerformed=False, networkRequestsPerformed=False)
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+def export(value, path):
+    with path.open('x', encoding='utf-8') as stream:
+        json.dump(value, stream)
+""", encoding="utf-8")
+        inventory = packet / "synthetic-inventory.json"
+        inventory.write_text("{}", encoding="utf-8")
+        plan = self.scratch / "exported-plan.json"
+        options = ("--automod-planner", planner, "--inventory", inventory, "--output", plan)
+        exported = json.loads(run(verifier, "--plan-target", received, original_receipt["reportSha256"],
+                                  *options, cwd=tools).stdout)
+        self.assertTrue(exported["planExported"])
+        self.assertEqual(json.loads(plan.read_bytes())["target"], json.loads((received / "target.json").read_bytes()))
+        self.assertFalse((planner.parent / "__pycache__").exists())
         with (received / "target.json").open("ab") as edited:
             edited.write(b"\n")
         rejected = run(verifier, "--verify-target", received, original_receipt["reportSha256"],

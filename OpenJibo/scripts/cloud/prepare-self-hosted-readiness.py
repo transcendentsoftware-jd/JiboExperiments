@@ -188,7 +188,7 @@ def read_packet_file(path, limit):
     return contents
 
 
-def verify_target(packet, expected_report_sha):
+def verified_target(packet, expected_report_sha):
     require(re.fullmatch(r'[0-9a-f]{64}', expected_report_sha))
     raw = read_packet_file(packet / 'readiness.json', 65536)
     # Report hashes printed by the exporter exclude its one trailing LF.
@@ -209,24 +209,46 @@ def verify_target(packet, expected_report_sha):
             report['targetCanonicalSha256'] == sha(expected))
     entries = [item for item in report['files'] if item['file'] == 'target.json']
     require(entries == [dict(file='target.json', sizeBytes=len(target), sha256=target_hash)])
-    return dict(targetVerified=True, targetSha256=target_hash,
-                reportSha256=expected_report_sha, readyForApply=False)
+    return (dict(targetVerified=True, targetSha256=target_hash,
+                 reportSha256=expected_report_sha, readyForApply=False), target)
+
+
+def verify_target(packet, expected_report_sha):
+    return verified_target(packet, expected_report_sha)[0]
 
 
 def plan_verified_target(packet, report_sha, planner, inventory, output):
-    packet = packet.absolute()
-    receipt = verify_target(packet, report_sha)
-    # The selected planner rechecks the bytes when it reads the target.
-    command = [sys.executable, '-I', '-B', str(planner.resolve(strict=True)),
-               '--inventory', str(inventory.absolute()), '--target', str(packet / 'target.json'),
-               '--target-file-sha256', receipt['targetSha256'], '--output', str(output.absolute())]
-    result = subprocess.run(command, capture_output=True, timeout=15, check=False)
+    receipt, target = verified_target(packet, report_sha)
+    # Pass the verified bytes over stdin. The planner never reopens the packet.
+    command = [sys.executable, '-I', '-B', str(Path(__file__).resolve()), '--_export-verified-plan',
+               str(planner.resolve(strict=True)), str(inventory.absolute()), str(output.absolute())]
+    result = subprocess.run(command, input=target, capture_output=True, timeout=15, check=False)
     require(result.returncode == 0 and len(result.stdout) <= 4096)
     plan = json.loads(result.stdout)
     require(plan['planExported'] is True and plan['readyForApply'] is False and
             plan['deviceWritesPerformed'] is False and plan['networkRequestsPerformed'] is False and
             re.fullmatch(r'[0-9a-f]{64}', plan['planSha256']))
     return dict(receipt, planExported=True, planSha256=plan['planSha256'])
+
+
+def export_verified_plan(planner_path, inventory, output):
+    target_bytes = sys.stdin.buffer.read(LIMIT + 1)
+    require(0 < len(target_bytes) <= LIMIT)
+    target = json.loads(target_bytes)
+    require(canonical(target) + b'\n' == target_bytes)
+    spec = importlib.util.spec_from_file_location('automod_offline_plan', planner_path)
+    require(spec is not None and spec.loader is not None)
+    planner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(planner)
+    plan = planner.plan(planner.read_input(inventory), target)
+    require(plan['schema'] == 'openjibo.conversion-preparation-plan.v1' and plan['target'] == target and
+            plan['executionSupported'] is False and plan['readyForApply'] is False and
+            plan['deviceWritesPerformed'] is False and plan['networkRequestsPerformed'] is False)
+    plan_sha = planner.digest(plan)
+    require(re.fullmatch(r'[0-9a-f]{64}', plan_sha))
+    planner.export(plan, output)
+    return dict(planExported=True, planSha256=plan_sha, readyForApply=False,
+                deviceWritesPerformed=False, networkRequestsPerformed=False)
 
 
 def build(api_origin,hub_origin,output,allow_http=False,probe_origin=None,timeout=5,host=None,request=None,
@@ -296,6 +318,13 @@ def main():
     if len(sys.argv) == 4 and sys.argv[1] == '--_probe-hub':
         print(json.dumps(dict(status=probe_hub(sys.argv[2], min(30, max(1, int(sys.argv[3])))))))
         return 0
+    if len(sys.argv) == 5 and sys.argv[1] == '--_export-verified-plan':
+        try:
+            receipt = export_verified_plan(*map(Path, sys.argv[2:]))
+        except (AttributeError, ImportError, KeyError, OSError, ValueError, TypeError, RecursionError):
+            return 2
+        print(json.dumps(receipt, sort_keys=True))
+        return 0
     if sys.argv[1:2] == ['--plan-target']:
         parser = argparse.ArgumentParser(usage='%(prog)s --plan-target PACKET REPORT_SHA256 '
             '--automod-planner PATH --inventory PATH --output PATH',
@@ -310,7 +339,7 @@ def main():
             receipt = plan_verified_target(args.packet, args.report_sha256, args.automod_planner,
                                            args.inventory, args.output)
         except (ValueError, OSError, UnicodeError, KeyError, TypeError, RecursionError, subprocess.TimeoutExpired):
-            print('Plan handoff stopped. Check the original report hash, target, planner version, inventory and new output path.',
+            print('Plan handoff stopped. Check the original report hash, target, trusted planner, inventory and new output path.',
                   file=sys.stderr)
             return 2
         print(json.dumps(receipt, sort_keys=True))
