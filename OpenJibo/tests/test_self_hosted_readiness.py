@@ -164,6 +164,103 @@ class Readiness(unittest.TestCase):
                                    self.root / 'inventory.json', self.root / 'plan.json')
         run.assert_not_called()
 
+
+    def test_plan_target_cli_preserves_blockers_and_uses_the_verified_bytes(self):
+        report = self.build()
+        report_hash = Q.sha(Q.canonical(report))
+        target_file = self.output / 'target.json'
+        target = json.loads(target_file.read_bytes())
+        planner = self.root / 'trusted planner.py'
+        planner.write_text("""
+import hashlib
+import json
+
+def read_input(path):
+    return json.loads(path.read_bytes())
+
+def plan(inventory, target):
+    result = dict(schema='openjibo.conversion-preparation-plan.v1', target=target,
+                  blockers=inventory['blockers'], executionSupported=False, readyForApply=False,
+                  deviceWritesPerformed=False, networkRequestsPerformed=False)
+    result.update(inventory.get('overrides', {}))
+    return result
+
+def digest(candidate):
+    return hashlib.sha256(json.dumps(candidate, sort_keys=True).encode()).hexdigest()
+
+def export(candidate, output):
+    output.write_text(json.dumps(candidate))
+""", encoding='utf-8')
+        inventory = self.root / 'inventory.json'
+        plan_output = self.root / 'plan.json'
+        fixtures = {'blockers': ['missing-recovery-receipt']}
+        command = [sys.executable, '-I', '-B', str(Path(Q.__file__)), '--plan-target',
+                   str(self.output), report_hash, '--automod-planner', str(planner),
+                   '--inventory', str(inventory), '--output', str(plan_output)]
+
+        inventory.write_text(json.dumps(fixtures), encoding='utf-8')
+        result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        spec = importlib.util.spec_from_file_location('fixture_planner', planner)
+        separate_planner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(separate_planner)
+        expected_plan = separate_planner.plan(separate_planner.read_input(inventory), target)
+        self.assertEqual(json.loads(plan_output.read_bytes()), expected_plan)
+        self.assertEqual(expected_plan['blockers'], fixtures['blockers'])
+        self.assertEqual(json.loads(result.stdout), dict(targetVerified=True,
+            targetSha256=report['targetSha256'], reportSha256=report_hash, readyForApply=False,
+            planExported=True, planSha256=separate_planner.digest(expected_plan)))
+        plan_output.unlink()
+
+        unsafe = [dict(target=dict(target, apiOrigin='https://other.example.test'))]
+        unsafe.extend({name: True} for name in ('executionSupported', 'readyForApply',
+                                                 'deviceWritesPerformed', 'networkRequestsPerformed'))
+        for override in unsafe:
+            with self.subTest(override=override):
+                inventory.write_text(json.dumps(dict(fixtures, overrides=override)), encoding='utf-8')
+                result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, '')
+                self.assertFalse(plan_output.exists())
+
+        inventory.write_text(json.dumps(fixtures), encoding='utf-8')
+        target_file.write_bytes(target_file.read_bytes().replace(b'192.168.50.20', b'192.168.50.21'))
+        result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, '')
+        self.assertFalse(plan_output.exists())
+
+    def test_plan_target_cli_refuses_bad_worker_receipts(self):
+        report_hash = Q.sha(Q.canonical(self.build()))
+        planner = self.root / 'trusted planner.py'
+        planner.touch()
+        inventory = self.root / 'inventory.json'
+        plan_output = self.root / 'plan.json'
+        argv = ['prepare-self-hosted-readiness.py', '--plan-target', str(self.output), report_hash,
+                '--automod-planner', str(planner), '--inventory', str(inventory), '--output', str(plan_output)]
+        valid = dict(planExported=True, planSha256='a' * 64, readyForApply=False,
+                     deviceWritesPerformed=False, networkRequestsPerformed=False)
+        replies = {
+            'failed exit': (1, json.dumps(valid).encode()),
+            'oversize': (0, json.dumps(valid).encode().ljust(4097)),
+            'malformed': (0, b'{'),
+            'missing hash': (0, json.dumps({k: v for k, v in valid.items() if k != 'planSha256'}).encode()),
+            'invalid hash': (0, json.dumps(dict(valid, planSha256='xyz')).encode()),
+        }
+        for name in ('planExported', 'readyForApply', 'deviceWritesPerformed', 'networkRequestsPerformed'):
+            replies[name] = (0, json.dumps(dict(valid, **{name: not valid[name]})).encode())
+
+        for case, (status, stdout) in replies.items():
+            with self.subTest(case=case), patch.object(sys, 'argv', argv),                     patch.object(Q.subprocess, 'run', return_value=subprocess.CompletedProcess([], status, stdout)),                     patch('builtins.print') as emit:
+                self.assertEqual(Q.main(), 2)
+                emit.assert_called_once()
+                self.assertIs(emit.call_args.kwargs['file'], sys.stderr)
+        with patch.object(sys, 'argv', argv),                 patch.object(Q.subprocess, 'run', side_effect=subprocess.TimeoutExpired('worker', 15)),                 patch('builtins.print') as emit:
+            self.assertEqual(Q.main(), 2)
+            emit.assert_called_once()
+            self.assertIs(emit.call_args.kwargs['file'], sys.stderr)
+
     def test_http_requires_explicit_acknowledgement_and_private_origin(self):
         for url,allow in [('http://192.168.0.2',False),('http://example.test',True),('http://8.8.8.8',True)]:
             with self.subTest(url=url),self.assertRaises(ValueError): Q.origin(url,allow)
