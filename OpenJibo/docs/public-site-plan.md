@@ -46,14 +46,28 @@ interrupted. Do not report a screenshot or visual acceptance that did not occur.
 2. Provide one guided, version-targeted download/preflight flow so the user does
    not need a source checkout. Keep provenance checks, explicit launch approval,
    platform checks, backups and recovery—no blind download-and-run pipe.
-3. Add easy, tested prerequisites for each supported operating system. Windows,
-   ARM64, automatic upgrades and stable-channel selection must stay unavailable
-   until their own acceptance gates pass.
+3. Continue qualifying host-specific prerequisites. Windows x86-64 has a
+   signed portable preview on Docker Desktop. Linux ARM64 has an experimental
+   source path. Signed ARM64, native macOS preview acceptance, automatic upgrades,
+   and stable-channel selection have separate gates.
 4. Add provider-neutral robot conversion/onboarding guidance as JiboAutoMod gains
    the orchestrated conversion flow; separately document hybrid/provider starters
    and eventually official robot builds/OTA. Do not imply these are available now.
 5. Link to the closed OpenJibo Cloud preview for approved members. Add public
    signup after the managed service opens enrollment.
+
+### Windows setup and preview recovery
+
+The downloads page now offers the Windows PowerShell steps inline. The site
+tests compare the copyable commands with the Windows runbook and run them
+against a fixture that refuses startup after a failed or unverified check.
+The recovery links distinguish resuming the original preview from restoring a
+verified backup into a separate project. The one-command recovery link applies
+to the exact signed portable pair documented in the recovery runbook.
+
+Local Chrome checks covered widths of 320, 390, 768, and 1280 pixels. They
+verified keyboard navigation to the Windows guide, clipboard content, the
+recovery link, and no page-wide horizontal overflow.
 
 ## Earlier publication milestones
 

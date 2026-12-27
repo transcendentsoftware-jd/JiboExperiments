@@ -178,7 +178,7 @@ class PublicSiteTests(unittest.TestCase):
     def test_promotion_keeps_experimental_limits_and_prior_releases(self):
         page = (ROOT / 'downloads.html').read_text(encoding='utf-8')
         for phrase in ('not clearance or stable readiness', 'License/notice review',
-                       'physical-robot acceptance remain open', 'Windows AVX2',
+                       'physical-robot acceptance remain open', '#opt-in-avx2-on-windows',
                        'self-hosted-recovery.md', 'self-hosted-readiness.md',
                        'integration-transfer-runtime-preview-20261103.md#source-and-inventory-downloads',
                        'No latest/stable selector', 'operator-reviewed'):
@@ -223,7 +223,7 @@ class PublicSiteTests(unittest.TestCase):
         page = (ROOT / 'downloads.html').read_text(encoding='utf-8')
         self.assertNotIn('://jiborevived.com/', page)
         options = page.split('id="setup-options"', 1)[1].split('</section>', 1)[0]
-        for link in ('href="#check"', 'windows-portable-runtime-preview-20261103.md',
+        for link in ('href="#check"', 'href="#windows-preview"', 'href="#preview-recovery"',
                      'platform-setup-guide.md#linux-arm64-setup',
                      'platform-setup-guide.md#macos-setup',
                      'platform-setup-guide.md#choose-the-backup-that-matches-your-task',
@@ -290,18 +290,23 @@ class PublicSiteTests(unittest.TestCase):
 const vm = require('node:vm');
 const script = JSON.parse(process.argv[1]);
 (async () => {
-  for (const scenario of ['success','denied','insecure']) {
+  for (const scenario of ['success','windows','denied','insecure']) {
     let copied = null, callback = null;
     const button = {hidden:true,dataset:{copy:'command'},addEventListener:(_,fn)=>callback=fn};
     const status = {textContent:''};
+    const windowsStatus = {textContent:''};
+    if(scenario==='windows')Object.assign(button.dataset,{shell:'PowerShell',status:'windows-copy-status'});
     const context = {window:{isSecureContext:scenario!=='insecure',setTimeout:()=>{}},
       navigator:{clipboard:{writeText:async text=>{if(scenario==='denied')throw Error('denied');copied=text;}}},
-      document:{querySelectorAll:()=>[button],getElementById:id=>id==='command'?{textContent:'safe test command'}:status}};
+      document:{querySelectorAll:()=>[button],getElementById:id=>id==='command'?{textContent:'safe test command'}
+        :id==='windows-copy-status'?windowsStatus:status}};
     vm.runInNewContext(script,context);
     if(scenario==='insecure'){if(!button.hidden||callback)throw Error('insecure copy exposed');continue;}
     if(button.hidden||!callback)throw Error('copy unavailable');
     await callback();
     if(scenario==='success'&&(copied!=='safe test command'||!status.textContent.includes('copied')))throw Error('copy failed');
+    if(scenario==='windows'&&(copied!=='safe test command'||!windowsStatus.textContent.includes('PowerShell')
+      ||status.textContent))throw Error('wrong Windows copy announcement');
     if(scenario==='denied'&&!status.textContent.includes('manually'))throw Error('missing fallback');
   }
 })().catch(error=>{console.error(error.message);process.exitCode=1});
@@ -318,6 +323,8 @@ const script = JSON.parse(process.argv[1]);
         parsed = Page()
         parsed.feed((ROOT / 'downloads.html').read_text(encoding='utf-8'))
         for name, command in parsed.commands.items():
+            if name.startswith('windows-'):
+                continue
             with self.subTest(command=name):
                 result = subprocess.run([bash, '-n'], input=command, text=True,
                                         capture_output=True, timeout=15)
@@ -399,6 +406,12 @@ sudo() {
                                    r'\x60{3}powershell\n(.*?)\n\x60{3}',
                                    guide.read_text(encoding='utf-8'), re.S))
         self.assertEqual(set(commands), {'Prepare and check', 'Start and verify'})
+        page = Page()
+        page.feed((ROOT / 'downloads.html').read_text(encoding='utf-8'))
+        prepare_command = page.commands['windows-prepare-command']
+        start_command = page.commands['windows-start-command']
+        self.assertEqual(prepare_command, commands['Prepare and check'])
+        self.assertEqual(start_command, commands['Start and verify'])
         harness = r'''
 param($Prepare, $Start, $Scenario)
 $ErrorActionPreference = 'Stop'
@@ -459,9 +472,9 @@ $script:calls -join ','
             fixture = root / 'fixture.ps1'
             fixture.write_text(harness, encoding='utf-8')
             prepare = root / 'prepare.ps1'
-            prepare.write_text(commands['Prepare and check'], encoding='utf-8')
+            prepare.write_text(prepare_command, encoding='utf-8')
             start = root / 'start.ps1'
-            start.write_text(commands['Start and verify'], encoding='utf-8')
+            start.write_text(start_command, encoding='utf-8')
             for scenario, expected in (
                 ('download-failed', 'prepare'),
                 ('unverified', 'prepare'),
