@@ -44,6 +44,7 @@ layouts/features stop that profile's admission; do not guess GPT labels or mount
 | WELCOME-01F | A physical QR editor and keyboard | Keep QR controls visible, verify one character per tap, and verify that selecting another network clears the previous QR draft and passphrase |
 | WELCOME-LAB-01 | Detached study runtime in a generic ARMv7 guest | Verify stock Welcome launch, native TLS and all three route channels, reconnect, renderer restart recovery and stock waiting-screen restoration |
 | WELCOME-LAB-02 | Detached factory transaction without robot services | Simulate a new boot with SSH and SSM unavailable. Restore factory mode, stock files and metadata from a separate local maintenance process. Verify a second rollback succeeds. |
+| WELCOME-LAB-03 | RC2 recovery modules in the detached stock Welcome integration | Distinguish server and Wi-Fi recovery failures after a renderer restart. Keep Connect and Cancel disabled, verify server restoration before Wi-Fi removal, then restore the stock waiting screen and both registries. |
 | WELCOME-01O | A factory-to-Welcome boot and rollback | Confirm the exact factory baseline and independent recovery first. Verify Welcome on two boots, missing-endpoint recovery, and restoration of the original factory files and mode. |
 | OOBE-02 | A first provisioning | Owner/loop/robot association, issued credentials/tokens, selected API/Hub/DNS/TLS route, normal-mode transition and speech; exact logs/readback hashes |
 | OOBE-02A | Offline loop, target and recovery binding | Attempts to replace a selected loop, an explicit prepared target or a recovery reference return 409 before the device or loop changes. A completed token preserves the effective registration host across later request hosts. The original setup or retry still works. |
@@ -189,6 +190,22 @@ restored the original mode, SSM bytes, ownership and permissions, preserved
 the stock configuration, removed the trial files and passed a second
 rollback. The redacted receipt SHA-256 is
 `e79373689cb7ac9b853292fb4e3cf6373edd16345bc59070d7f62e7432e83cba`.
+
+**WELCOME-LAB-03 passed.** A second generic ARMv7 run used the RC2
+`wifi-form.js` and `wifi-setup.js` from revision
+`e54516ca1a32af7acb5ad250fd6e8a75c5686799` with the retained native RC1
+integration. Stock SSM and Electron launched Welcome. The route client
+reconnected over TLS after Listen dropped. After a renderer restart, the
+server-side failure left the Wi-Fi profile active and kept joins blocked.
+Retry restored the server baseline, then an injected Wi-Fi recovery failure
+left the profile in place and showed the separate Wi-Fi recovery message.
+Both failure screens kept Connect and Cancel disabled. The next retry cleared
+the profile. Teardown verified all channels closed, both stock registries and
+the waiting screen returned, and the guest disk image stayed unchanged. The
+run receipt SHA-256 is
+`b7f7ec8a38b7294aa74275b13aec4b34ac0e1a204219ea45f67e19ed3c5bae25`.
+The factory ZIP, stock boot on hardware, physical touchscreen and real Wi-Fi
+retain their own acceptance checks.
 
 For WELCOME-01O, retain separate receipts for the detached image rehearsal and
 the recovery method demonstrated on the physical study unit with SSH unavailable.
