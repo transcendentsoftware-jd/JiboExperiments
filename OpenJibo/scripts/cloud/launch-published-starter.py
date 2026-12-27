@@ -86,7 +86,7 @@ def run(command, env, timeout=15):
     return result.stdout.strip()
 
 
-def checked_files(directory, launched=False):
+def checked_files(directory, launched=False, additional_files=()):
     directory = Path(directory).absolute()
     if not directory.is_dir() or any(p.is_symlink() for p in (directory, *directory.parents)):
         raise ValueError("Prepared directory must not contain symlink ancestors")
@@ -98,7 +98,7 @@ def checked_files(directory, launched=False):
     record = json.loads(raw)
     if record["runtime_image"] != image:
         raise ValueError("Unexpected image identity")
-    expected = set(record["sha256"]) | {"MANIFEST.json"}
+    expected = set(record["sha256"]) | {"MANIFEST.json"} | set(additional_files)
     found = set()
     for entry in directory.rglob("*"):
         if entry.is_symlink():

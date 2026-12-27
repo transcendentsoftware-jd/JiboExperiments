@@ -165,6 +165,10 @@ qualifies one pair of published portable digests on Docker Desktop. The Linux
 x64 audio results cover the portable and AVX2 local candidate images. Future
 published digests require their own checks.
 
+For the reviewed portable pair, verify the [explicit apply command](preview-upgrade-recovery-20261103.md#apply-the-reviewed-portable-stage)
+retains the original volume mounts, exits successfully after the migration and
+health checks, and refuses to replay an attempted stage.
+
 ### HOST-WIN-AVX2 · Windows Docker Desktop
 
 The [runtime compatibility rehearsal](windows-portable-runtime-preview-20261103.md#avx2-runtime-compatibility-rehearsal)

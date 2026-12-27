@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -116,6 +117,63 @@ class PortableUpgradeStagingTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, "legacy integration file"):
                         upgrade.check_integration_state(["docker"], {}, api)
+
+    def prepare_apply_fixture(self):
+        shutil.copytree(self.target, self.output)
+        (self.output / ".env").write_bytes(SOURCE_ENV)
+        (self.output / upgrade.OVERRIDE).write_bytes(self.override)
+        plan = {"schema": "openjibo.portable-preview-upgrade-stage.v2", "composeCommand": ["docker", "compose"],
+                "project": self.args.project, "sourceVersion": "old", "candidateVersion": "new",
+                "candidateImage": upgrade.launcher.PRIVACY_IMAGE,
+                "backupManifestSha256": self.args.expected_manifest_sha256,
+                "sourceCheckpoint": {"api": {"restartCount": 0}}}
+        (self.output / upgrade.PLAN).write_text(json.dumps(plan), encoding="utf-8")
+        return plan
+
+    def test_apply_starts_only_after_review_and_records_success(self):
+        plan = self.prepare_apply_fixture()
+        with patch.object(upgrade, "review", return_value=(plan, SOURCE_ENV, self.override, ["docker"], {})), \
+             patch.object(upgrade.launcher, "run") as command, patch.object(upgrade.launcher, "wait_health") as health, \
+             patch.object(upgrade, "verify_applied") as verify:
+            receipt = upgrade.apply_staged(self.args)
+            self.assertTrue(receipt["originalVolumesVerified"])
+            self.assertEqual(json.loads((self.output / upgrade.RESULT).read_text()), receipt)
+            self.assertEqual(command.call_count, 2)
+            self.assertEqual(command.call_args_list[0].args[0], ["docker", "compose", "config", "--quiet"])
+            self.assertEqual(command.call_args_list[1].args[0], ["docker", "compose", "up", "-d", "--no-build",
+                                                               "--pull", "never", "postgres", "migrate", "api"])
+            health.assert_called_once_with(8099)
+            verify.assert_called_once()
+            with self.assertRaisesRegex(ValueError, "already attempted"):
+                upgrade.apply_staged(self.args)
+            self.assertEqual(command.call_count, 2)
+
+    def test_apply_refuses_changed_source_or_stage_without_an_attempt(self):
+        plan = self.prepare_apply_fixture()
+        changed = dict(plan, sourceCheckpoint={"api": {"restartCount": 1}})
+        with patch.object(upgrade, "review", return_value=(changed, SOURCE_ENV, self.override, ["docker"], {})), \
+             patch.object(upgrade.launcher, "run") as command:
+            with self.assertRaisesRegex(ValueError, "original services changed"):
+                upgrade.apply_staged(self.args)
+            command.assert_not_called()
+        (self.output / ".env").write_bytes(b"unexpected")
+        with patch.object(upgrade, "review", return_value=(plan, SOURCE_ENV, self.override, ["docker"], {})), \
+             patch.object(upgrade.launcher, "run") as command:
+            with self.assertRaisesRegex(ValueError, "staged files no longer match"):
+                upgrade.apply_staged(self.args)
+            command.assert_not_called()
+        self.assertFalse((self.output / upgrade.ATTEMPT).exists())
+
+    def test_failed_compose_apply_retains_attempt_without_success(self):
+        plan = self.prepare_apply_fixture()
+        with patch.object(upgrade, "review", return_value=(plan, SOURCE_ENV, self.override, ["docker"], {})), \
+             patch.object(upgrade.launcher, "run", side_effect=["", ValueError("synthetic apply failure")]), \
+             patch.object(upgrade.launcher, "wait_health") as health:
+            with self.assertRaisesRegex(ValueError, "synthetic apply failure"):
+                upgrade.apply_staged(self.args)
+            health.assert_not_called()
+        self.assertTrue((self.output / upgrade.ATTEMPT).is_file())
+        self.assertFalse((self.output / upgrade.RESULT).exists())
 
 
 if __name__ == "__main__":

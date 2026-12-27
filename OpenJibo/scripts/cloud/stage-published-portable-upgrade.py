@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the rehearsed portable upgrade from a quiesced preview and verified backup."""
+"""Stage or explicitly apply the rehearsed portable preview upgrade."""
 
 import argparse
 import hashlib
@@ -30,6 +30,9 @@ migration = load("verify-runtime-migration-upgrade.py")
 COMPOSE = "docker-compose.yml"
 OVERRIDE = "preview-launch.compose.yaml"
 LEGACY_FILE = "/app/api/App_Data/user-integrations.json"
+PLAN = "upgrade-plan.json"
+ATTEMPT = ".upgrade-apply-attempt.json"
+RESULT = "upgrade-result.json"
 
 
 def plain_directory(path):
@@ -108,16 +111,8 @@ def check_integration_state(docker, env, api):
     return "legacy-default-file-absent"
 
 
-def stage(args):
-    launcher.parameters(args.project, args.port)
-    source = launcher.checked_files(plain_directory(args.source), launched=True)
-    target = launcher.checked_files(plain_directory(args.candidate))
+def review(args, source, target, output):
     backup_dir = plain_directory(args.backup)
-    output = plain_directory(Path(args.output).parent) / Path(args.output).name
-    if any(output == path or path in output.parents for path in (source, target, backup_dir)):
-        raise ValueError("Choose a new staging directory beside the verified source, candidate and backup")
-    if output.exists() or output.is_symlink():
-        raise ValueError("Choose a new staging directory")
     old_version, old_image, new_version, new_image, override = validate_layout(source, target, args.port)
     settings, runtime = retained_inputs(source, backup_dir, args.expected_manifest_sha256)
 
@@ -167,13 +162,11 @@ def stage(args):
         with (source / name).open("rb") as stream:
             if stream.read(len(expected) + 1) != expected:
                 raise ValueError("Original files changed during staging")
-    launcher.checked_files(target)
-
     compose = docker + ["compose", "--project-directory", str(output), "--project-name", args.project,
                         "--env-file", str(output / ".env"), "-f", str(output / COMPOSE),
                         "-f", str(output / OVERRIDE), "--profile", "self-hosted"]
     plan = {
-        "schema": "openjibo.portable-preview-upgrade-stage.v1",
+        "schema": "openjibo.portable-preview-upgrade-stage.v2",
         "sourceVersion": old_version, "sourceImage": old_image, "sourceImageId": old_id,
         "candidateVersion": new_version, "candidateImage": new_image, "candidateImageId": new_id,
         "postgresImageId": postgres["imageId"], "postgresImageReference": postgres["imageReference"],
@@ -184,8 +177,28 @@ def stage(args):
             "api": backup.named_volume(containers["api"], "/data"),
             "postgres": backup.named_volume(containers["postgres"], "/var/lib/postgresql/data"),
         },
+        "sourceCheckpoint": {
+            name: {"containerId": item["Id"], "restartCount": item["RestartCount"],
+                   "startedAt": item["State"].get("StartedAt"), "finishedAt": item["State"].get("FinishedAt")}
+            for name, item in containers.items()
+        },
         "servicesStarted": False,
     }
+    return plan, settings, override, docker, env
+
+
+def stage(args):
+    launcher.parameters(args.project, args.port)
+    source = launcher.checked_files(plain_directory(args.source), launched=True)
+    target = launcher.checked_files(plain_directory(args.candidate))
+    backup_dir = plain_directory(args.backup)
+    output = plain_directory(Path(args.output).parent) / Path(args.output).name
+    if any(output == path or path in output.parents for path in (source, target, backup_dir)):
+        raise ValueError("Choose a new staging directory beside the verified source, candidate and backup")
+    if output.exists() or output.is_symlink():
+        raise ValueError("Choose a new staging directory")
+    plan, settings, override, _, env = review(args, source, target, output)
+    launcher.checked_files(target)
     # The plan is written last. Its presence is the marker for a complete stage.
     output.mkdir(mode=0o700)
     shutil.copytree(target, output, dirs_exist_ok=True)
@@ -195,30 +208,98 @@ def stage(args):
         stream.write(settings)
     with (output / OVERRIDE).open("xb") as stream:
         stream.write(override)
-    launcher.run(compose + ["config", "--quiet"], env)
-    with (output / "upgrade-plan.json").open("x", encoding="utf-8") as stream:
+    launcher.run(plan["composeCommand"] + ["config", "--quiet"], env)
+    with (output / PLAN).open("x", encoding="utf-8") as stream:
         json.dump(plan, stream, indent=2)
-    return {"staged": True, "servicesStarted": False, "sourceVersion": old_version,
-            "candidateVersion": new_version, "historicalMigrationCount": comparison["preservedCount"],
-            "addedMigrations": comparison["added"], "integrationFileStatus": integration_status}
+    return {"staged": True, "servicesStarted": False,
+            **{key: plan[key] for key in ("sourceVersion", "candidateVersion", "historicalMigrationCount",
+                                          "addedMigrations", "integrationFileStatus")}}
+
+
+def verify_applied(plan, output, docker, env):
+    containers = launcher.preview_containers(docker, env, output, plan["project"], plan["candidateImage"])
+    if set(containers) != {"api", "migrate", "postgres"}:
+        raise ValueError("Expected the three upgraded preview services")
+    api, migrate, postgres = (containers[name] for name in ("api", "migrate", "postgres"))
+    if (not api.running or not postgres.running or postgres.health != "healthy"
+            or migrate.running or migrate.status != "exited" or migrate.exit_code != 0
+            or api.api_bindings != [{"HostIp": "127.0.0.1", "HostPort": str(plan["port"])}]):
+        raise ValueError("Upgraded services did not reach the expected healthy loopback state")
+    for service, expected_image, volume_path in (
+        ("api", plan["candidateImageId"], "/data"),
+        ("migrate", plan["candidateImageId"], "/data"),
+        ("postgres", plan["postgresImageId"], "/var/lib/postgresql/data"),
+    ):
+        item = backup.inspect_container(docker, containers[service].id)
+        expected_volume = plan["volumes"]["api" if service == "migrate" else service]
+        if item["Image"] != expected_image or backup.named_volume(item, volume_path) != expected_volume:
+            raise ValueError("The upgraded image or mounted volume differs from the reviewed plan")
+
+
+def apply_staged(args):
+    launcher.parameters(args.project, args.port)
+    source = launcher.checked_files(plain_directory(args.source), launched=True)
+    output = plain_directory(args.output)
+    if (output / ATTEMPT).exists() or (output / ATTEMPT).is_symlink():
+        raise ValueError("An apply was already attempted. Inspect its outcome before making further changes")
+    launcher.checked_files(output, additional_files=(".env", OVERRIDE, PLAN))
+    with (output / PLAN).open("rb") as stream:
+        raw = stream.read(16385)
+    if len(raw) > 16384:
+        raise ValueError("The staged plan exceeds the review limit")
+    recorded = json.loads(raw, object_pairs_hook=backup.unique_object)
+    lock = source.parent / f".{args.project}.portable-upgrade.lock"
+    with lock.open("x", encoding="utf-8") as stream:
+        stream.write("Portable preview upgrade in progress.\n")
+    try:
+        plan, settings, override, docker, env = review(args, source, output, output)
+        if recorded != plan:
+            raise ValueError("The staged plan or original services changed. Prepare a new stage before applying")
+        for name, expected in ((".env", settings), (OVERRIDE, override), (PLAN, raw)):
+            with (output / name).open("rb") as stream:
+                if stream.read(len(expected) + 1) != expected:
+                    raise ValueError("The staged files no longer match the verified plan")
+        launcher.checked_files(output, additional_files=(".env", OVERRIDE, PLAN))
+        compose = plan["composeCommand"]
+        launcher.run(compose + ["config", "--quiet"], env)
+        with (output / ATTEMPT).open("x", encoding="utf-8") as stream:
+            json.dump({"planSha256": hashlib.sha256(raw).hexdigest(), "project": args.project}, stream)
+        launcher.run(compose + ["up", "-d", "--no-build", "--pull", "never", "postgres", "migrate", "api"],
+                     env, timeout=900)
+        launcher.wait_health(args.port)
+        verify_applied(plan, output, docker, env)
+        result = {"applied": True, "healthPassed": True, "originalVolumesVerified": True,
+                  "sourceVersion": plan["sourceVersion"], "candidateVersion": plan["candidateVersion"],
+                  "candidateImage": plan["candidateImage"], "backupManifestSha256": plan["backupManifestSha256"]}
+        with (output / RESULT).open("x", encoding="utf-8") as stream:
+            json.dump(result, stream, indent=2)
+        return result
+    finally:
+        lock.unlink()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for item in ("source", "candidate", "backup", "output"):
+    for item in ("source", "backup", "output"):
         parser.add_argument("--" + item, type=Path, required=True)
+    parser.add_argument("--candidate", type=Path, help="Freshly prepared signed candidate for staging")
+    parser.add_argument("--apply", action="store_true", help="Apply an existing stage after rechecking it")
     parser.add_argument("--expected-manifest-sha256", required=True)
     parser.add_argument("--project", required=True)
     parser.add_argument("--port", required=True, type=int)
     parser.add_argument("--sudo-docker", action="store_true")
     args = parser.parse_args()
+    if args.apply == bool(args.candidate):
+        parser.error("Supply --candidate to stage or --apply to use the existing stage")
     try:
-        print(json.dumps(stage(args), sort_keys=True))
+        result = apply_staged(args) if args.apply else stage(args)
+        print(json.dumps(result, sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError,
             tarfile.TarError, backup.BackupError) as error:
         detail = (str(error) if type(error) in (ValueError, launcher.LaunchCheckError, backup.BackupError)
                   else "Check the original preview, backup, and Docker engine")
-        parser.exit(1, f"Upgrade staging stopped. {detail}\n")
+        operation = "apply" if args.apply else "staging"
+        parser.exit(1, f"Upgrade {operation} stopped. {detail}\n")
 
 
 if __name__ == "__main__":

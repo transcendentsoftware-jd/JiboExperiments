@@ -82,6 +82,36 @@ separate volumes. The local `windows-portable-upgrade-stage-recovery.zip`
 contains the redacted result and fixture verifier. Its SHA-256 is
 `5c71f4711e098de3b3c84371897d143d9fc40fac29a2790f6ea7c202fc96b029`.
 
+### Apply the reviewed portable stage
+
+Keep the original project quiesced after staging. Use the same paths, project,
+port and backup checksum from the staging command. Recreate the stage with the
+current tool if it was prepared before the apply command was available.
+
+```powershell
+py -3 -I -B scripts/cloud/stage-published-portable-upgrade.py `
+  --source "$originalDir" --backup "$backupDir" `
+  --expected-manifest-sha256 "$manifestSha256" --project "$project" `
+  --port "$port" --output "$stageDir" --apply
+```
+
+On Linux, use `python3 -I -B` and the same Docker access options used for
+staging. The command rechecks the source containers, backup, staged files and
+cached image identities before replacing services in the original Compose
+project. Successful apply writes `upgrade-result.json` after verifying the
+migrator exit, loopback health, image identities and original volume mounts.
+Use the checks below to verify retained data and speech before switching traffic.
+
+The apply attempt marker prevents a repeat from the same stage. If a failure
+occurs after it is written, keep the stage and backup, inspect the project,
+and use the [separate-installation recovery procedure](#recover-under-the-old-version-in-a-separate-project)
+when restore is needed.
+
+The Windows rehearsal verified explicit apply, replay refusal and recovery
+from the original backup. The local `windows-portable-upgrade-apply-recovery.zip`
+has the redacted result and fixture driver. Its SHA-256 is
+`81e96df03a80899eef6e8d5a6e91d4c9db65a9639a15b541615383793651b49f`.
+
 ### Prepare other reviewed configurations manually
 
 Copy the retained private environment into the new directory, preserving every
