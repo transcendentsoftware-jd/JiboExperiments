@@ -435,7 +435,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: Jibo-Revival-Group/JiboAutoMod
-          ref: e0053aa8977bb27001f38045be47ce37749a8e01
+          ref: cf46e233cb97d003ddaac33440960a366361b45a
           path: .automod-compat
           persist-credentials: false
 
