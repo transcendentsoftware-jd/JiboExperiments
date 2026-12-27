@@ -1,4 +1,5 @@
 """Offline contract checks for the neutral static-site payload."""
+import hashlib
 from html.parser import HTMLParser
 from pathlib import Path
 import importlib.util
@@ -10,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+import zipfile
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "OpenJibo.Site"
@@ -329,6 +331,41 @@ const script = JSON.parse(process.argv[1]);
                 result = subprocess.run([bash, '-n'], input=command, text=True,
                                         capture_output=True, timeout=15)
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_standalone_tools_download_pins_one_reviewed_zip(self):
+        page = Page()
+        page.feed((ROOT / "downloads.html").read_text(encoding="utf-8"))
+        release = "https://github.com/transcendentsoftware-jd/JiboExperiments/releases"
+        self.assertIn(f"{release}/download/preview-tools-0ccd7bced00a/openjibo-preview-tools-0ccd7bced00a.zip",
+                      page.links)
+        self.assertIn(f"{release}/tag/preview-tools-0ccd7bced00a", page.links)
+        for name in ("standalone-unpack-command", "windows-standalone-unpack-command"):
+            command = page.commands[name]
+            self.assertIn("openjibo-preview-tools-0ccd7bced00a.zip", command)
+            self.assertIn("d2b520e54d97d7c03279b7d554cf28c004f4bcdc9ef2e58cf75df13291b1572a", command)
+            self.assertNotIn("git clone", command)
+
+    def test_standalone_linux_command_verifies_bytes_before_unpacking(self):
+        bash = shutil.which("bash")
+        if not bash or os.name == "nt" or not shutil.which("python3"):
+            self.skipTest("Linux Bash and python3 are required for the extracted-tools test")
+        page = Page()
+        page.feed((ROOT / "downloads.html").read_text(encoding="utf-8"))
+        command = page.commands["standalone-unpack-command"]
+        expected = "d2b520e54d97d7c03279b7d554cf28c004f4bcdc9ef2e58cf75df13291b1572a"
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            archive = directory / "openjibo-preview-tools-0ccd7bced00a.zip"
+            with zipfile.ZipFile(archive, "w") as fixture:
+                fixture.writestr("README.md", "Synthetic preview tools fixture")
+            refusal = subprocess.run([bash, "-c", command], cwd=directory, capture_output=True, timeout=15)
+            self.assertNotEqual(refusal.returncode, 0)
+            self.assertEqual(list(directory.iterdir()), [archive])
+            fixture_hash = hashlib.sha256(archive.read_bytes()).hexdigest()
+            accepted = subprocess.run([bash, "-c", command.replace(expected, fixture_hash)],
+                                      cwd=directory, capture_output=True, timeout=15)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertEqual(len(list(directory.glob("openjibo-preview-tools.*/README.md"))), 1)
 
     def test_copied_linux_check_gates_platform_tools_and_daemon_access(self):
         git_bash = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'Git/bin/bash.exe'
