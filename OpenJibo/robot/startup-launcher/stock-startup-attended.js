@@ -94,21 +94,35 @@ function start(config) {
     requireMatch(Buffer.byteLength(address) <= 107, 'Study socket path is too long.');
     var busy = true;
     var published = false;
+    var startupReceipt;
     var startup = Promise.resolve().then(function () {
         if (status(config).phase !== 'baseline') return runner.rollback(config);
-    }).then(function () { busy = false; }, function () { busy = false; });
+    }).then(function (result) {
+        if (result && result.state === 'baseline-restored') startupReceipt = result.rollbackEvidence;
+        busy = false;
+    }, function () { busy = false; });
 
     function dispatch(command, emit) {
         if (command === 'status') return status(config);
         if (command === 'launch-proof') return status(config, true);
         if (busy) throw new Error('A study operation is already running.');
-        if (command === 'rollback' && status(config).phase === 'baseline') return { state: 'baseline' };
+        if (command === 'rollback') {
+            var journal = status(config);
+            if (journal.phase === 'baseline') {
+                if (startupReceipt && startupReceipt.sequence === journal.sequenceFloor &&
+                    startupReceipt.recoveryBootId === boot()) {
+                    return { state: 'baseline-restored', journal: journal, rollbackEvidence: startupReceipt };
+                }
+                return { state: 'baseline' };
+            }
+        }
         var input;
         if (command === 'run') {
             var before = status(config);
             requireMatch(before.phase === 'baseline' && before.sequenceFloor === review.expectedFloor,
                 'Study baseline or sequence floor differs from the approved starting state.');
             input = packet(config);
+            startupReceipt = undefined;
         } else {
             requireMatch(command === 'rollback', 'Unknown study command.');
         }

@@ -94,7 +94,7 @@ test('the local operator entry verifies the packet, serializes commands, and inv
             converted: true, publicKey: parsed.publicKey, publicKeySha256: sha(parsed.publicKey),
             baselineHashes: parsed.baselineHashes },
         attended: { controlDirectory: join(dir, 'control'), packetDirectory: join(dir, 'packet'),
-            expectedFloor: 0, observationMs: 8, approvalSha256: sha(source.metadata) },
+            expectedFloor: 1, observationMs: 8, approvalSha256: sha(source.metadata) },
     };
     const approval = join(dir, 'packet', 'approval.json');
     const journal = join(dir, 'ota', 'ota-state.json');
@@ -131,6 +131,8 @@ test('the local operator entry verifies the packet, serializes commands, and inv
         rendererExitVerifiedBeforeCleanupTerminate: true,
         waitingScreenRecheckedAfterExitProof: true,
     };
+    const startupEvidence = { ...rollbackEvidence, sequence: 1, launchId: '2'.repeat(32),
+        launchBootId: '11111111-1111-4111-8111-111111111111', rendererExitVerifiedBeforeCleanupTerminate: false };
     waitingHook.awaitInitialWaiting = async () => () => true;
     waitingRecovery.open = options => {
         assert.equal(options, config);
@@ -149,15 +151,18 @@ test('the local operator entry verifies the packet, serializes commands, and inv
         assert.equal(options, config);
         calls.push('rollback');
         change({ floor: JSON.parse(readFileSync(journal, 'utf8')).floor });
-        return { state: 'baseline-restored' };
+        return { state: 'baseline-restored', rollbackEvidence: startupEvidence };
     };
 
-    change({ phase: 'rollback', floor: 0, launch: { fixture: true } });
+    change({ phase: 'rollback', floor: 1, launch: { fixture: true } });
     const server = await attended.start(config);
     t.after(async () => new Promise(resolve => server.close(resolve)));
     const cli = fileURLToPath(new URL('../../robot/startup-launcher/stock-startup-attended.js', import.meta.url));
     const command = async name => (await promisify(execFile)(process.execPath, [cli, config.attended.controlDirectory, name])).stdout;
-    assert.match(await command('status'), /"phase":"baseline","sequenceFloor":0/);
+    assert.match(await command('status'), /"phase":"baseline","sequenceFloor":1/);
+    assert.deepEqual(JSON.parse(await command('rollback')).result, {
+        state: 'baseline-restored', journal: { phase: 'baseline', sequenceFloor: 1 }, rollbackEvidence: startupEvidence,
+    });
     await assert.rejects(command('launch-proof'), error => /No confirmed Startup launch/.test(error.stdout));
     write(approval, Buffer.concat([source.metadata, Buffer.from(' ')]));
     await assert.rejects(command('run'), error => /approval pin does not match/.test(error.stdout));
@@ -192,6 +197,7 @@ test('the local operator entry verifies the packet, serializes commands, and inv
     assert.equal(completed.state, 'baseline-restored');
     assert.deepEqual(completed.rollbackEvidence, rollbackEvidence);
     assert.equal(completed.directory, undefined);
+    assert.deepEqual(JSON.parse(await command('rollback')).result, { state: 'baseline' });
     const receipt = join(dir, 'receipt.jsonl');
     write(receipt, transcript);
     const preCrashReceipt = join(dir, 'pre-crash.json');
