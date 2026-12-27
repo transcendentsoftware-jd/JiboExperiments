@@ -90,6 +90,19 @@ def check_new_project(command, project, names):
         raise ValueError("A recovery container name is already in use")
 
 
+def verify_recovery_configuration(command, stack, runtime):
+    rendered = json.loads(command(*stack, "config", "--format", "json"),
+                          object_pairs_hook=backup.unique_object)
+    for service in ("api", "migrate", "postgres"):
+        original = runtime["containers"][service]
+        planned = rendered["services"][service]
+        observed = backup.environment({"Config": {"Env": original["environment"]}})
+        if (planned["image"] != original["imageReference"]
+                or any(not isinstance(value, str) or observed.get(key) != value
+                       for key, value in planned["environment"].items())):
+            raise ValueError(f"Recovery Compose settings differ from the backed-up {service} container")
+
+
 def restore_member(command, directory, name, records, *operation):
     path = directory / name
     backup.regular(path)
@@ -175,7 +188,7 @@ def restore(args):
                 raise ValueError("The recovery volume belongs to another project")
         return items
 
-    command(*stack, "config", "--quiet")
+    verify_recovery_configuration(command, stack, runtime)
     with (output / ".restore-attempt.json").open("x", encoding="utf-8") as stream:
         json.dump({"project": args.project, "backupManifestSha256": args.expected_manifest_sha256}, stream)
     try:

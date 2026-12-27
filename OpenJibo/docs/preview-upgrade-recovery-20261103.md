@@ -185,8 +185,12 @@ py -3 -I -B scripts/cloud/restore-published-portable-preview.py `
 ```
 
 On Linux x86-64, use `python3 -I -B` and, if required for the local engine,
-`--sudo-docker`. Recovery checks the separate volume identities before writing
-either database. It restores both dumps into empty databases, restores the
+`--sudo-docker`. Before creating resources, recovery compares Docker Compose's
+effective settings with the captured environment of the original containers.
+If the saved configuration would change those settings, use the retained
+runtime record privately to investigate the drift before attempting recovery.
+Recovery checks the separate volume identities before writing either database.
+It restores both dumps into empty databases, restores the
 API data in a network-disabled container, and verifies health on the specified
 loopback port. A successful run writes `restore-result.json` in the recovery
 directory. Verify restored data and sockets in that project before switching

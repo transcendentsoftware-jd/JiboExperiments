@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import io
+import json
 from pathlib import Path
 import tarfile
 import tempfile
@@ -88,6 +89,28 @@ class PortableRestoreTests(unittest.TestCase):
                           return_value={"integrationCoverage": {"separateRetentionReviewRequired": True}}):
             with self.assertRaisesRegex(ValueError, "manual recovery"):
                 restore.checked_backup(self.root, "unused", self.root, 19999, "unused")
+
+    def test_rendered_recovery_must_match_the_captured_services(self):
+        services = ("api", "migrate", "postgres")
+        runtime = {"containers": {name: {"imageReference": name,
+                    "environment": ["PASSWORD=original", "EMPTY=", "PATH=/bin"]} for name in services}}
+        config = {"services": {name: {"image": name, "environment": {"PASSWORD": "original", "EMPTY": ""}}
+                               for name in services}}
+        command = Mock(side_effect=lambda *args: json.dumps(config).encode())
+        restore.verify_recovery_configuration(command, ("compose",), runtime)
+        command.assert_called_once_with("compose", "config", "--format", "json")
+
+        for service in services:
+            with self.subTest(service=service):
+                settings = config["services"][service]["environment"]
+                settings["PASSWORD"] = "changed"
+                with self.assertRaisesRegex(ValueError, f"backed-up {service} container") as error:
+                    restore.verify_recovery_configuration(command, ("compose",), runtime)
+                self.assertNotIn("changed", str(error.exception))
+                settings["PASSWORD"] = "original"
+        config["services"]["api"]["environment"]["EMPTY"] = None
+        with self.assertRaisesRegex(ValueError, "backed-up api container"):
+            restore.verify_recovery_configuration(command, ("compose",), runtime)
 
 
 if __name__ == "__main__":
