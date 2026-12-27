@@ -12,7 +12,7 @@ import unittest
 
 SOURCE = Path(__file__).resolve().parents[1]
 IMAGE = "registry.example/openjibo/runtime@sha256:" + "a" * 64
-CONFIG = ["compose", "config", "--quiet"]
+CONFIG = ["compose", "--profile", "self-hosted", "config", "--quiet"]
 BUILD = ["compose", "build", "api"]
 INSPECT = ["image", "inspect", "openjibo-cloud:self-hosted"]
 UP = ["compose", "up", "-d", "--no-build"]
@@ -37,7 +37,8 @@ class SourceStackLauncherTests(unittest.TestCase):
             "import json, os, sys\n"
             "with open('docker-calls.jsonl', 'a', encoding='utf-8') as log:\n"
             "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-            "sys.exit(1 if sys.argv[1:3] == os.environ.get('COMPOSE_TEST_FAIL', '').split() else 0)\n",
+            "failure = os.environ.get('COMPOSE_TEST_FAIL', '').split()\n"
+            "sys.exit(1 if failure and sys.argv[1 : 1 + len(failure)] == failure else 0)\n",
             encoding="utf-8",
         )
         (self.root / "docker.cmd").write_text(
@@ -53,7 +54,7 @@ class SourceStackLauncherTests(unittest.TestCase):
             ("source", [migrate], "", [CONFIG, BUILD, UP + ["postgres", "migrate", "api"]]),
             ("repeat", [skip], "", [CONFIG, INSPECT, UP + ["postgres", "api"]]),
             ("missing image", [skip], "image inspect", [CONFIG, INSPECT]),
-            ("invalid config", [], "compose config", [CONFIG]),
+            ("invalid config", [], "compose --profile self-hosted config", [CONFIG]),
             ("build failure", [], "compose build", [CONFIG, BUILD]),
             ("digest", [image, IMAGE], "", [CONFIG, UP + ["--pull", "missing", "postgres", "api"]]),
         ]

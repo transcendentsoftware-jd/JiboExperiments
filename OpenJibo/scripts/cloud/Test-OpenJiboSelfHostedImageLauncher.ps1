@@ -21,7 +21,7 @@ try {
             throw 'Docker was called outside the fixture checkout.'
         }
         Add-Content -LiteralPath $env:TEST_LOG -Value ('docker:{0}:{1}' -f $env:OPENJIBO_RUNTIME_IMAGE, ($args -join ' '))
-        if (($args -join ' ') -eq 'compose config --quiet') {
+        if (($args -join ' ') -eq 'compose --profile self-hosted config --quiet') {
             if ($env:FAKE_DOCKER_FAIL_CONFIG) {
                 Write-Output 'resolved-compose-secret'
                 $global:LASTEXITCODE = 41
@@ -36,7 +36,7 @@ try {
 
     $env:OPENJIBO_RUNTIME_IMAGE = 'example.invalid/poison:latest'
     & $launcher -Image $digest -RunMigration
-    if ((Get-Content -LiteralPath $env:TEST_LOG -Raw) -notmatch [regex]::Escape("docker:$digest`:compose config --quiet")) {
+    if ((Get-Content -LiteralPath $env:TEST_LOG -Raw) -notmatch [regex]::Escape("docker:$digest`:compose --profile self-hosted config --quiet")) {
         throw 'Pinned image was not used for the Compose config preflight.'
     }
     if ((Get-Content -LiteralPath $env:TEST_LOG -Raw) -notmatch [regex]::Escape("docker:$digest`:compose up -d --no-build --pull missing postgres migrate api")) {
@@ -61,7 +61,7 @@ try {
         throw 'Compose config failure did not report failure and restore caller image/location.'
     }
     if ($configFailureLog.Count -ne 1 -or
-        $configFailureLog[0] -ne "docker:$digest`:compose config --quiet" -or
+        $configFailureLog[0] -ne "docker:$digest`:compose --profile self-hosted config --quiet" -or
         ($configFailureLog -join "`n") -match 'compose up' -or
         ($capturedOutput -join "`n") -match 'resolved-compose-secret') {
         throw 'Compose config failure reached up or exposed resolved config output.'
@@ -78,7 +78,7 @@ try {
         throw 'Docker up failure did not report failure and restore caller image/location.'
     }
     if ($upFailureLog.Count -ne 2 -or
-        $upFailureLog[0] -ne "docker:$digest`:compose config --quiet" -or
+        $upFailureLog[0] -ne "docker:$digest`:compose --profile self-hosted config --quiet" -or
         $upFailureLog[1] -ne "docker:$digest`:compose up -d --no-build --pull missing postgres api") {
         throw 'Up failure did not follow a successful preflight with the same pinned image.'
     }
@@ -86,7 +86,7 @@ try {
     Clear-Content -LiteralPath $env:TEST_LOG
     & $launcher
     $sourceCalls = @(Get-Content -LiteralPath $env:TEST_LOG)
-    if ($sourceCalls -cnotcontains 'docker:openjibo-cloud:self-hosted:compose config --quiet' -or
+    if ($sourceCalls -cnotcontains 'docker:openjibo-cloud:self-hosted:compose --profile self-hosted config --quiet' -or
         @($sourceCalls -ceq 'docker:openjibo-cloud:self-hosted:compose build api').Count -ne 1 -or
         $sourceCalls -cnotcontains 'docker:openjibo-cloud:self-hosted:compose up -d --no-build postgres api') {
         throw 'Source launch did not override the inherited image.'
@@ -95,7 +95,7 @@ try {
     Clear-Content -LiteralPath $env:TEST_LOG
     & $launcher -SkipBuild
     $skipCalls = @(Get-Content -LiteralPath $env:TEST_LOG)
-    if ($skipCalls -cnotcontains 'docker:openjibo-cloud:self-hosted:compose config --quiet' -or
+    if ($skipCalls -cnotcontains 'docker:openjibo-cloud:self-hosted:compose --profile self-hosted config --quiet' -or
         $skipCalls -cnotcontains 'docker:openjibo-cloud:self-hosted:image inspect openjibo-cloud:self-hosted' -or
         $skipCalls -cnotcontains 'docker:openjibo-cloud:self-hosted:compose up -d --no-build postgres api') {
         throw 'SkipBuild source launch did not override the inherited image.'

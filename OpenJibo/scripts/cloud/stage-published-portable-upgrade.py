@@ -208,7 +208,7 @@ def stage(args):
         stream.write(settings)
     with (output / OVERRIDE).open("xb") as stream:
         stream.write(override)
-    launcher.run(plan["composeCommand"] + ["config", "--quiet"], env)
+    launcher.run(plan["composeCommand"] + ["--profile", "self-hosted", "config", "--quiet"], env)
     with (output / PLAN).open("x", encoding="utf-8") as stream:
         json.dump(plan, stream, indent=2)
     return {"staged": True, "servicesStarted": False,
@@ -261,7 +261,7 @@ def apply_staged(args):
                     raise ValueError("The staged files no longer match the verified plan")
         launcher.checked_files(output, additional_files=(".env", OVERRIDE, PLAN))
         compose = plan["composeCommand"]
-        launcher.run(compose + ["config", "--quiet"], env)
+        launcher.run(compose + ["--profile", "self-hosted", "config", "--quiet"], env)
         with (output / ATTEMPT).open("x", encoding="utf-8") as stream:
             json.dump({"planSha256": hashlib.sha256(raw).hexdigest(), "project": args.project}, stream)
         launcher.run(compose + ["up", "-d", "--no-build", "--pull", "never", "postgres", "migrate", "api"],

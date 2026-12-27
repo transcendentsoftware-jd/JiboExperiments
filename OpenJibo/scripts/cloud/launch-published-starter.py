@@ -323,7 +323,7 @@ def start(directory, project, port, docker, env, avx2_local_daemon=False, avx2_d
     compose = pinned_docker + ["compose", "--project-directory", str(directory),
                         "--env-file", str(directory / ".env"), "-p", project,
                         "-f", str(directory / "docker-compose.yml"), "-f", str(override)]
-    run(compose + ["config", "--quiet"], env)
+    run(compose + ["--profile", "self-hosted", "config", "--quiet"], env)
     run(compose + ["up", "-d", "--no-build", "postgres", "migrate", "api"], env, timeout=900)
     wait_health(port)
     return dict(report, docker_started=True, health_passed=True,

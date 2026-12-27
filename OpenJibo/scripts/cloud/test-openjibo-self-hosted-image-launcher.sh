@@ -22,7 +22,7 @@ cat > "$fixture/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 printf 'docker:%s:%s\n' "$OPENJIBO_RUNTIME_IMAGE" "$*" >> "$TEST_LOG"
 printf '%s\n' "$PWD" >> "$TEST_CWD_LOG"
-if [[ "$*" == 'compose config --quiet' ]]; then
+if [[ "$*" == 'compose --profile self-hosted config --quiet' ]]; then
   if [[ "${FAIL_CONFIG:-}" == true ]]; then
     printf 'resolved-compose-secret\n' >&2
     exit 41
@@ -42,19 +42,19 @@ digest="registry.example/openjibo/cloud@sha256:$(printf 'a%.0s' {1..64})"
 expected_repo="$fixture/repo"
 
 OPENJIBO_RUNTIME_IMAGE='example.invalid/poison:latest' bash "$launcher" --image "$digest" --run-migration
-grep -Fx "docker:$digest:compose config --quiet" "$TEST_LOG" >/dev/null
+grep -Fx "docker:$digest:compose --profile self-hosted config --quiet" "$TEST_LOG" >/dev/null
 grep -Fx "docker:$digest:compose up -d --no-build --pull missing postgres migrate api" "$TEST_LOG" >/dev/null
 [[ "$(sed -n '1p' "$TEST_CWD_LOG")" == "$expected_repo" && "$(sed -n '2p' "$TEST_CWD_LOG")" == "$expected_repo" ]]
 
 : > "$TEST_LOG"
 OPENJIBO_RUNTIME_IMAGE='example.invalid/poison:latest' bash "$launcher"
-grep -Fx 'docker:openjibo-cloud:self-hosted:compose config --quiet' "$TEST_LOG" >/dev/null
+grep -Fx 'docker:openjibo-cloud:self-hosted:compose --profile self-hosted config --quiet' "$TEST_LOG" >/dev/null
 [[ "$(grep -Fxc 'docker:openjibo-cloud:self-hosted:compose build api' "$TEST_LOG")" == 1 ]]
 grep -Fx 'docker:openjibo-cloud:self-hosted:compose up -d --no-build postgres api' "$TEST_LOG" >/dev/null
 
 : > "$TEST_LOG"
 OPENJIBO_RUNTIME_IMAGE='example.invalid/poison:latest' bash "$launcher" --skip-build
-grep -Fx 'docker:openjibo-cloud:self-hosted:compose config --quiet' "$TEST_LOG" >/dev/null
+grep -Fx 'docker:openjibo-cloud:self-hosted:compose --profile self-hosted config --quiet' "$TEST_LOG" >/dev/null
 grep -Fx 'docker:openjibo-cloud:self-hosted:image inspect openjibo-cloud:self-hosted' "$TEST_LOG" >/dev/null
 grep -Fx 'docker:openjibo-cloud:self-hosted:compose up -d --no-build postgres api' "$TEST_LOG" >/dev/null
 
@@ -64,7 +64,7 @@ if output="$(FAIL_CONFIG=true OPENJIBO_RUNTIME_IMAGE='example.invalid/poison:lat
   echo 'Compose config failure was accepted.' >&2
   exit 1
 fi
-grep -Fx 'docker:registry.example/openjibo/cloud@sha256:'"$(printf 'a%.0s' {1..64})"':compose config --quiet' "$TEST_LOG" >/dev/null
+grep -Fx 'docker:registry.example/openjibo/cloud@sha256:'"$(printf 'a%.0s' {1..64})"':compose --profile self-hosted config --quiet' "$TEST_LOG" >/dev/null
 if grep -F 'compose up' "$TEST_LOG" >/dev/null || grep -F 'resolved-compose-secret' <<< "$output" >/dev/null; then
   echo 'Compose config failure reached up or exposed resolved config output.' >&2
   exit 1
@@ -77,7 +77,7 @@ if FAIL_UP=true OPENJIBO_RUNTIME_IMAGE='example.invalid/poison:latest' bash "$la
   echo 'Docker up failure was accepted.' >&2
   exit 1
 fi
-grep -Fx "docker:$digest:compose config --quiet" "$TEST_LOG" >/dev/null
+grep -Fx "docker:$digest:compose --profile self-hosted config --quiet" "$TEST_LOG" >/dev/null
 grep -Fx "docker:$digest:compose up -d --no-build --pull missing postgres api" "$TEST_LOG" >/dev/null
 
 bad_images=(

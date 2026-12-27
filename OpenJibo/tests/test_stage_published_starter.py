@@ -139,7 +139,7 @@ class PortableUpgradeStagingTests(unittest.TestCase):
             self.assertTrue(receipt["originalVolumesVerified"])
             self.assertEqual(json.loads((self.output / upgrade.RESULT).read_text()), receipt)
             self.assertEqual(command.call_count, 2)
-            self.assertEqual(command.call_args_list[0].args[0], ["docker", "compose", "config", "--quiet"])
+            self.assertEqual(command.call_args_list[0].args[0], ["docker", "compose", "--profile", "self-hosted", "config", "--quiet"])
             self.assertEqual(command.call_args_list[1].args[0], ["docker", "compose", "up", "-d", "--no-build",
                                                                "--pull", "never", "postgres", "migrate", "api"])
             health.assert_called_once_with(8099)

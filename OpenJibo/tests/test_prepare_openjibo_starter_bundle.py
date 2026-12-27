@@ -159,15 +159,24 @@ class StarterBundleTests(unittest.TestCase):
             destination.write_bytes(data)
         env = {key: value for key, value in os.environ.items()
                if not key.startswith("COMPOSE_") and not key.startswith("OPENJIBO_")}
+        config = ["docker", "compose", "--profile", "self-hosted", "config", "--quiet"]
         compose_env = extracted / ".env"
         compose_env.write_text("OPENJIBO_POSTGRES_PASSWORD=strong-test-only-password\n")
-        result = subprocess.run(["docker", "compose", "config", "--quiet"], cwd=extracted, env=env,
+        result = subprocess.run(config, cwd=extracted, env=env,
                                 capture_output=True, text=True, timeout=30, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         compose_env.write_text("")
-        result = subprocess.run(["docker", "compose", "config", "--quiet"], cwd=extracted, env=env,
+        result = subprocess.run(config, cwd=extracted, env=env,
                                 capture_output=True, text=True, timeout=30, check=False)
         self.assertNotEqual(result.returncode, 0)
+
+        # Required service env files are checked only when their profile is enabled.
+        env["OPENJIBO_POSTGRES_PASSWORD"] = "strong-test-only-password"
+        compose_env.unlink()
+        result = subprocess.run(config, cwd=extracted, env=env,
+                                capture_output=True, text=True, timeout=30, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(".env", result.stderr)
 
 
 if __name__ == "__main__":

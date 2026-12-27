@@ -148,6 +148,7 @@ class LauncherTests(unittest.TestCase):
             result = launcher.start(self.target, "openjibo-windows-test", 19997, ["docker"], {})
         self.assertTrue(result["health_passed"])
         self.assertEqual(calls[0][0][0], "powershell.exe")
+        self.assertEqual(calls[1][0][-4:], ["--profile", "self-hosted", "config", "--quiet"])
         self.assertIn("127.0.0.1:19997:8080", (self.target / "preview-launch.compose.yaml").read_text())
         self.assertIn("--no-build", calls[-1][0])
         self.assertNotIn("OPENJIBO_POSTGRES_PASSWORD", calls[-1][1])
