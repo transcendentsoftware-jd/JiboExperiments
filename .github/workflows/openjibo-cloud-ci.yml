@@ -326,6 +326,30 @@ jobs:
           path: ${{ runner.temp }}/runtime-access-candidate
           if-no-files-found: error
 
+      - name: Build standalone preview tools candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/standalone-preview-tools"
+          mkdir -m 700 "$output"
+          archive="openjibo-preview-tools-${GITHUB_SHA:0:12}.zip"
+          python3 -I -B scripts/cloud/build-published-preview-tools.py \
+            --commit "$GITHUB_SHA" --output "$output/$archive" > "$output/build-receipt.json"
+          (
+            cd "$output"
+            sha256sum "$archive" > "$archive.sha256"
+            sha256sum --strict -c "$archive.sha256"
+          )
+
+      - name: Retain standalone preview tools candidate from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: StandalonePreviewTools-${{ github.sha }}
+          path: ${{ runner.temp }}/standalone-preview-tools
+          if-no-files-found: error
+          retention-days: 14
+
   smoke:
     runs-on: ubuntu-latest
     needs: test

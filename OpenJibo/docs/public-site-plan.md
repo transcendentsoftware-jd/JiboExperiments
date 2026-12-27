@@ -80,9 +80,11 @@ python3 -I -B scripts/cloud/build-published-preview-tools.py --commit "$(git rev
 
 The [standalone guide](standalone-preview-tools.md) covers the extracted tools.
 The package admits only the preview tooling and retains the original runtime
-attestation check. Publish an approved, versioned tools asset and its verified
-identity before switching the public downloads page from the source checkout
-path.
+attestation check. A successful build on `main` retains the ZIP, checksum,
+and source receipt for 14 days in the workflow artifact
+`StandalonePreviewTools-<full-commit-id>`. Use these files for release
+review. Before switching the public downloads page from the source checkout,
+publish the approved versioned tools asset and its verified identity.
 
 ## Earlier publication milestones
 
