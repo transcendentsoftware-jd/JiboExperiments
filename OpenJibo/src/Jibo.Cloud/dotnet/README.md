@@ -6,7 +6,7 @@
 
 This is the production-oriented path for restoring device connectivity and creating a foundation for future runtime, AI, and OTA work.
 
-Current spoken cloud version: `Cloud version 1.0.20.`
+Ask Jibo for the cloud version or check `/health` to identify the running build. The [development snapshot](../../../docs/development-plan.md#current-development-snapshot) lists the version on `main` and the published source milestone.
 
 Local startup:
 
@@ -19,7 +19,7 @@ Run that from the repo root. For the full local guide, including Node and Playgr
 
 Release hygiene reminder:
 
-- bump [OpenJiboCloudBuildInfo.cs](/C:/Projects/JiboExperiments/OpenJibo/src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Application/Services/OpenJiboCloudBuildInfo.cs) whenever we ship a meaningful hosted-cloud update
+- bump [OpenJiboCloudBuildInfo.cs](src/Jibo.Cloud.Application/Services/OpenJiboCloudBuildInfo.cs) whenever we ship a meaningful hosted-cloud update
 - keep the spoken version response and `/health` version field aligned from that single source of truth
 - the API startup log now prints the same version on boot, which is useful for confirming the running build during live robot tests
 

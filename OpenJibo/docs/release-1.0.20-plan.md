@@ -1,16 +1,16 @@
-# Release `1.0.20` Plan
+# Published `1.0.20` Source Milestone Plan
 
 ## Purpose
 
-This release carries `1.0.19` forward into a cleaner delivery phase.
+This plan records the scope and evidence for the `v1.0.20` source milestone, which followed `1.0.19`. See the [current development snapshot](development-plan.md#current-development-snapshot) for the version on `main`.
 
-The job for `1.0.20` is to tighten the update and backup story, prove the remaining regression gaps from the latest live runs, and keep the personality/presence ladder moving without letting the backlog blur together.
+The milestone focused on update and backup compatibility, regression evidence from robot runs, and personality and presence improvements.
 
 ## Snapshot
 
 - Kickoff date: `2026-06-10`
-- Cloud version source of truth: [OpenJiboCloudBuildInfo.cs](../src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Application/Services/OpenJiboCloudBuildInfo.cs)
-- Active release constant: `1.0.20`
+- Published source: [`v1.0.20`](https://github.com/transcendentsoftware-jd/JiboExperiments/tree/v1.0.20)
+- Cloud version at the tag: [`1.0.20` in OpenJiboCloudBuildInfo.cs](https://github.com/transcendentsoftware-jd/JiboExperiments/blob/v1.0.20/OpenJibo/src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Application/Services/OpenJiboCloudBuildInfo.cs)
 - Managed-service public surface: [cloud.openjibo.com](https://cloud.openjibo.com)
 - Repository boundary (`2026-08-18`): this release owns the neutral runtime, self-hosting, provider contracts, and shared reliability work; commercial billing, membership, support, and managed-service policy live in the separate OpenJiboCloud repository
 
