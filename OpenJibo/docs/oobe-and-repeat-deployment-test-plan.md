@@ -160,9 +160,10 @@ Retain the old and candidate image identities, backup manifest checksum, both
 migration ledger results, and the socket and recorded-speech results before
 declaring a version pair supported. Record the upgrade and the separate restore
 as distinct outcomes. Repeat for each supported CPU profile and candidate
-digest. The recorded Linux x64 audio results cover the portable and AVX2 local
-candidate image IDs in the guide. Qualification of a published candidate
-digest remains open.
+digest. The [Windows portable rehearsal](preview-upgrade-recovery-20261103.md#windows-portable-signed-upgrade-and-recovery)
+qualifies one pair of published portable digests on Docker Desktop. The Linux
+x64 audio results cover the portable and AVX2 local candidate images. Future
+published digests require their own checks.
 
 ### HOST-WIN-AVX2 · Windows Docker Desktop
 

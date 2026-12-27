@@ -194,6 +194,10 @@ URL path; the Linux tests separately exercised the header adapter. These are
 fixture observations, not a microphone, physical playback or performance SLA.
 No real calendar feed or external Home Assistant server was contacted.
 
+The [Windows portable upgrade rehearsal](preview-upgrade-recovery-20261103.md#windows-portable-signed-upgrade-and-recovery)
+also passed recovery from signed `runtime-preview-41757874916` to
+`runtime-preview-41768412801`. Keep the original backup when changing versions.
+
 ### AVX2 runtime compatibility rehearsal
 
 On Windows x86-64 with Docker Desktop 29.10.1 and a WSL2 Linux amd64 daemon,

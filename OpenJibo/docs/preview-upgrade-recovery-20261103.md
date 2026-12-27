@@ -7,9 +7,9 @@ used to regenerate keys over retained data.
 
 This procedure targets the standard isolated PostgreSQL/File-media Compose
 profile. Custom mounts, external databases, custom integration paths and live
-robot traffic require their own recovery plan. The commands below use native
-Linux paths. Windows fresh installation has separate acceptance; these commands
-do not establish Windows upgrade acceptance.
+robot traffic require their own recovery plan. The examples below use Linux
+paths and shell syntax. The [Windows acceptance record](#windows-portable-signed-upgrade-and-recovery)
+covers one exact pair of signed portable releases.
 
 ## Retain the old installation first
 
@@ -108,6 +108,53 @@ the source project's volumes for a recovery rehearsal. Stop test services when
 finished and retain keys, volumes, exports and verified recovery material.
 
 ## Acceptance record
+
+### Windows portable signed upgrade and recovery
+
+The tested pair was `runtime-preview-41757874916` to
+`runtime-preview-41768412801`, both portable, on Windows x86-64 with a local
+Docker Desktop Linux engine. The signed starter for each release verified before
+use. The Windows launcher initialized the original fixture. The upgrade reused
+its Compose project, named volumes, private environment and loopback binding.
+
+| Role | Runtime digest |
+| --- | --- |
+| Original and restored | `sha256:7a6b86f60204c18e97fe870c68f26cb94c52a9c143738b840b937d0fc5956758` |
+| Upgraded | `sha256:e624e4b665c671270ce9ce1f7368799c61c6111e2156fd9049fa9845c6a81d5a` |
+
+The stopped-image check matched all 18 historical SQL files. The upgraded
+migrator applied only `019_portal_ownership_epochs.state.sql`. The state ledger
+advanced from 17 to 18 entries and the memory ledger stayed at 3. The historical
+ledger checksums, synthetic ownership row and its timestamps,
+and the database and API-volume markers survived upgrade and API replacement.
+The two newly added ownership columns were null on the retained fixture row.
+
+The verified backup recovered the prior schema and ownership row under the
+original signed image on distinct volumes. A post-backup table added in the
+upgraded installation was absent in recovery. Recovery writes survived restart
+and left the upgraded installation's markers unchanged. An authenticated
+synthetic speech turn passed through local Whisper in each of the original,
+upgraded and recovered installations. The disposable projects were removed.
+
+This Windows result covers the exact portable image pair and standard Compose
+profile. It used no external integration credentials. AVX2 cross-version
+recovery, external integrations and physical robot acceptance remain separate.
+
+To repeat the migration check from `OpenJibo` on Windows, select the local Docker
+Desktop Linux context and cache both exact digests first:
+
+```powershell
+py -3 -I -B scripts/cloud/verify-runtime-migration-upgrade.py `
+  --baseline-release runtime-preview-41757874916 --cpu-profile portable `
+  --candidate ghcr.io/transcendent-software-llc/openjibo-runtime@sha256:e624e4b665c671270ce9ce1f7368799c61c6111e2156fd9049fa9845c6a81d5a
+```
+
+The check compares files in stopped inspections. Keep the verified backup
+and follow the separate-volume restore procedure if recovery is needed.
+
+The local `windows-portable-signed-upgrade-recovery.zip` contains the two
+redacted results and fixture source. Its SHA-256 is
+`66afa0b23e41f9218badc2a2a04db8bdef0fde0fcb92de8a25568738f752cc02`.
 
 ### Linux x64 audio candidate upgrade and recovery
 
