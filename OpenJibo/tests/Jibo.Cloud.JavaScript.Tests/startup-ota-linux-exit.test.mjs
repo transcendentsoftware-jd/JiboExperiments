@@ -80,6 +80,27 @@ test('owner preflight requires a private directory where the owner can bind a so
             assert.equal(report.ancestorSearchVerified, (mode & 0o100) !== 0 || process.getuid() === 0);
             assert.equal(report.directoryAndProcessOwnersCompatible, approved);
         }
+
+        await chmod(root, 0o700);
+        const intercept = String.raw`
+            const fs = require('node:fs');
+            const readlink = fs.readlinkSync;
+            fs.readlinkSync = function (entry) {
+                if (/^\/proc\/\d+\/ns\/user$/.test(entry)) {
+                    throw Object.assign(new Error('fixture'), { code: process.env.TEST_USER_NS_ERROR });
+                }
+                return readlink.apply(this, arguments);
+            };
+            require(process.argv[1]);
+        `;
+        for (const [code, status] of [['ENOENT', 0], ['EACCES', 2]]) {
+            const result = spawnSync(process.execPath, ['-e', intercept,
+                helper, String(process.pid), String(skill.pid), root],
+                { encoding: 'utf8', timeout: 5000, env: { ...process.env, TEST_USER_NS_ERROR: code } });
+            assert.ifError(result.error);
+            assert.equal(result.status, status, result.stderr);
+            if (status === 0) assert.equal(JSON.parse(result.stdout).ancestorSearchVerified, true);
+        }
     });
 
 test('owner preflight refuses a private socket directory below an unsearchable parent',

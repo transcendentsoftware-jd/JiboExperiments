@@ -375,7 +375,7 @@ if (process.argv[2] === '--fixture-only') {
     });
 
     async function exerciseStockRollback(t, { alreadyStopped = false, terminateStoppedStartup = false,
-        showOnTerminate = true, registrationChanges = false, staleRunning = false, replacement = false } = {}) {
+        showOnTerminate = true, registrationChanges = false, staleRunning = false, replacement = false, hideDuringCleanup } = {}) {
         const { root, service, options, packets } = state(t);
         const developerSkillRoot = scratch();
         t.after(() => rmSync(developerSkillRoot, { recursive: true, force: true }));
@@ -408,6 +408,10 @@ if (process.argv[2] === '--fixture-only') {
             calls.push(request.method + ' ' + request.url);
             if (request.url === '/skill/list') {
                 const replaced = registrationChanges && !running && calls.length === 2;
+                if (hideDuringCleanup === 'list' && calls.length === 6) {
+                    visible = false;
+                    window.emit('hide');
+                }
                 response.end(JSON.stringify({ skills: listed ? [
                     { name: 'openjibo-startup', path: wrongPath || replaced ? '/fixture/other' : alias + '/',
                         version: '0.3.1', running: running || staleAfterExit || replacement && calls.length === 3 },
@@ -433,6 +437,10 @@ if (process.argv[2] === '--fixture-only') {
             } else if (request.url === '/skill/refresh') {
                 assert.throws(() => readFileSync(join(alias, 'package.json')), { code: 'ENOENT' });
                 listed = false;
+                if (hideDuringCleanup === 'refresh') {
+                    visible = false;
+                    window.emit('hide');
+                }
                 response.writeHead(204).end();
             }
         });
@@ -470,6 +478,22 @@ if (process.argv[2] === '--fixture-only') {
             assert.equal(outcome.rollbackEvidence, undefined);
             assert.deepEqual(calls, ['GET /skill/list', 'GET /skill/list', 'GET /skill/list']);
             assert.equal(JSON.parse(readFileSync(join(alias, 'package.json'))).name, 'openjibo-startup');
+            return;
+        }
+        if (hideDuringCleanup) {
+            assert.equal(outcome.state, 'rollback-pending');
+            assert.equal(outcome.rollbackEvidence, undefined);
+            assert.equal(calls.includes('POST /skill/refresh'), hideDuringCleanup === 'refresh');
+            if (hideDuringCleanup === 'list') {
+                assert.equal(JSON.parse(readFileSync(join(alias, 'package.json'))).name, 'openjibo-startup');
+            } else {
+                assert.throws(() => readFileSync(join(alias, 'package.json')), { code: 'ENOENT' });
+            }
+            hideDuringCleanup = undefined;
+            calls.length = 0;
+            visible = true;
+            assert.equal((await controller.recover()).state, 'baseline-restored');
+            assert.deepEqual(calls, ['GET /skill/list', 'GET /skill/list', 'GET /skill/list', 'POST /skill/refresh', 'GET /skill/list']);
             return;
         }
         const expectedCalls = ['GET /skill/list'];
@@ -514,6 +538,12 @@ if (process.argv[2] === '--fixture-only') {
 
     test('a dead renderer with a stale running record waits for SSM to stop without sending terminate',
         linux, t => exerciseStockRollback(t, { alreadyStopped: true, terminateStoppedStartup: true, staleRunning: true }));
+
+    test('a waiting screen hidden during the final listing keeps the alias for a successful retry',
+        linux, t => exerciseStockRollback(t, { hideDuringCleanup: 'list' }));
+
+    test('a waiting screen hidden during refresh can retry without republishing the revoked alias',
+        linux, t => exerciseStockRollback(t, { hideDuringCleanup: 'refresh' }));
 
     test('a running replacement discovered after waiting restoration blocks registration cleanup',
         linux, t => exerciseStockRollback(t, {

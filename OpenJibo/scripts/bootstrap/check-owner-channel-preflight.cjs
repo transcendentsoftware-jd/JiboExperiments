@@ -22,6 +22,17 @@ function processIdentity(pid) {
     return fields[19];
 }
 
+function userNamespace(pid) {
+    try {
+        return fs.readlinkSync('/proc/' + pid + '/ns/user');
+    } catch (error) {
+        // Older kernels can omit this entry when user namespaces are disabled.
+        // Other failures do not establish a shared access context.
+        if (error.code !== 'ENOENT') throw error;
+        return 'unavailable';
+    }
+}
+
 function account(pid) {
     var start = processIdentity(pid);
     var status = fs.readFileSync('/proc/' + pid + '/status', 'utf8');
@@ -32,7 +43,7 @@ function account(pid) {
         return match[1].trim();
     });
     var processRoot = fs.statSync('/proc/' + pid + '/root');
-    var view = fs.readlinkSync('/proc/' + pid + '/ns/user') + ' ' +
+    var view = userNamespace(pid) + ' ' +
         fs.readlinkSync('/proc/' + pid + '/ns/mnt') + ' ' + processRoot.dev + ':' + processRoot.ino;
     if (!uid || processIdentity(pid) !== start) throw new Error('Process identity changed or is unavailable.');
     return { pid: pid, start: start, real: Number(uid[1]), effective: Number(uid[2]), filesystem: Number(uid[3]),

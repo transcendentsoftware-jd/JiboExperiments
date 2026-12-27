@@ -223,14 +223,17 @@ function restoreTrial(config, pending, cancellation, exit, waiting) {
         if (!report || report.waitingScreenVisible !== true || typeof report.isCurrent !== 'function') {
             throw new Error('Stock waiting screen has not returned; keeping the trial registration.');
         }
-        return report.isCurrent();
+        return list(port, remaining).then(function (record) {
+            requireActive();
+            requireRegistration(record, directory, alias, true, false);
+            return report.isCurrent();
+        });
     }).then(function (current) {
         requireActive();
         if (current !== true) throw new Error('Stock waiting screen changed before registration cleanup.');
-        return list(port, remaining);
-    }).then(function (record) {
-        requireActive();
-        requireRegistration(record, directory, alias, true, false);
+        // The journal retains the original exit identity until the supervisor
+        // confirms the display after refresh. A retry accepts an absent alias or
+        // registration and still requires a fresh waiting-screen observation.
         registration.remove(config.developerSkillRoot, directory);
         return request(manager, 'POST', '/skill/refresh', undefined, remaining, 204);
     }).then(function () {
