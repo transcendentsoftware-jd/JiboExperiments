@@ -8,17 +8,17 @@ The production lane is the `.NET` cloud in `src/Jibo.Cloud/dotnet`. The Node ser
 
 Day-to-day feature sequencing lives in [feature-backlog.md](feature-backlog.md). Live closeout checks live in [regression-test-plan.md](regression-test-plan.md). The neutral `1.0.20` runtime shape is detailed in [release-1.0.20-plan.md](release-1.0.20-plan.md), Transcendent Software's private paid-service implementation is represented publicly by [cloud.openjibo.com](https://cloud.openjibo.com), and the legacy-to-current architecture map is tracked in [system-diagram-alignment.md](system-diagram-alignment.md), while this file keeps the broader evidence and architecture context.
 
-## Current Release Snapshot
+## Current Development Snapshot
 
-- Current OpenJibo Cloud release constant: `1.0.20`
+- OpenJibo Cloud source version on `main`: `1.0.21`
+- Published source milestone: [`v1.0.20`](https://github.com/transcendentsoftware-jd/JiboExperiments/tree/v1.0.20)
 - Source of truth: [OpenJiboCloudBuildInfo.cs](../src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Application/Services/OpenJiboCloudBuildInfo.cs)
-- Spoken diagnostic: `Cloud version 1 dot 0 dot 20.`
-- HTTP diagnostic: `/health` returns the same version
-- Startup diagnostic: the API logs the same version on boot
+- Spoken diagnostic for a build from current `main`: `My cloud version is 1 dot 0 dot 21.`
+- HTTP and startup diagnostics: `/health` and the API startup log report the version of the running build
 - .NET target framework: `net10.0` across the cloud projects and cloud test project
 - First `1.0.19` shipped slice: persona prompts (`how old are you`, `when's your birthday`, `do you have a personality`, `make a pizza`)
 
-Release `1.0.19` is now in closeout. `1.0.20` is the active feature queue. The `1.0.18` alarm/photo/gallery closeout evidence remains below as historical context while we execute the next feature slices.
+The `v1.0.20` tag captures the previous source milestone. Individual `1.0.21` candidates have their own build and qualification records. Check the running build and deployment record when reporting which candidate an environment serves. The `1.0.18` alarm, photo, and gallery closeout evidence remains below as historical context.
 
 ## Latest Live Evidence
 
