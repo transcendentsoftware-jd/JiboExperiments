@@ -79,7 +79,7 @@ follow the [credential-preservation procedure](self-hosted-recovery.md#preserve-
 while the old API container still exists; copying a new template can strand
 its existing file and change its encryption keys.
 
-Speech-to-text options (see [section 4](#4-speech-to-text-local-whisper-vs-azure-speech) below):
+See [speech-to-text setup](#5-speech-to-text-local-whisper-vs-azure-speech) for the available recognizers. Set these values in `.env`.
 
 - `OPENJIBO_ENABLE_LOCAL_WHISPER` — defaults to `true`. Set to `false` if you only plan to use Azure Speech.
 - `OPENJIBO_WHISPER_MODEL` — defaults to `base.en`. Any model name accepted by whisper.cpp's `download-ggml-model.sh`.

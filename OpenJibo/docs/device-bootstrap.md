@@ -118,7 +118,7 @@ Before running the managed Azure hostname-binding step, create CNAME records for
 
 ## Scripted Helpers
 
-Bootstrap helper scripts live in [scripts/bootstrap](/OpenJibo/scripts/bootstrap):
+Bootstrap helper scripts live in [scripts/bootstrap](../scripts/bootstrap):
 
 - `Audit-OpenJiboConversion.ps1`
 - `Plan-OpenJiboConversion.ps1`
