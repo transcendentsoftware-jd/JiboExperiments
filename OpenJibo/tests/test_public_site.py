@@ -344,6 +344,7 @@ const script = JSON.parse(process.argv[1]);
             self.assertIn("openjibo-preview-tools-0ccd7bced00a.zip", command)
             self.assertIn("d2b520e54d97d7c03279b7d554cf28c004f4bcdc9ef2e58cf75df13291b1572a", command)
             self.assertNotIn("git clone", command)
+        self.assertIn("Expand-Archive", page.commands["windows-standalone-unpack-command"])
 
     def test_standalone_linux_command_verifies_bytes_before_unpacking(self):
         bash = shutil.which("bash")

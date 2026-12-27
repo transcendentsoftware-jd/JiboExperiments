@@ -60,8 +60,7 @@
         throw 'Tools ZIP checksum mismatch.'
     }
     $toolsDir = Join-Path (Get-Location).Path "openjibo-preview-tools-$([guid]::NewGuid())"
-    py -3 -I -B -m zipfile -e "$archive" "$toolsDir"
-    if ($LASTEXITCODE -ne 0) { throw 'Tools ZIP extraction failed.' }
+    Expand-Archive -LiteralPath $archive -DestinationPath $toolsDir
     Set-Location -LiteralPath $toolsDir
 }</code></pre>
   </details>
@@ -79,6 +78,7 @@
 unpack_openjibo_tools</code></pre>
   </details>
   <p>Continue in that folder with the <a href="https://github.com/transcendentsoftware-jd/JiboExperiments/blob/0ccd7bced00a3cca183a7a7fa6b3b80152422d7a/OpenJibo/docs/standalone-preview-tools.md">standalone setup guide</a>.</p>
+  <p>On Windows, use <code>python</code> if <code>py -3</code> is unavailable and <code>python --version</code> reports Python 3.9 or newer.</p>
   <p id="standalone-tools-copy-status" class="copy-status" role="status" aria-live="polite"></p>
 </section>
 <section class="shell hero download-hero"><p class="crumb"><a href="index.html">Home</a> / Server preview</p><p class="eyebrow">For Linux tinkerers · Experimental preview</p><h1>Let’s get a test<br>server running.</h1><p class="lede">Try OpenJibo on your computer, without changing your robot. We’ll check your setup, verify the download, and start a separate test server.</p><div class="notice"><p><strong>A preview, not a robot installer.</strong> This guide is for a fresh native Linux x86_64 setup. Not a stable release, and not an update to an existing installation. If you’re looking for help with a physical Jibo, <a href="https://www.jiborevival.com/">start with the revival community</a>.</p></div></section>
