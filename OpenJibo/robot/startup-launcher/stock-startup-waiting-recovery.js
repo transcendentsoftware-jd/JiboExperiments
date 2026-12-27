@@ -48,4 +48,14 @@ function start(config) {
     });
 }
 
-module.exports = { start: start, open: open };
+// Call only from a boot entry that owns native launch admission. The detached
+// runner calls it before starting the stock System Manager; ordinary starts
+// must pass through the same entry point.
+function beforeNativeStart(config) {
+    registration.location(config.developerSkillRoot);
+    return stockOta.open(config.ota).beforeStartupAdmission(stockProcess.currentBootId(), function (directory) {
+        return registration.retireBeforeAdmission(config.developerSkillRoot, directory);
+    });
+}
+
+module.exports = { start: start, open: open, beforeNativeStart: beforeNativeStart };

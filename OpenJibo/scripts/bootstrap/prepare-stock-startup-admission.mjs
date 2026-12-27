@@ -1,0 +1,36 @@
+import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+
+const stockSha256 = 'aa5a7f9a6bb15edc4d41d72d76b2614cf3ddc26b568b817799bfa7a0fd5332e8';
+const launch = '    $BIN_DIR/$PROCESS -c $CFG_DIR/$PROCESS.json --daemon';
+const hookRoot = '/usr/local/bin/jibo-ssm/lib/openjibo-startup-ota';
+const gate = [
+    '    if check_running; then',
+    '        echo "System Manager is already running. Startup maintenance cannot be applied." >&2',
+    '        exit 1',
+    '    fi',
+    "    ELECTRON_RUN_AS_NODE=1 /usr/local/electron/electron -e '" +
+        `var root = "${hookRoot}"; ` +
+        'require(root + "/stock-startup-waiting-recovery.js").beforeNativeStart(' +
+        'require(root + "/waiting-recovery-config.js")).then(function (result) { ' +
+        'console.log(JSON.stringify(result)); }, function (error) { ' +
+        'console.error(error.message); process.exitCode = 1; });' + "' || exit 1",
+].join('\n');
+
+try {
+    const [input, output, ...extra] = process.argv.slice(2);
+    if (!input || !output || extra.length) {
+        throw new Error('Usage: node prepare-stock-startup-admission.mjs DETACHED_STOCK_S78 NEW_PRIVATE_CANDIDATE');
+    }
+    const bytes = await readFile(input);
+    if (createHash('sha256').update(bytes).digest('hex') !== stockSha256) {
+        throw new Error('Stock S78 SHA-256 does not match the reviewed study firmware.');
+    }
+    const text = bytes.toString('utf8');
+    if (text.split(launch).length !== 2) throw new Error('Could not locate the unique stock start command.');
+    await writeFile(output, text.replace(launch, gate + '\n' + launch), { flag: 'wx', mode: 0o700 });
+    console.log('Prepared the detached System Manager pre-start gate.');
+} catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+}

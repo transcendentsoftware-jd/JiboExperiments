@@ -66,6 +66,10 @@ try {
         output.sequenceFloor = state.floor;
         try { fs.writeFileSync(enable, 'enabled\n', { flag: 'wx', mode: 384 }); }
         catch (error) { if (error.code !== 'EEXIST') throw error; }
+    } else if (action === 'arm-maintenance' || action === 'cancel-maintenance') {
+        var maintenance = ota.open(config.ota);
+        output = action === 'arm-maintenance' ? maintenance.armMaintenance(boot(), digest) :
+            maintenance.cancelMaintenance(digest);
     } else if (action === 'restore' || action === 'cleanup') {
         var service = ota.open(config.ota);
         output = service.withWriter(function () {
@@ -79,7 +83,7 @@ try {
             return result;
         });
     } else {
-        throw new Error('Expected install, restore or cleanup.');
+        throw new Error('Expected install, arm-maintenance, cancel-maintenance, restore or cleanup.');
     }
     Promise.resolve(output).then(function (result) {
         process.stdout.write(JSON.stringify(result) + '\n');

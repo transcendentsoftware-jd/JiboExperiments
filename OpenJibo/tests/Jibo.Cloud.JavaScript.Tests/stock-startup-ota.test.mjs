@@ -459,6 +459,116 @@ if (process.argv[2] === '--fixture-only') {
         assert.throws(() => service.begin(packets[0], stockProcess.currentBootId()), /already used/);
     });
 
+    test('attended cold boot retires the exact Startup alias before admission and then verifies rollback', linux, async (t) => {
+        const { root, service, options, packets } = state(t);
+        const developerSkillRoot = scratch();
+        t.after(() => rmSync(developerSkillRoot, { recursive: true, force: true }));
+        const currentBoot = stockProcess.currentBootId();
+        const launch = service.begin(packets[0], boot);
+        service.pinRenderer(launch, renderer(launch));
+        // Publish against the former boot through the fixture, before invalidating the launch.
+        const alias = registration.location(developerSkillRoot);
+        symlinkSync(launch.loadedDirectory, alias);
+        const other = join(developerSkillRoot, 'independent-skill');
+        writeFileSync(other, 'keep');
+        assert.equal(service.selection().state, 'rollback-pending');
+        const journal = join(root, 'ota-state.json');
+        const pendingBytes = readFileSync(journal);
+
+        const config = { ota: options, developerSkillRoot, socketDirectory: root, timeoutMs: 2000 };
+        await assert.rejects(service.armMaintenance(boot, 'f'.repeat(32)), /exact pending/);
+        await service.armMaintenance(boot, launch.launchId);
+        await assert.rejects(service.cancelMaintenance('f'.repeat(32)), /does not match/);
+        await assert.rejects(service.beforeStartupAdmission(boot, () => assert.fail('same-boot cleanup')), /new boot/);
+        assert.equal(await service.cancelMaintenance(launch.launchId).then(receipt => receipt.maintenanceCancelled), true);
+        await service.armMaintenance(boot, launch.launchId);
+
+        // The stock start caller must not spawn its manager until this gate resolves.
+        // A replacement at the alias path blocks the gate without changing it.
+        unlinkSync(alias);
+        writeFileSync(alias, 'replacement');
+        await assert.rejects(waitingRecovery.beforeNativeStart(config), /belongs to another entry/);
+        assert.equal(readFileSync(alias, 'utf8'), 'replacement');
+        assert.deepEqual(readFileSync(journal), pendingBytes);
+        unlinkSync(alias);
+        symlinkSync(launch.loadedDirectory, alias);
+        assert.deepEqual(await waitingRecovery.beforeNativeStart(config), {
+            maintenanceApplied: true, aliasRemoved: true, bootId: currentBoot,
+            launchId: launch.launchId, sequenceFloor: JSON.parse(packets[0].metadata).sequence,
+        });
+        assert.throws(() => readFileSync(join(alias, 'package.json')), { code: 'ENOENT' });
+        assert.equal(readFileSync(other, 'utf8'), 'keep');
+        assert.deepEqual(readFileSync(journal), pendingBytes);
+        assert.equal((await waitingRecovery.beforeNativeStart(config)).maintenanceApplied, false);
+
+        const requests = [];
+        const server = createServer((request, response) => {
+            requests.push(request.method + ' ' + request.url);
+            response.end(JSON.stringify({ skills: [] }));
+        });
+        server.listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        t.after(() => new Promise(resolve => server.close(resolve)));
+        const port = server.address().port;
+        const recovering = waitingRecovery.start({ ...config, skillsServicePort: port, systemManagerPort: port });
+        await new Promise(setImmediate);
+        const url = 'file:///fixture/waiting/index.html';
+        let shown = 0;
+        const window = Object.assign(new EventEmitter(), {
+            isVisible: () => shown > 0,
+            show() { shown++; this.emit('show'); },
+            webContents: Object.assign(new EventEmitter(), {
+                getURL: () => url, isLoadingMainFrame: () => false, isCrashed: () => false,
+            }),
+        });
+        waitingHook.registerWaitingWindow(() => window, url);
+        waitingHook.showInitialWaitingWindow(window);
+        assert.equal(shown, 0);
+        assert.equal((await recovering).state, 'baseline-restored');
+        assert.equal(shown, 1);
+        assert.deepEqual(requests, ['GET /skill/list']);
+        assert.throws(() => service.begin(packets[0], currentBoot), /already used/);
+    });
+
+    test('pre-start maintenance holds the OTA lock and never runs after same-boot admission', linux, async (t) => {
+        const { root, service, packets } = state(t);
+        const currentBoot = stockProcess.currentBootId();
+        const laterBoot = '22222222-2222-4222-8222-222222222222';
+        const launch = service.begin(packets[0], boot);
+        service.pinRenderer(launch, renderer(launch));
+        service.selection();
+
+        assert.equal((await service.beforeStartupAdmission(currentBoot, () => assert.fail())).maintenanceApplied, false);
+        await service.armMaintenance(boot, launch.launchId);
+        await assert.rejects(service.beforeStartupAdmission(currentBoot, () => assert.fail('admission was already released')),
+            /new boot/);
+        const admitted = join(root, 'ota-startup-admission.json');
+        const before = readFileSync(admitted);
+        await assert.rejects(service.beforeStartupAdmission(laterBoot, () => { throw new Error('cleanup interrupted'); }),
+            /interrupted/);
+        assert.deepEqual(readFileSync(admitted), before);
+
+        let release;
+        let entered;
+        const locked = new Promise(resolve => { entered = resolve; });
+        const operation = service.beforeStartupAdmission(laterBoot, () => new Promise(resolve => {
+            release = resolve;
+            entered();
+        }));
+        try {
+            await Promise.race([locked, operation.then(() => assert.fail('Maintenance unlocked early'))]);
+            await assert.rejects(service.beforeStartupAdmission(laterBoot, () => assert.fail('a second cleanup ran')),
+                /already active/);
+            await assert.rejects(service.cancelMaintenance(launch.launchId), /already active/);
+        } finally {
+            if (release) release(false);
+        }
+        const receipt = await operation;
+        assert.equal(receipt.maintenanceApplied, true);
+        assert.equal(receipt.aliasRemoved, false);
+        assert.equal(service.selection().state, 'rollback-pending');
+    });
+
     test('refuses tampering, wrong device, stale offer and replaced key without selecting a trial', linux, (t) => {
         const { service, options, packets } = state(t);
         const candidate = packets[0];

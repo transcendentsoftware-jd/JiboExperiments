@@ -204,6 +204,7 @@ function open(options) {
     var config = configuration(options);
     var root = config.root;
     var statePath = path.join(root, 'ota-state.json');
+    var admissionPath = path.join(root, 'ota-startup-admission.json');
     var baseline = path.join(root, 'baseline');
     var now = options.now || Date.now;
     var time = function () {
@@ -244,11 +245,94 @@ function open(options) {
         requireMatch(state.phase !== 'confirmed' || state.renderer !== null);
         return state;
     }
-    function save(state) {
+    function saveJson(destination, value) {
         var scratch = path.join(root, '.state-' + randomId());
-        write(scratch, json(state));
-        fs.renameSync(scratch, statePath);
+        write(scratch, json(value));
+        fs.renameSync(scratch, destination);
         syncDir(root);
+    }
+    function save(state) { saveJson(statePath, state); }
+
+    function readAdmission() {
+        var record;
+        try {
+            record = JSON.parse(read(admissionPath, 1024).toString('utf8'));
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+            return { admittedBootId: null, request: null };
+        }
+        requireMatch(exactKeys(record, ['admittedBootId', 'request']) &&
+            (record.admittedBootId === null || token(record.admittedBootId, bootIdPattern, 36)),
+        'Invalid stock Startup admission record.');
+        var request = record.request;
+        requireMatch(request === null || exactKeys(request, ['armedBootId', 'launchId', 'sequence']) &&
+            token(request.armedBootId, bootIdPattern, 36) && token(request.launchId, id, 32) &&
+            Number.isSafeInteger(request.sequence) && request.sequence > 0, 'Invalid stock Startup maintenance request.');
+        return record;
+    }
+
+    function armMaintenance(systemBootId, launchId) {
+        requireMatch(token(systemBootId, bootIdPattern, 36) && token(launchId, id, 32));
+        return withWriter(function () {
+            var state = readState();
+            requireMatch(state.phase === 'rollback' && state.renderer && state.launch.launchId === launchId,
+                'Expected the exact pending Startup rollback.');
+            verifyBaseline();
+            var admission = readAdmission();
+            var request = { armedBootId: systemBootId, launchId: launchId, sequence: state.floor };
+            requireMatch(!admission.request || json(admission.request).equals(json(request)),
+                'A different Startup maintenance request is already armed.');
+            admission.request = request;
+            saveJson(admissionPath, admission);
+            return { maintenanceArmed: true, launchId: launchId, sequenceFloor: state.floor, armedBootId: systemBootId };
+        });
+    }
+
+    function cancelMaintenance(launchId) {
+        requireMatch(token(launchId, id, 32));
+        return withWriter(function () {
+            var admission = readAdmission();
+            if (!admission.request) return { maintenanceCancelled: false };
+            requireMatch(admission.request.launchId === launchId, 'The armed Startup launch does not match.');
+            admission.request = null;
+            saveJson(admissionPath, admission);
+            return { maintenanceCancelled: true, launchId: launchId };
+        });
+    }
+
+    // The boot entry must call this before it makes native skill admission
+    // possible, including ordinary starts. The OTA lock serializes competing
+    // boot entries, and admittedBootId prevents cleanup after release.
+    function beforeStartupAdmission(systemBootId, retireAlias) {
+        requireMatch(token(systemBootId, bootIdPattern, 36) && typeof retireAlias === 'function');
+        return withWriter(function () {
+            var admission = readAdmission();
+            var receipt = { maintenanceApplied: false, bootId: systemBootId };
+            if (admission.request) {
+                var request = admission.request;
+                var state = readState();
+                requireMatch(admission.admittedBootId !== systemBootId && request.armedBootId !== systemBootId,
+                    'Startup maintenance requires a new boot before launch admission.');
+                requireMatch(state.phase === 'rollback' && state.renderer && state.launch.bootId !== systemBootId &&
+                    state.launch.launchId === request.launchId && state.floor === request.sequence,
+                    'The pending Startup launch no longer matches the maintenance request.');
+                verifyBaseline();
+                return Promise.resolve(retireAlias(state.launch.loadedDirectory)).then(function (removed) {
+                    requireMatch(typeof removed === 'boolean', 'Expected a verified Startup alias result.');
+                    admission.request = null;
+                    receipt = { maintenanceApplied: true, aliasRemoved: removed, bootId: systemBootId,
+                        launchId: request.launchId, sequenceFloor: state.floor };
+                    return releaseAdmission();
+                });
+            }
+            return releaseAdmission();
+
+            function releaseAdmission() {
+                admission.admittedBootId = systemBootId;
+                saveJson(admissionPath, admission);
+                return receipt;
+            }
+        });
     }
     function matches(expected, receipt) {
         return receipt && receipt.bootId === expected.bootId && receipt.launchId === expected.launchId;
@@ -438,7 +522,8 @@ function open(options) {
     // renderer exit and the original waiting screen before clearing rollback.
     verifyBaseline();
     return { withWriter: withWriter, begin: begin, pinRenderer: pinRenderer, selection: selection, verifySkillLaunch: verifySkillLaunch,
-        recover: recover, runTrial: runTrial };
+        recover: recover, runTrial: runTrial, armMaintenance: armMaintenance,
+        cancelMaintenance: cancelMaintenance, beforeStartupAdmission: beforeStartupAdmission };
 }
 
 function cancellationScope() {

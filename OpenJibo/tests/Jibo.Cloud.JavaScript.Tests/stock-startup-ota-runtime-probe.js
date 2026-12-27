@@ -300,12 +300,35 @@ function checkStoppedRendererRecovery() {
     });
 }
 
+function checkColdMaintenance() {
+    var options = state('cold-maintenance');
+    var developerRoot = path.join(scratch, 'cold-dev');
+    fs.mkdirSync(developerRoot, 448);
+    var service = ota.open(options);
+    var launch = service.begin(fixture.packets[0], boot);
+    service.pinRenderer(launch, identity(launch));
+    var alias = registration.location(developerRoot);
+    fs.symlinkSync(launch.loadedDirectory, alias);
+    assert.strictEqual(service.selection().state, 'rollback-pending');
+    return service.armMaintenance(boot, launch.launchId).then(function () {
+        return waitingRecovery.beforeNativeStart({ ota: options, developerSkillRoot: developerRoot });
+    }).then(function (receipt) {
+        assert.strictEqual(receipt.maintenanceApplied, true);
+        assert.strictEqual(receipt.aliasRemoved, true);
+        assert.strictEqual(receipt.launchId, launch.launchId);
+        assert.strictEqual(fs.existsSync(alias), false);
+        assert.strictEqual(service.selection().state, 'rollback-pending');
+    });
+}
+
 Promise.resolve().then(checkConfirmation).then(checkTimeout).then(checkRestart)
-    .then(checkLegacyFileFlags).then(checkStockTransport).then(checkStoppedRendererRecovery).then(function () {
+    .then(checkLegacyFileFlags).then(checkStockTransport).then(checkStoppedRendererRecovery)
+    .then(checkColdMaintenance).then(function () {
     console.log(JSON.stringify({ mode: args[0], arch: process.arch, node: process.version,
         signatureRefusal: true, confirmedOnReopen: true, timeoutRestored: true,
         replayRefused: true, interruptedBootRestored: true, legacyFlagsSymlinkRefused: true,
-        stockTransportConfirmed: true, stoppedRendererPendingUntilIndependentCleanup: true }));
+        stockTransportConfirmed: true, stoppedRendererPendingUntilIndependentCleanup: true,
+        coldMaintenanceRetiredExactAliasBeforeAdmission: true }));
 }, function (error) {
     console.error(error.stack);
     process.exitCode = 1;

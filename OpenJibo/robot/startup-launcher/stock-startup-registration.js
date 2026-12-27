@@ -46,6 +46,14 @@ function remove(developerRoot, expectedDirectory) {
     return true;
 }
 
+function retireBeforeAdmission(developerRoot, directory) {
+    var removed = remove(developerRoot, directory);
+    // Persist the removal before the admission record authorizes native start.
+    var fd = fs.openSync(developerRoot, 'r');
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    return removed;
+}
+
 function isAbsent(developerRoot) {
     return ownedTarget(location(developerRoot)) === null;
 }
@@ -61,4 +69,5 @@ function resolveIndex(options, developerRoot, indexPath) {
     return path.join(target, 'index.html');
 }
 
-module.exports = { publish: publish, remove: remove, isAbsent: isAbsent, resolveIndex: resolveIndex, location: location };
+module.exports = { publish: publish, remove: remove, retireBeforeAdmission: retireBeforeAdmission,
+    isAbsent: isAbsent, resolveIndex: resolveIndex, location: location };
