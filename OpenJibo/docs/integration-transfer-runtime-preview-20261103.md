@@ -115,6 +115,10 @@ The native dependency review covers direct declarations for the inspected
 media files. Transitive and runtime-loaded dependencies, complete notices
 and stable release approval remain open.
 
+The [native SQLite source review](runtime-sbom-evidence.md#native-sqlite-source-identity)
+matched all 30 distinct native SQLite assets in these images to the exact vendor
+package and checked their embedded SQLite source ID against the upstream release.
+
 ## Recorded acceptance
 
 Source PR and merged-source CI each passed all five jobs and 2,780 backend tests

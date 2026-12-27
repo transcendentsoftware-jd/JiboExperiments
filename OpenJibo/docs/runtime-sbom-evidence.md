@@ -367,6 +367,35 @@ tool's `global.json`. For the commands below, start in `OpenJibo` and set
 )
 ```
 
+### Native SQLite source identity
+
+In both `runtime-preview-41768412801` images, 60 native SQLite file paths
+matched the corresponding files in the exact
+[SourceGear.sqlite3 3.50.4.5 archive](https://www.nuget.org/packages/SourceGear.sqlite3/3.50.4.5).
+These are 30 distinct package assets, installed in both the API and migrator.
+The package came from the installed application dependency manifests. Its declared
+license-file text and NuGet content hash were retained by the app asset review.
+
+Each of the 30 package assets contains the source identifier published for
+[SQLite 3.50.4](https://sqlite.org/releaselog/3_50_4.html). The official
+amalgamation archive's `sqlite3.c` matched the source ID and published SHA3-256
+`9145255e83da6529e70121ee4d7a4c88fe83ca4511da0c9ed13d10842df36782`.
+The upstream copyright statement covers the original SQLite deliverable code and
+documentation. The vendor package includes its own short SQLite notice.
+[SQLite copyright statement](https://sqlite.org/copyright.html)
+
+In the two local [Linux x64 recovery candidates](preview-upgrade-recovery-20261103.md#linux-x64-audio-candidate-upgrade-and-recovery),
+the API and migrator each retained the package's exact Linux x64 binary.
+The four inspected copies had SHA-256
+`a5e8aed525023e6c209d37d3e762e2e76ed3a830464569a419abfc3cf12d7a6c`.
+The inspection read files from stopped containers. These static observations
+identify the package assets and their embedded source ID. The vendor's build
+recipe, complete third-party notices and owner approval remain open.
+
+The local `runtime-sqlite-source-review.zip` evidence packet records the image
+identities, all checked paths and the verifier. Its SHA-256 is
+`3f4b38b2ed3ba30d7240753a85f4006cb092979e904ec193a17921860a2d30f0`.
+
 ### .NET framework files in the recommended preview
 
 The portable and AVX2 images for `runtime-preview-41768412801` each matched
