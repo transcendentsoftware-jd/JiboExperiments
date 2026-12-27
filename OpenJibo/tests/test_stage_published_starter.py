@@ -89,7 +89,7 @@ class PortableUpgradeStagingTests(unittest.TestCase):
         self.assertEqual((self.output / ".env").read_bytes(), SOURCE_ENV)
         self.assertEqual((self.output / upgrade.OVERRIDE).read_bytes(), self.override)
         self.assertEqual((self.output / upgrade.COMPOSE).read_bytes(), (self.target / upgrade.COMPOSE).read_bytes())
-        self.assertIn(str(self.output / upgrade.COMPOSE), plan["composeCommand"])
+        self.assertIn(str(self.output.resolve() / upgrade.COMPOSE), plan["composeCommand"])
         self.assertEqual(self.env.read_bytes(), SOURCE_ENV)
         self.assertFalse((self.target / ".env").exists())
         self.assertNotIn("synthetic-keep-private", json.dumps(plan))

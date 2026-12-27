@@ -10,6 +10,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 
@@ -33,9 +34,13 @@ LEGACY_FILE = "/app/api/App_Data/user-integrations.json"
 
 def plain_directory(path):
     full = Path(path).absolute()
-    if full.resolve(strict=True) != full or not full.is_dir():
-        raise ValueError("Use a regular directory without symlink or junction ancestors")
-    return full
+    for entry in (full, *full.parents):
+        metadata = entry.lstat()
+        if stat.S_ISLNK(metadata.st_mode) or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError("Use a regular directory without symlink or junction ancestors")
+    if not full.is_dir():
+        raise ValueError("Use a regular directory")
+    return full.resolve(strict=True)
 
 
 def validate_layout(source, target, port):
