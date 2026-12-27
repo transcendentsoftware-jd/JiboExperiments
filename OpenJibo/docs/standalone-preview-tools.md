@@ -63,6 +63,9 @@ python3 -I -B scripts/cloud/prepare-self-hosted-readiness.py --verify-target obs
 
 After `targetVerified: true`, use that exact `target.json` in the
 [JiboAutoMod offline conversion plan](https://github.com/Jibo-Revival-Group/JiboAutoMod/blob/Dev/Docs/conversion-preparation.md).
+If your planner's help lists `--target-file-sha256`, pass the
+`targetSha256` from the verification output to that option. This binds
+the plan to the file bytes you verified.
 Device inventory, compatibility, and recovery evidence are required
 before applying a conversion.
 
