@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
+import fsPromises, { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -16,6 +17,40 @@ import skillLaunch from '../../robot/startup-launcher/stock-startup-skill-launch
 const { observeStartupWaitingOwner } = waitingIpc;
 import { observeStartupRollback } from '../../scripts/bootstrap/startup-ota-lab-installer.mjs';
 import { pinLinuxStartupProcess } from '../../scripts/bootstrap/startup-ota-lab-linux-exit.mjs';
+
+test('Linux confirms process absence when a procfs stat read races with Startup exit',
+    { skip: process.platform !== 'linux' }, async (t) => {
+        const child = spawn(process.execPath, ['-e', "process.stdin.resume(); process.stdout.write('ready');"],
+            { stdio: ['pipe', 'pipe', 'inherit'] });
+        const exited = once(child, 'exit');
+        t.after(async () => {
+            if (child.exitCode === null && child.signalCode === null) child.kill();
+            await exited;
+        });
+        await once(child.stdout, 'data');
+        const { renderer, observeExit } = await pinLinuxStartupProcess({
+            bootId: randomUUID(), launchId: randomUUID(), pid: child.pid
+        });
+        const originalReadFile = fsPromises.readFile;
+        const readStat = t.mock.method(fsPromises, 'readFile', async (path, ...options) => {
+            if (path === `/proc/${child.pid}/stat`) {
+                throw Object.assign(new Error('Process exited during stat read'), { code: 'ESRCH' });
+            }
+            return originalReadFile(path, ...options);
+        });
+        syncBuiltinESMExports();
+        try {
+            assert.equal(await observeExit(renderer, AbortSignal.timeout(5000)), null);
+            child.stdin.end();
+            assert.deepEqual(await exited, [0, null]);
+            assert.deepEqual(await observeExit(renderer, AbortSignal.timeout(5000)), {
+                ...renderer, exitObserved: true
+            });
+        } finally {
+            readStat.mock.restore();
+            syncBuiltinESMExports();
+        }
+    });
 
 test('owner preflight requires a private directory where the owner can bind a socket',
     { skip: process.platform !== 'linux' }, async (t) => {

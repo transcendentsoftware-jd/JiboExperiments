@@ -32,9 +32,10 @@ async function inspectProcess(pid) {
     try {
         return parseProcessStat(pid, await readFile('/proc/' + pid + '/stat', 'utf8'));
     } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-        // Procfs can hide a live process. Signal zero checks existence and
-        // permissions without sending a signal. Require ESRCH for absence.
+        if (error.code !== 'ENOENT' && error.code !== 'ESRCH') throw error;
+        // A process can exit between opening and reading its procfs stat.
+        // Procfs can also hide a live process. Require ESRCH from signal zero
+        // before treating the process as absent.
         try {
             process.kill(pid, 0);
         } catch (probeError) {
