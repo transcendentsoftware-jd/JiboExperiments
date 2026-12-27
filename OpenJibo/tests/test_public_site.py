@@ -138,6 +138,15 @@ class PublicSiteTests(unittest.TestCase):
         self.assertIn("loopback port", page)
         self.assertIn("operator-reviewed", page)
 
+    def test_conversion_demo_download_matches_the_reviewed_guide(self):
+        page = (ROOT / "downloads.html").read_text(encoding="utf-8")
+        guide = (ROOT.parents[1] / "docs" / "offline-conversion-review-preview-20261104.md").read_text(encoding="utf-8")
+        archive, = re.findall(r"\[review ZIP\]\((https://[^)]+\.zip)\)", guide)
+        section = page.split('id="conversion-demo"', 1)[1].split("</section>", 1)[0]
+        self.assertIn('href="#conversion-demo"', page)
+        self.assertIn(f'href="{archive}"', section)
+        self.assertIn('offline-conversion-review-preview-20261104.md#download-and-check"', section)
+
     def test_payload_has_no_operational_files(self):
         self.assertEqual({p.name for p in ROOT.iterdir()}, {"index.html", "downloads.html", "site.css"})
 
@@ -230,7 +239,7 @@ class PublicSiteTests(unittest.TestCase):
                      'platform-setup-guide.md#macos-setup',
                      'platform-setup-guide.md#choose-the-backup-that-matches-your-task',
                      'platform-setup-guide.md#recover-after-setup-fails',
-                     'offline-conversion-review-preview-20261104.md',
+                     'href="#conversion-demo"',
                      'https://www.jiborevival.com/', 'https://servers.jiborevival.com/',
                      'https://cloud.openjibo.com/'):
             self.assertIn(link, options)
