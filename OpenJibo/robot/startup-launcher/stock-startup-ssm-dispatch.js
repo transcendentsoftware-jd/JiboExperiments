@@ -146,7 +146,7 @@ function createTrialLauncher(config) {
     });
 }
 
-function restoreTrial(config, pending, cancellation, exit) {
+function restoreTrial(config, pending, cancellation, exit, waiting) {
     var port = config.skillsServicePort;
     var manager = config.systemManagerPort;
     var remaining = deadline(port, config.timeoutMs);
@@ -155,7 +155,6 @@ function restoreTrial(config, pending, cancellation, exit) {
     var directory = launch.loadedDirectory;
     var alias = registration.location(config.developerSkillRoot);
     var boot = stockProcess.currentBootId();
-    var rendererExitVerifiedBeforeCleanupTerminate = false;
 
     function requireActive() {
         if (cancellation.cancelled || stockProcess.currentBootId() !== boot) {
@@ -175,17 +174,6 @@ function restoreTrial(config, pending, cancellation, exit) {
             return new Promise(function (resolve) { setTimeout(resolve, 50); })
                 .then(waitForStoppedRegistration);
         });
-    }
-
-    function checkedRegistration(record) {
-        requireActive();
-        var matches = startupRecords(record);
-        if (record.skills.some(function (skill) { return skill && skill.name !== skillName && skill.running === true; }) ||
-            matches.length > 1 || matches.length === 1 && (matches[0].version !== '0.3.1' ||
-                (matches[0].path !== directory && matches[0].path !== alias) || typeof matches[0].running !== 'boolean')) {
-            throw new Error('Stock SSM registration changed before rollback.');
-        }
-        return matches[0];
     }
 
     function requireOwnedTrial() {
@@ -215,34 +203,34 @@ function restoreTrial(config, pending, cancellation, exit) {
     }
 
     return list(port, remaining).then(function (record) {
-        var startup = checkedRegistration(record);
-        if (!startup) return;
-        if (startup.running) {
-            requireOwnedTrial();
-            if (stockProcess.pin(launch, pending.renderer.pid).startTicks !== pending.renderer.startTicks) {
-                throw new Error('Stock SSM no longer owns the pinned Startup trial.');
-            }
-            return terminateTrial();
+        requireActive();
+        var startup = requireRegistration(record, directory, alias, true, true);
+        if (!startup || !startup.running) return;
+        requireOwnedTrial();
+        var renderer = stockProcess.pinIfLive(launch, pending.renderer.pid);
+        // SSM may still report a dead renderer as running. Wait for independent
+        // exit proof and the stopped registration without a name-based request.
+        if (!renderer) return;
+        if (renderer.startTicks !== pending.renderer.startTicks) {
+            throw new Error('Stock SSM no longer owns the pinned Startup trial.');
         }
-        if (config.terminateStoppedStartup !== true || launch.bootId !== boot) return;
-        // Some stock builds need an explicit terminate to restore the waiting
-        // display after a crash. Recheck the stopped registration after exit.
-        return Promise.resolve(exit).then(function (observed) {
-            requireOriginalExit(observed);
-            return list(port, remaining);
-        }).then(function (current) {
-            var stopped = checkedRegistration(current);
-            if (!stopped) return;
-            if (stopped.running) throw new Error('Stock Startup restarted during rollback.');
-            requireOwnedTrial();
-            rendererExitVerifiedBeforeCleanupTerminate = true;
-            return terminateTrial();
-        });
+        return terminateTrial();
     }).then(function () { return exit; }).then(function (observed) {
         requireOriginalExit(observed);
         return waitForStoppedRegistration();
-    }).then(function () {
+    }).then(function () { return waiting; }).then(function (report) {
         requireActive();
+        if (!report || report.waitingScreenVisible !== true || typeof report.isCurrent !== 'function') {
+            throw new Error('Stock waiting screen has not returned; keeping the trial registration.');
+        }
+        return report.isCurrent();
+    }).then(function (current) {
+        requireActive();
+        if (current !== true) throw new Error('Stock waiting screen changed before registration cleanup.');
+        return list(port, remaining);
+    }).then(function (record) {
+        requireActive();
+        requireRegistration(record, directory, alias, true, false);
         registration.remove(config.developerSkillRoot, directory);
         return request(manager, 'POST', '/skill/refresh', undefined, remaining, 204);
     }).then(function () {
@@ -251,7 +239,6 @@ function restoreTrial(config, pending, cancellation, exit) {
     }).then(function (record) {
         requireActive();
         if (startupRecords(record).length) throw new Error('Stock SSM still reports the rolled-back Startup registration.');
-        return { rendererExitVerifiedBeforeCleanupTerminate: rendererExitVerifiedBeforeCleanupTerminate };
     });
 }
 

@@ -12,8 +12,8 @@ function open(config) {
     var adapter = waitingHook.createWaitingAdapter(config.socketDirectory, config.timeoutMs);
     var registrationConfigured = config.developerSkillRoot && config.systemManagerPort && config.skillsServicePort;
     if (registrationConfigured) adapter.startSkillPaused = dispatch.createTrialLauncher(config);
-    adapter.restore = function (pending, cancellation, exit) {
-        if (registrationConfigured) return dispatch.restoreTrial(config, pending, cancellation, exit);
+    adapter.restore = function (pending, cancellation, exit, waiting) {
+        if (registrationConfigured) return dispatch.restoreTrial(config, pending, cancellation, exit, waiting);
         if (pending.invalidatedLaunch.bootId === stockProcess.currentBootId()) {
             throw new Error('Stock Startup same-boot recovery requires the configured registration adapter.');
         }

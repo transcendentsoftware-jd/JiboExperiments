@@ -20,7 +20,7 @@ function inspect(pid) {
     try {
         stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
     } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
+        if (error.code !== 'ENOENT' && error.code !== 'ESRCH') throw error;
         // Procfs may hide a live process. Signal zero checks existence without sending a signal.
         try {
             process.kill(pid, 0);
@@ -40,13 +40,22 @@ function inspect(pid) {
 }
 
 // The SSM launch owner supplies its renderer PID. Procfs alone does not establish ownership.
-function pin(launch, pid) {
+function pinIfLive(launch, pid) {
     var boot = currentBootId();
     var identity = inspect(pid);
-    if (!identity || /^[XZx]$/.test(identity.state) || launch.bootId !== boot || currentBootId() !== boot) {
+    if (launch.bootId !== boot || currentBootId() !== boot) {
+        throw new Error('Could not inspect the Startup renderer in this boot.');
+    }
+    if (!identity || /^[XZx]$/.test(identity.state)) return null;
+    return { bootId: boot, launchId: launch.launchId, systemBootId: boot, pid: pid, startTicks: identity.startTicks };
+}
+
+function pin(launch, pid) {
+    var renderer = pinIfLive(launch, pid);
+    if (!renderer) {
         throw new Error('Could not pin a live Startup renderer in this boot.');
     }
-    return { bootId: boot, launchId: launch.launchId, systemBootId: boot, pid: pid, startTicks: identity.startTicks };
+    return renderer;
 }
 
 function observeExit(pending, cancellation, systemBootId) {
@@ -69,4 +78,4 @@ function observeExit(pending, cancellation, systemBootId) {
     });
 }
 
-module.exports = { currentBootId: currentBootId, pin: pin, observeExit: observeExit };
+module.exports = { currentBootId: currentBootId, pin: pin, pinIfLive: pinIfLive, observeExit: observeExit };

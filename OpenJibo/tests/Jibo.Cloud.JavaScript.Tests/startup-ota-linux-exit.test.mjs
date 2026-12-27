@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
-import fsPromises, { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
+import fsPromises, { chmod, chown, mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,8 +77,39 @@ test('owner preflight requires a private directory where the owner can bind a so
             const report = JSON.parse(result.stdout);
             assert.equal(report.directoryIsPrivate, isPrivate);
             assert.equal(report.directoryOwnerCanBind, canBind);
+            assert.equal(report.ancestorSearchVerified, (mode & 0o100) !== 0 || process.getuid() === 0);
             assert.equal(report.directoryAndProcessOwnersCompatible, approved);
         }
+    });
+
+test('owner preflight refuses a private socket directory below an unsearchable parent',
+    { skip: process.platform !== 'linux' }, async (t) => {
+        const parent = await mkdtemp(join(await realpath(tmpdir()), 'openjibo-hidden-parent-'));
+        t.after(async () => { await chmod(parent, 0o700); await rm(parent, { recursive: true, force: true }); });
+        const directory = join(parent, 'socket');
+        await mkdir(directory, { mode: 0o700 });
+        const differentUser = process.getuid() === 0 ? { uid: 65534, gid: 65534 } : {};
+        if (differentUser.uid) await chown(directory, differentUser.uid, differentUser.gid);
+        else await chmod(parent, 0o600);
+        const processes = [];
+        t.after(async () => {
+            for (const { child, exited } of processes) {
+                child.stdin.end();
+                await exited;
+            }
+        });
+        for (let index = 0; index < 2; index++) {
+            const child = spawn('/bin/cat', [],
+                { stdio: ['pipe', 'ignore', 'inherit'], ...differentUser });
+            processes.push({ child, exited: once(child, 'exit') });
+            await once(child, 'spawn');
+        }
+        const helper = fileURLToPath(new URL('../../scripts/bootstrap/check-owner-channel-preflight.cjs', import.meta.url));
+        const result = spawnSync(process.execPath, [helper, ...processes.map(({ child }) => String(child.pid)), directory],
+            { encoding: 'utf8', timeout: 5000 });
+        assert.ifError(result.error);
+        assert.equal(result.status, 2, result.stderr);
+        if (result.stdout) assert.equal(JSON.parse(result.stdout).ancestorSearchVerified, false);
     });
 
 test('private Unix socket carries stock waiting reports between separate processes',

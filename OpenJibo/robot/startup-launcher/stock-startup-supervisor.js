@@ -40,13 +40,11 @@ function open(options, ssm, timeoutMs) {
             requireActive(cancellation);
             var waiting = owner.observeStartupWaitingOwner(channel)(expected, cancellation.signal);
             var exit = proc.observeExit(pending, cancellation, systemBootId);
-            return Promise.all([exit, waiting, ssm.restore(pending, cancellation, exit)]);
+            return Promise.all([exit, waiting, ssm.restore(pending, cancellation, exit, waiting)]);
         }).then(function (reports) {
             return {
                 exit: reports[0],
-                waiting: reports[1],
-                rendererExitVerifiedBeforeCleanupTerminate:
-                    !!reports[2] && reports[2].rendererExitVerifiedBeforeCleanupTerminate === true
+                waiting: reports[1]
             };
         });
     }

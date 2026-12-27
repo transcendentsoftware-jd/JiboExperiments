@@ -5,18 +5,17 @@ The attended runner must return `rollbackEvidence` in its final JSONL result.
 Apply the shared supervisor receipt change to the lab branch if its 1.9.2 runner
 does not yet return those fields.
 
-Use the reviewed 1.9.2 lab configuration with `terminateStoppedStartup` enabled.
-The shared dispatch fixture now exercises this opt-in. It verifies the original
-renderer exit and rechecks the stopped registration before sending one
-termination request. A changed registration or a waiting display that stays
-hidden leaves rollback pending. The native trial still needs its own receipt
-from the 1.9.2 recovery path.
+The native same-boot crash trial is pending an SSM cleanup operation that can
+target the verified launch. The shared supervisor ignores the old
+`terminateStoppedStartup` setting. After a renderer has exited, it waits for
+the stock registration to stop and for the waiting display to return. A
+changed registration or a hidden display leaves rollback pending and retains
+the trial alias for a retry. Preserve the pending receipt and display evidence
+if stock SSM needs a reboot to recover.
 
-The stock ARM runtime probe also passed with Node 5.10.0 embedded in Electron
-1.0.1. It used a disposable child process, synthetic SSM responses and a fixture
-window. The receipt field `stoppedRendererBaselineRestored` confirms that this
-older runtime executed the opt-in path. Record the native SSM 14.2.9 result
-separately.
+The procedure below and its verifier document the previous receipt contract.
+Use them to inspect retained evidence. A new native trial needs a reviewed
+instance-bound recovery path and verification of the corresponding receipt.
 
 1. Use a fresh signed sequence. Start recording the display with stock SSM’s
    waiting screen visible. Save stdout from a single attended run to a new

@@ -375,7 +375,7 @@ if (process.argv[2] === '--fixture-only') {
     });
 
     async function exerciseStockRollback(t, { alreadyStopped = false, terminateStoppedStartup = false,
-        showOnTerminate = true, registrationChanges = false } = {}) {
+        showOnTerminate = true, registrationChanges = false, staleRunning = false, replacement = false } = {}) {
         const { root, service, options, packets } = state(t);
         const developerSkillRoot = scratch();
         t.after(() => rmSync(developerSkillRoot, { recursive: true, force: true }));
@@ -410,8 +410,12 @@ if (process.argv[2] === '--fixture-only') {
                 const replaced = registrationChanges && !running && calls.length === 2;
                 response.end(JSON.stringify({ skills: listed ? [
                     { name: 'openjibo-startup', path: wrongPath || replaced ? '/fixture/other' : alias + '/',
-                        version: '0.3.1', running: running || staleAfterExit },
+                        version: '0.3.1', running: running || staleAfterExit || replacement && calls.length === 3 },
                 ] : [] }));
+                if ((staleRunning || replacement) && !wrongPath && !running && !staleAfterExit && !visible) {
+                    visible = true;
+                    window.emit('show');
+                }
                 staleAfterExit = false;
             } else if (request.url === '/terminate') {
                 const chunks = [];
@@ -450,6 +454,7 @@ if (process.argv[2] === '--fixture-only') {
             assert.equal(code, null);
             assert.equal(signal, 'SIGKILL');
             running = false;
+            staleAfterExit = staleRunning;
             assert.equal(visible, false);
         }
         const outcome = await controller.recover();
@@ -460,23 +465,35 @@ if (process.argv[2] === '--fixture-only') {
             assert.equal(JSON.parse(readFileSync(join(alias, 'package.json'))).name, 'openjibo-startup');
             return;
         }
+        if (replacement) {
+            assert.equal(outcome.state, 'rollback-pending');
+            assert.equal(outcome.rollbackEvidence, undefined);
+            assert.deepEqual(calls, ['GET /skill/list', 'GET /skill/list', 'GET /skill/list']);
+            assert.equal(JSON.parse(readFileSync(join(alias, 'package.json'))).name, 'openjibo-startup');
+            return;
+        }
         const expectedCalls = ['GET /skill/list'];
-        if (alreadyStopped && terminateStoppedStartup) expectedCalls.push('GET /skill/list');
-        if (!alreadyStopped || terminateStoppedStartup) {
+        if (!alreadyStopped) {
             expectedCalls.push('POST /terminate', '{"command":"openjibo-startup"}', 'GET /skill/list');
         }
-        expectedCalls.push('GET /skill/list', 'POST /skill/refresh', 'GET /skill/list');
-        assert.deepEqual(calls, expectedCalls);
-        if (!showOnTerminate || alreadyStopped && !terminateStoppedStartup) {
+        expectedCalls.push('GET /skill/list');
+        if (!showOnTerminate || alreadyStopped && !staleRunning) {
             assert.equal(outcome.state, 'rollback-pending');
             assert.equal(outcome.rollbackEvidence, undefined);
             assert.equal(visible, false);
+            assert.deepEqual(calls, expectedCalls);
+            assert.equal(JSON.parse(readFileSync(join(alias, 'package.json'))).name, 'openjibo-startup');
+            calls.length = 0;
+            visible = true;
+            assert.equal((await controller.recover()).state, 'baseline-restored');
+            assert.deepEqual(calls, ['GET /skill/list', 'GET /skill/list', 'GET /skill/list', 'POST /skill/refresh', 'GET /skill/list']);
             return;
         }
+        expectedCalls.push('GET /skill/list', 'POST /skill/refresh', 'GET /skill/list');
+        assert.deepEqual(calls, expectedCalls);
         assert.equal(outcome.state, 'baseline-restored');
         assert.equal(outcome.rollbackEvidence.rendererExitVerified, true);
-        assert.equal(outcome.rollbackEvidence.rendererExitVerifiedBeforeCleanupTerminate,
-            alreadyStopped && terminateStoppedStartup);
+        assert.equal(outcome.rollbackEvidence.rendererExitVerifiedBeforeCleanupTerminate, false);
         assert.equal(outcome.rollbackEvidence.waitingScreenRecheckedAfterExitProof, true);
         assert.equal(visible, true);
         assert.equal(service.selection().state, 'baseline');
@@ -489,12 +506,18 @@ if (process.argv[2] === '--fixture-only') {
     test('an already-stopped renderer with a hidden waiting screen leaves rollback pending',
         linux, t => exerciseStockRollback(t, { alreadyStopped: true }));
 
-    test('an opted-in stopped renderer restores the waiting screen through one terminate dispatch',
+    test('legacy opt-in cannot dispatch name-based termination for a stopped renderer',
         linux, t => exerciseStockRollback(t, { alreadyStopped: true, terminateStoppedStartup: true }));
 
-    test('an opted-in stopped renderer still needs a fresh waiting screen before issuing a rollback receipt',
+    test('a live terminate without a waiting screen preserves registration for retry',
+        linux, t => exerciseStockRollback(t, { showOnTerminate: false }));
+
+    test('a dead renderer with a stale running record waits for SSM to stop without sending terminate',
+        linux, t => exerciseStockRollback(t, { alreadyStopped: true, terminateStoppedStartup: true, staleRunning: true }));
+
+    test('a running replacement discovered after waiting restoration blocks registration cleanup',
         linux, t => exerciseStockRollback(t, {
-            alreadyStopped: true, terminateStoppedStartup: true, showOnTerminate: false
+            alreadyStopped: true, terminateStoppedStartup: true, staleRunning: true, replacement: true
         }));
 
     test('a changed stopped registration is left alone after the exit proof',

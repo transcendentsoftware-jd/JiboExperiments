@@ -244,11 +244,10 @@ function checkStoppedRendererRecovery() {
         if (route === 'GET /skill/list') {
             res.end(JSON.stringify({ skills: listed ?
                 [{ name: 'openjibo-startup', version: '0.3.1', path: alias, running: false }] : [] }));
-        } else if (route === 'POST /terminate') {
-            visible = true;
-            waiting.emit('show');
-            res.writeHead(204);
-            res.end();
+            if (!visible) {
+                visible = true;
+                waiting.emit('show');
+            }
         } else if (route === 'POST /skill/refresh') {
             listed = false;
             res.writeHead(204);
@@ -288,12 +287,12 @@ function checkStoppedRendererRecovery() {
         server.close();
         assert.strictEqual(result.state, 'baseline-restored');
         assert.strictEqual(result.rollbackEvidence.rendererExitVerified, true);
-        assert.strictEqual(result.rollbackEvidence.rendererExitVerifiedBeforeCleanupTerminate, true);
+        assert.strictEqual(result.rollbackEvidence.rendererExitVerifiedBeforeCleanupTerminate, false);
         assert.strictEqual(result.rollbackEvidence.waitingScreenRecheckedAfterExitProof, true);
         assert.strictEqual(visible, true);
         assert.strictEqual(fs.existsSync(alias), false);
-        assert.deepStrictEqual(requests, ['GET /skill/list', 'GET /skill/list', 'POST /terminate',
-            'GET /skill/list', 'POST /skill/refresh', 'GET /skill/list']);
+        assert.deepStrictEqual(requests, ['GET /skill/list', 'GET /skill/list', 'GET /skill/list',
+            'POST /skill/refresh', 'GET /skill/list']);
     }, function (error) {
         if (server.listening) server.close();
         throw error;
