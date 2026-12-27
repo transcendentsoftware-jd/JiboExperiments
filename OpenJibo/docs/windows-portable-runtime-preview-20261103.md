@@ -22,7 +22,9 @@ attestation verification support. The check needs at least 4 GiB RAM in Docker,
 1 GiB available on Windows, and 3 GiB free on the installation drive. Use a local
 Docker Desktop context.
 
-Open PowerShell in the `OpenJibo` directory of a trusted, current checkout.
+Use the [verified tools ZIP and PowerShell unpack steps](https://openjibo.com/downloads.html#standalone-tools).
+Continue in the extracted tools folder or open PowerShell in the `OpenJibo`
+directory of a trusted, current checkout.
 The commands create a fresh installation folder under your Windows user profile
 and use loopback port 8099. Change the port before running this block if 8099 is
 already in use. Keep the same PowerShell window open for the next steps.

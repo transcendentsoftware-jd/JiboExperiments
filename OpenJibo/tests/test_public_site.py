@@ -253,6 +253,11 @@ class PublicSiteTests(unittest.TestCase):
         resume = page.commands['resume-command']
         self.assertIn('preview_project="openjibo-preview-$(date -u +%Y%m%d%H%M%S)"', prepare)
         self.assertIn('preview_dir="$HOME/Downloads/$preview_project"', prepare)
+        self.assertIn('preview_tools_dir="$PWD"', prepare)
+        self.assertNotIn('git --version', check)
+        for command in (prepare, launch, stop, resume):
+            self.assertIn('cd "${preview_tools_dir:?', command)
+            self.assertNotIn('$HOME/JiboExperiments', command)
         self.assertIn("sudo -v", check)
         self.assertIn("local_docker context inspect", check)
         self.assertIn("if [[ $endpoint != unix:///?* ]]", check)
@@ -267,7 +272,7 @@ class PublicSiteTests(unittest.TestCase):
         self.assertIn("http://127.0.0.1:%s/health", launch)
         self.assertIn('http://127.0.0.1:${preview_port:?Run step 3 in this terminal first}/health', health)
         self.assertIn('${preview_dir:?Run step 2 in this terminal first}', launch)
-        self.assertIn('OpenJibo/scripts/cloud/launch-published-starter.py', stop)
+        self.assertIn('python3 -I -B scripts/cloud/launch-published-starter.py', stop)
         self.assertIn('--directory "$preview_dir" --project "$preview_project"', stop)
         self.assertIn('--port "${preview_port:?Use the original preview port}" --sudo-docker --stop', stop)
         self.assertIn('--directory "${preview_dir:?Use the original preview directory}"', resume)
