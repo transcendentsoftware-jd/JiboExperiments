@@ -102,10 +102,13 @@ for a redacted report that can accompany a support request.
 
 ### Linux ARM64 setup
 
-Run these steps on the actual Linux ARM64 host. The hosted Ubuntu 24.04
-ARM64 runner passed source startup, repeat startup, separate-volume restore,
-and recorded speech. Physical Raspberry Pi and signed ARM64 downloads remain
-open.
+Run these steps on the actual Linux ARM64 host. On hosted Ubuntu 24.04 ARM64,
+revision `ba57e4bdbd64095edfd8aca46d6415ec03af8423` passed fresh and repeat
+startup and a separate-volume restore of both databases and API data. A
+separate audio candidate at the same revision passed recorded speech and the
+authenticated socket checks. Physical Raspberry Pi and signed ARM64 downloads
+remain open. [Source install and recovery](https://github.com/transcendentsoftware-jd/JiboExperiments/actions/runs/52141201096) ·
+[Speech and sockets](https://github.com/transcendentsoftware-jd/JiboExperiments/actions/runs/52141270734)
 
 1. Install Docker with Compose v2, start the local engine, and run the
    [ARM64 host check](#check-prerequisites-first) from `OpenJibo`.
