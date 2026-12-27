@@ -232,6 +232,7 @@ jobs:
           python3 -m zipfile -e "$archive" "$work"
           cd "$work"
           export COMPOSE_PROJECT_NAME="openjibo-arm64-starter-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          export COMPOSE_PROFILES=self-hosted
           project_label="label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"
           existing_containers=$(docker container ls --all --quiet --filter "$project_label")
           existing_networks=$(docker network ls --quiet --filter "$project_label")
