@@ -182,20 +182,46 @@ def collect_preflight(docker, env, endpoint):
     return preflight.collect_report(pinned_endpoint=endpoint)
 
 
+def load_avx2_preflight():
+    spec = importlib.util.spec_from_file_location("launcher_cpu", Path(__file__).with_name("preflight-whisper-avx2.py"))
+    cpu = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cpu)
+    return cpu
+
+
 def check_avx2_daemon(endpoint, confirmed_local):
     if not confirmed_local:
         raise ValueError("AVX2 needs explicit confirmation that Docker runs on this native Linux host")
     if endpoint != "unix:///var/run/docker.sock":
         raise ValueError("AVX2 launcher only supports the confirmed local system Docker socket")
-    spec = importlib.util.spec_from_file_location("launcher_cpu", Path(__file__).with_name("preflight-whisper-avx2.py"))
-    cpu = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cpu)
+    cpu = load_avx2_preflight()
     report = cpu.assess(platform.system(), platform.machine(), Path("/proc/cpuinfo").read_text())
     if not report["avx2_cpu_prerequisites_passed"]:
         raise ValueError("Local processors do not all support the AVX2 image prerequisites")
 
 
-def check(directory, project, port, docker, env, avx2_local_daemon=False):
+def check_desktop_avx2_selection(image, endpoint):
+    if image != PRIVACY_AVX2_IMAGE:
+        raise LaunchCheckError("Windows AVX2 opt-in requires runtime-preview-41768412801")
+    if endpoint.lower() != load_avx2_preflight().DESKTOP_ENDPOINT.lower():
+        raise LaunchCheckError("Windows AVX2 requires the local Docker Desktop Linux engine pipe")
+
+
+def probe_desktop_avx2(docker, env):
+    cpu = load_avx2_preflight()
+
+    def command(*args):
+        return run(docker + list(args), env, timeout=30)
+
+    try:
+        result = cpu.assess_desktop(platform.system(), platform.machine(), command)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise LaunchCheckError("Windows AVX2 CPU probe failed; check Docker Desktop and the cached portable preview") from None
+    if not result["avx2_cpu_prerequisites_passed"]:
+        raise LaunchCheckError("Docker Desktop does not expose every instruction required by the AVX2 preview")
+
+
+def check(directory, project, port, docker, env, avx2_local_daemon=False, avx2_docker_desktop=False):
     parameters(project, port)
     directory = checked_files(directory)
     version, image = manifest_identity((directory / "MANIFEST.json").read_bytes())
@@ -203,18 +229,23 @@ def check(directory, project, port, docker, env, avx2_local_daemon=False):
     if system not in ("Linux", "Windows") or platform.machine().lower() not in ("x86_64", "amd64"):
         raise LaunchCheckError("Launcher requires native x86_64 Linux or Windows with Linux Docker Desktop")
     avx2_image = image in AVX2_IMAGES
-    if system == "Windows" and avx2_image:
-        raise LaunchCheckError("AVX2 requires the confirmed native Linux daemon host; use portable on Windows")
+    desktop_avx2 = system == "Windows" and avx2_image
+    if desktop_avx2 and not avx2_docker_desktop:
+        raise LaunchCheckError("AVX2 requires a confirmed native Linux daemon or explicit --avx2-docker-desktop on Windows")
+    if avx2_docker_desktop and not desktop_avx2:
+        raise LaunchCheckError("--avx2-docker-desktop requires a Windows host and an AVX2 preview")
     binaries = ("docker", "powershell.exe") if system == "Windows" else ("docker", "bash", "openssl")
     for binary in binaries:
         if not shutil.which(binary):
             raise LaunchCheckError("Required executable missing")
     endpoint = local_docker_endpoint(docker, env, system)
+    if desktop_avx2:
+        check_desktop_avx2_selection(image, endpoint)
     pinned_docker = docker + ["--host", endpoint]
     report = collect_preflight(pinned_docker, env, endpoint)
     if not report["preflight_passed"]:
         raise ValueError("Host preflight failed: " + ",".join(report["issues"]))
-    if avx2_image:
+    if avx2_image and not desktop_avx2:
         check_avx2_daemon(endpoint, avx2_local_daemon)
     server = report["docker_server"]
     if server["architecture"].lower() not in ("x86_64", "amd64"):
@@ -235,9 +266,12 @@ def check(directory, project, port, docker, env, avx2_local_daemon=False):
         raise ValueError("Project resource names already exist, even without labels")
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", port))
-    return directory, {"checked": True, "project": project, "port": port,
-                       "version": version, "runtime_image": image, "docker_started": False,
-                       "scope": "Prerequisites and current conflicts only; no capacity or physical-robot certification."}, pinned_docker
+    result = {"checked": True, "project": project, "port": port,
+              "version": version, "runtime_image": image, "docker_started": False,
+              "scope": "Prerequisites and current conflicts only; no capacity or physical-robot certification."}
+    if desktop_avx2:
+        result["avx2_cpu_probe"] = "required-before-start"
+    return directory, result, pinned_docker
 
 
 class NoHealthRedirect(urllib.request.HTTPRedirectHandler):
@@ -265,10 +299,14 @@ def preview_override(port):
             '      OpenJibo__Stt__WhisperThreads: "4"\n')
 
 
-def start(directory, project, port, docker, env, avx2_local_daemon=False):
+def start(directory, project, port, docker, env, avx2_local_daemon=False, avx2_docker_desktop=False):
     # Recheck immediately before any mutation. Failed attempts are retained and
     # cannot be silently reinitialized or upgraded by this fresh-only launcher.
-    directory, report, pinned_docker = check(directory, project, port, docker, env, avx2_local_daemon)
+    directory, report, pinned_docker = check(directory, project, port, docker, env,
+                                             avx2_local_daemon, avx2_docker_desktop)
+    if avx2_docker_desktop:
+        probe_desktop_avx2(pinned_docker, env)
+        report["avx2_cpu_probe"] = "passed"
     lock = directory / ".preview-launch.lock"
     with lock.open("x") as stream:
         stream.write("Fresh launch attempted; preserve environment and volumes.\n")
@@ -377,7 +415,8 @@ def resume_preview(docker, env, port, containers, readback):
     return state
 
 
-def preview_lifecycle(directory, project, port, docker, env, stop=False, resume=False, avx2_local_daemon=False):
+def preview_lifecycle(directory, project, port, docker, env, stop=False, resume=False,
+                      avx2_local_daemon=False, avx2_docker_desktop=False):
     parameters(project, port)
     directory = checked_files(directory, launched=True)
     version, image = manifest_identity((directory / "MANIFEST.json").read_bytes())
@@ -414,16 +453,26 @@ def preview_lifecycle(directory, project, port, docker, env, stop=False, resume=
         if (platform.machine().lower() not in ("x86_64", "amd64") or
                 run(pinned_docker + ["info", "--format", "{{.Architecture}}"], env).lower() not in ("x86_64", "amd64")):
             raise LaunchCheckError("Preview resume requires an x86_64 host and Linux Docker engine")
+        if avx2_docker_desktop and (system != "Windows" or image not in AVX2_IMAGES):
+            raise LaunchCheckError("--avx2-docker-desktop requires a Windows host and an AVX2 preview")
         if image in AVX2_IMAGES:
-            if system != "Linux" or endpoint != "unix:///var/run/docker.sock":
-                raise LaunchCheckError("AVX2 resume requires the confirmed native Linux daemon")
-            check_avx2_daemon(endpoint, avx2_local_daemon)
+            if system == "Windows":
+                if not avx2_docker_desktop:
+                    raise LaunchCheckError("Windows AVX2 resume requires --avx2-docker-desktop")
+                check_desktop_avx2_selection(image, endpoint)
+                probe_desktop_avx2(pinned_docker, env)
+            else:
+                if endpoint != "unix:///var/run/docker.sock":
+                    raise LaunchCheckError("AVX2 resume requires the confirmed native Linux daemon")
+                check_avx2_daemon(endpoint, avx2_local_daemon)
         containers = resume_preview(pinned_docker, env, port, containers, readback)
     result = {"project": project, "port": port, "version": version,
               "stopped": not any(entry.running for entry in containers.values()),
               "services": {name: {"running": entry.running} for name, entry in sorted(containers.items())}}
     if resume:
         result["health_passed"] = True
+        if avx2_docker_desktop:
+            result["avx2_cpu_probe"] = "passed"
     return result
 
 
@@ -438,8 +487,11 @@ def main():
     action.add_argument("--status", action="store_true", help="Report services in this existing preview")
     action.add_argument("--stop", action="store_true", help="Stop services in this preview and keep the installation")
     action.add_argument("--resume", action="store_true", help="Resume the existing preview and verify health")
-    parser.add_argument("--avx2-local-daemon", action="store_true",
-                        help="Confirm Docker daemon runs on this same native Linux host; required for AVX2, never selects a profile")
+    avx2 = parser.add_mutually_exclusive_group()
+    avx2.add_argument("--avx2-local-daemon", action="store_true",
+                      help="Confirm the AVX2 preview uses this same native Linux host")
+    avx2.add_argument("--avx2-docker-desktop", action="store_true",
+                      help="Opt in to the Windows AVX2 preview and probe the local Linux engine before start or resume")
     args = parser.parse_args()
     docker = ["sudo", "-n", "docker"] if args.sudo_docker else ["docker"]
     try:
@@ -448,10 +500,12 @@ def main():
         env = clean_environment()
         if args.status or args.stop or args.resume:
             result = preview_lifecycle(args.directory, args.project, args.port, docker, env,
-                                       stop=args.stop, resume=args.resume, avx2_local_daemon=args.avx2_local_daemon)
+                                       stop=args.stop, resume=args.resume, avx2_local_daemon=args.avx2_local_daemon,
+                                       avx2_docker_desktop=args.avx2_docker_desktop)
         else:
             operation = start if args.start else check
-            result = operation(args.directory, args.project, args.port, docker, env, args.avx2_local_daemon)
+            result = operation(args.directory, args.project, args.port, docker, env,
+                               args.avx2_local_daemon, args.avx2_docker_desktop)
             if not args.start:
                 _, result, _ = result
         print(json.dumps(result, sort_keys=True))

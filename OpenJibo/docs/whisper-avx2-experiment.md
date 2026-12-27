@@ -25,8 +25,8 @@ py -3 -B scripts/cloud/preflight-whisper-avx2.py --docker-desktop
 
 The explicit option runs one disposable, read-only container with networking
 disabled and pulling disabled. Its result covers the engine's CPU flags.
-See the [Windows AVX2 runtime rehearsal](windows-portable-runtime-preview-20261103.md#avx2-runtime-compatibility-rehearsal)
-for the remaining launcher and recovery checks.
+See the [Windows AVX2 launch and recovery rehearsal](windows-portable-runtime-preview-20261103.md#avx2-launch-and-recovery-rehearsal)
+for the signed preview results.
 
 The Ubuntu acceptance laptop reported an i5-8250U (four cores, eight threads)
 and all required flags. Keep `base.en`, four inference threads, audio fixtures,

@@ -1,10 +1,10 @@
-# Portable preview on Windows Docker Desktop
+# Runtime preview on Windows Docker Desktop
 
 The fresh preview launcher supports Windows x86_64 with a local Docker Desktop
 Linux daemon. It uses the signed starter's existing PowerShell initializer;
 Bash and OpenSSL are not Windows launcher prerequisites. Native Linux launch
-behavior remains available. AVX2 retains its confirmed native Linux requirement;
-select portable on Windows.
+behavior remains available. Portable is the default on Windows. The AVX2
+profile of this exact preview has a [Windows opt-in](#opt-in-avx2-on-windows).
 
 The runtime remains `runtime-preview-41768412801`, source
 `cb33f0c46aacfa062e3fb351196f6e3be2641d8a`. This launcher update does not rebuild
@@ -118,6 +118,41 @@ then [verify and restore into a separate project](self-hosted-recovery.md#rehear
 Preserve files and volumes after a failed start. The fresh launcher refuses
 existing project resources.
 
+## Opt-in AVX2 on Windows
+
+Use Windows x86-64 with a local Docker Desktop Linux engine and the exact
+`runtime-preview-41768412801` signed AVX2 starter. If you have not already run
+the portable preview, cache its pinned image in Docker Desktop:
+
+```powershell
+docker --context desktop-linux pull ghcr.io/transcendent-software-llc/openjibo-runtime@sha256:e624e4b665c671270ce9ce1f7368799c61c6111e2156fd9049fa9845c6a81d5a
+```
+
+From `OpenJibo`, create a fresh project and select an unused loopback port.
+Run the following block. Keep the directory, project and port for future commands.
+
+```powershell
+$previewProject = 'openjibo-preview-avx2-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+$previewRoot = Join-Path $env:LOCALAPPDATA 'OpenJibo\Previews'
+New-Item -ItemType Directory -Path $previewRoot -Force -ErrorAction Stop | Out-Null
+$previewDir = Join-Path $previewRoot $previewProject
+$previewPort = 8100
+$previewArgs = @('--directory', $previewDir, '--project', $previewProject, '--port', "$previewPort")
+py -3 -I -B scripts/cloud/prepare-published-starter.py --channel preview --version runtime-preview-41768412801 --cpu-profile avx2 --destination $previewDir --download-with-gh
+if ($LASTEXITCODE -ne 0) { throw 'Signed AVX2 preparation failed.' }
+py -3 -I -B scripts/cloud/launch-published-starter.py @previewArgs --avx2-docker-desktop
+if ($LASTEXITCODE -ne 0) { throw 'AVX2 preflight failed.' }
+py -3 -I -B scripts/cloud/launch-published-starter.py @previewArgs --avx2-docker-desktop --start
+if ($LASTEXITCODE -ne 0) { throw 'AVX2 startup failed. Keep the installation files and volumes.' }
+```
+
+The read-only check reports `avx2_cpu_probe: required-before-start`. Startup
+probes the actual Docker Desktop Linux engine using a disposable, network-disabled
+container from the cached portable image. The launcher initializes the AVX2
+installation only after the probe passes. Expect `avx2_cpu_probe: passed` and
+`health_passed: true`. For repeat startup, use `--resume --avx2-docker-desktop`
+with the original `$previewArgs`. The same CPU probe runs before resume.
+
 ## Keep the ZIP and attestation
 
 The guided commands keep the prepared installation. If you also want the
@@ -174,14 +209,31 @@ The AVX2 starter passed signed preparation on the same Windows host. Its archive
 SHA-256 was `6124c5876c6f3fb4230ddea4c7a3129c16ede5d63bfb8fb87d255959006f9e50`
 and its runtime digest was
 `sha256:0751de785ba77dd15725ba76ec5cee6c83624b1946c03eab6c212f64205abe92`.
-The fixture exercised the pinned runtime directly. The current public launcher
-still refuses AVX2 on Windows. Startup through an AVX2-capable launcher,
-restart persistence and separate-volume restore are open under
-[HOST-WIN-AVX2](oobe-and-repeat-deployment-test-plan.md#host-win-avx2--windows-docker-desktop).
+The first fixture exercised the pinned runtime directly. A subsequent
+[launcher rehearsal](#avx2-launch-and-recovery-rehearsal) exercised the same
+image through signed preparation, startup, stop and resume, and separate restore.
 
 The local `windows-docker-desktop-avx2-qualification.zip` has the CPU check,
 signed preparation receipt, synthetic input and per-turn results. Its SHA-256
 is `8f1abbc390fc48b733072442116a84bd2ddcf4fce7d463536dac7c9f73e4fabf`.
+
+### AVX2 launch and recovery rehearsal
+
+The opt-in launcher passed signed preparation, read-only preflight, fresh start,
+stop and resume on Windows. Resume kept the original environment, named volumes,
+and successful migration container. The backup restored both databases and the
+API volume into a distinct project. Recovery writes survived replacement of the
+recovered API and a database restart while the original markers stayed unchanged.
+One authenticated synthetic speech turn passed with local Whisper after fresh
+start, after resume and in the restored installation.
+
+These checks cover a fresh installation and same-release recovery with the
+exact signed AVX2 preview. Physical robots and cross-version recovery have
+their own tests.
+
+The local `windows-docker-desktop-avx2-launch-recovery.zip` contains the
+redacted receipt and fixture driver. Its SHA-256 is
+`a7acb43a0fffd068713c97db94712412d4cf13246e157c95f5812897387d37bc`.
 
 ### Portable acceptance notes
 

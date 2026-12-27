@@ -170,11 +170,12 @@ The [runtime compatibility rehearsal](windows-portable-runtime-preview-20261103.
 confirmed the CPU flags inside the local daemon, the signed AVX2 starter and
 authenticated local speech for the pinned runtime. From `OpenJibo`, use
 `py -3 -B scripts/cloud/preflight-whisper-avx2.py --docker-desktop` to repeat
-the CPU check with the portable preview already cached. Keep the launcher path
-open until it verifies the actual local daemon's capabilities, rejects an
-ineligible daemon before startup, and passes HOST-01 through HOST-03 on the
-same Windows host. Check speech again after replacement and on recovery's
-distinct volumes. Windows portable remains the supported installation path.
+the CPU check with the portable preview already cached. The
+[signed launcher rehearsal](windows-portable-runtime-preview-20261103.md#avx2-launch-and-recovery-rehearsal)
+passed HOST-01 through HOST-03 for the AVX2 preview on the same Windows host,
+including speech after resume and in the recovered installation. Retest with
+the exact signed candidate digest and Docker engine when either changes.
+Windows portable remains the default installation path.
 
 ### HOST-ARM64-01 · Physical hardware
 

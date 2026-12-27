@@ -149,7 +149,7 @@ def verify_conversion_target(stack, work, planner, revision):
         raise ValueError("The published runtime did not produce the expected handoff receipt")
 
 
-def restore(source, target, backup, source_stack, stack, port, env):
+def restore(source, target, backup, source_stack, stack, port, env, source_port=19987):
     target.mkdir(mode=0o700)
     retained = (backup / "configuration.env").read_bytes()
     if retained != env:
@@ -165,9 +165,10 @@ def restore(source, target, backup, source_stack, stack, port, env):
     initializer.parent.chmod(0o755)
     initializer.chmod(0o755)
     override = (source / "preview-launch.compose.yaml").read_text()
-    if override.count("127.0.0.1:19987:8080") != 1:
+    source_binding = f"127.0.0.1:{source_port}:8080"
+    if override.count(source_binding) != 1:
         raise ValueError("Unexpected original preview port")
-    (target / "preview-launch.compose.yaml").write_text(override.replace("127.0.0.1:19987:8080", f"127.0.0.1:{port}:8080"))
+    (target / "preview-launch.compose.yaml").write_text(override.replace(source_binding, f"127.0.0.1:{port}:8080"))
 
     run(stack + ["create", "--no-build", "postgres", "api"], "Create stopped recovery containers")
     verify_separate_volumes(source_stack, stack)
