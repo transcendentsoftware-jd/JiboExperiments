@@ -20,6 +20,7 @@
         <li><a href="https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/platform-setup-guide.md#linux-arm64-setup">Linux ARM64</a> — follow the experimental build from source. Signed previews are x86-64.</li>
         <li><a href="https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/platform-setup-guide.md#macos-setup">macOS</a> — see the experimental Intel build or use a separate Linux host from Apple Silicon.</li>
       </ul>
+      <p><a href="#standalone-tools">Download the standalone tools for Windows or Linux</a>.</p>
       <p>Already installed? <a href="#preview-recovery">Resume, back up, or recover a preview</a>.</p>
     </article>
     <article class="hosting-card">
@@ -42,6 +43,43 @@
       <p><a class="text-link" href="https://servers.jiborevival.com/">Compare community servers ↗</a></p>
     </article>
   </div>
+</section>
+<section class="shell section-block step" id="standalone-tools" aria-labelledby="standalone-tools-title">
+  <div class="section-heading"><h2 id="standalone-tools-title">Download the server preview tools</h2></div>
+  <p>Use this option to prepare, start, or recover the preview on Windows or Linux x86-64 without cloning the repository. The tools verify and download the runtime starter separately.</p>
+  <p><a class="text-link" href="https://github.com/transcendentsoftware-jd/JiboExperiments/releases/download/preview-tools-e54516ca1a32/openjibo-preview-tools-e54516ca1a32.zip">Download the tools ZIP →</a> · <a href="https://github.com/transcendentsoftware-jd/JiboExperiments/releases/tag/preview-tools-e54516ca1a32">Checksum and release notes</a></p>
+  <p>Open a terminal in the folder where you saved the ZIP. These commands check the file before extracting it to a new folder.</p>
+  <details class="technical">
+    <summary>Verify and unpack on Windows</summary>
+    <div class="command-heading"><span>PowerShell</span><button type="button" class="copy-button" data-copy="windows-standalone-unpack-command" data-shell="PowerShell" data-status="standalone-tools-copy-status" hidden>Copy commands</button></div>
+    <pre><code id="windows-standalone-unpack-command">&amp; {
+    $ErrorActionPreference = 'Stop'
+    $archive = 'openjibo-preview-tools-e54516ca1a32.zip'
+    $expected = 'd3113f96d765d38cff3ddebbdc1bb1250cb5e586c644c9791f43bc05311fb9f3'
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant() -ne $expected) {
+        throw 'Tools ZIP checksum mismatch.'
+    }
+    $toolsDir = Join-Path (Get-Location).Path "openjibo-preview-tools-$([guid]::NewGuid())"
+    Expand-Archive -LiteralPath $archive -DestinationPath $toolsDir
+    Set-Location -LiteralPath $toolsDir
+}</code></pre>
+  </details>
+  <details class="technical">
+    <summary>Verify and unpack on Linux</summary>
+    <div class="command-heading"><span>Bash</span><button type="button" class="copy-button" data-copy="standalone-unpack-command" data-status="standalone-tools-copy-status" hidden>Copy commands</button></div>
+    <pre><code id="standalone-unpack-command">unpack_openjibo_tools() {
+  local archive='openjibo-preview-tools-e54516ca1a32.zip' tools_dir
+  printf '%s  %s\n' 'd3113f96d765d38cff3ddebbdc1bb1250cb5e586c644c9791f43bc05311fb9f3' "$archive" |
+    sha256sum --strict -c - || return
+  tools_dir=$(mktemp -d 'openjibo-preview-tools.XXXXXX') || return
+  python3 -I -B -m zipfile -e "$archive" "$tools_dir" || return
+  cd -- "$tools_dir"
+}
+unpack_openjibo_tools</code></pre>
+  </details>
+  <p>Continue in that folder with the <a href="https://github.com/transcendentsoftware-jd/JiboExperiments/blob/e54516ca1a32af7acb5ad250fd6e8a75c5686799/OpenJibo/docs/standalone-preview-tools.md">standalone setup guide</a>.</p>
+  <p>On Windows, use <code>python</code> if <code>py -3</code> is unavailable and <code>python --version</code> reports Python 3.9 or newer.</p>
+  <p id="standalone-tools-copy-status" class="copy-status" role="status" aria-live="polite"></p>
 </section>
 <section class="shell hero download-hero"><p class="crumb"><a href="index.html">Home</a> / Server preview</p><p class="eyebrow">For Linux tinkerers · Experimental preview</p><h1>Let’s get a test<br>server running.</h1><p class="lede">Try OpenJibo on your computer, without changing your robot. We’ll check your setup, verify the download, and start a separate test server.</p><div class="notice"><p><strong>A preview, not a robot installer.</strong> This guide is for a fresh native Linux x86_64 setup. Not a stable release, and not an update to an existing installation. If you’re looking for help with a physical Jibo, <a href="https://www.jiborevival.com/">start with the revival community</a>.</p></div></section>
 <div class="shell guide-layout">

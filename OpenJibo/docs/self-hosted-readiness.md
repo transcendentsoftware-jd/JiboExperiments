@@ -104,6 +104,11 @@ AutoMod planner. Verification checks transfer integrity against the hash you
 retained. Robot compatibility, installation and apply readiness are still
 separate checks.
 
+If verification reports a missing file or a mismatch, copy both files again
+from the same export without opening and saving them in an editor. Use the
+original `reportSha256` printed by the exporter. If the report says the target
+was withheld, resolve the listed checks and export a fresh packet first.
+
 ### Verify and export an offline plan in one step
 
 Use the combined handoff from the extracted Open Jibo tools folder. Supply the

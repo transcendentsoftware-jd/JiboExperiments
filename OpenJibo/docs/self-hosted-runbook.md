@@ -18,9 +18,18 @@ to export configuration observations and a selected conversion target. For new
 OOBE hardware and repeat deployment, use the [separate test plan](oobe-and-repeat-deployment-test-plan.md).
 
 Check the [OS/architecture matrix and read-only host checker](platform-setup-guide.md#check-prerequisites-first)
-before installation. Windows and macOS have Compose script paths, but still
-need complete host acceptance; the published-preview Python launcher is native
-Linux only. Current preview image evidence is Linux/amd64.
+before installation. Choose the setup path for your host and installation:
+
+| Host | Setup path |
+| --- | --- |
+| Windows x86-64 with Docker Desktop | Use the [signed portable preview guide](windows-portable-runtime-preview-20261103.md) for a fresh setup on the local Linux engine. Use the [version-pair guide](preview-upgrade-recovery-20261103.md#windows-portable-signed-upgrade-and-recovery) to check whether an existing installation qualifies for the rehearsed upgrade. |
+| Native Linux x86-64 | Follow the [signed preview guide](integration-transfer-runtime-preview-20261103.md#prepare-and-launch) for a fresh setup with a local Linux/amd64 engine. Choose portable unless the separate AVX2 check passes. |
+| Native Ubuntu ARM64 | Follow the [ARM64 source setup](platform-setup-guide.md#linux-arm64-setup). |
+| macOS | Check the [Intel and Apple Silicon paths](platform-setup-guide.md#macos-setup) for the current source and offline options. |
+
+The remaining steps in this runbook apply to the source checkout and its
+Compose files. The signed-preview guides include their own preparation,
+launch, and recovery commands.
 
 Install:
 

@@ -7,7 +7,7 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="shell site-header"><a class="brand" href="index.html" aria-label="OpenJibo home"><span class="brand-eye" aria-hidden="true"></span>OpenJibo<span class="brand-dot">.</span></a><nav aria-label="Main"><a href="#hosting">Ways to connect</a><a href="downloads.html">Get started</a><a href="https://www.jiborevival.com/">Community ↗</a></nav></header>
+<header class="shell site-header"><a class="brand" href="index.html" aria-label="OpenJibo home"><span class="brand-eye" aria-hidden="true"></span>OpenJibo<span class="brand-dot">.</span></a><nav aria-label="Main"><a href="#hosting">Ways to connect</a><a href="#progress">Project progress</a><a href="downloads.html">Get started</a><a href="https://www.jiborevival.com/">Community ↗</a></nav></header>
 <main id="main">
 <section class="shell hero home-hero">
 <div class="hero-copy"><p class="eyebrow"><span class="status-dot" aria-hidden="true"></span>A community revival</p><h1>A little robot.<br>A new <em>beginning.</em></h1><p class="lede">Jibo has a place in our homes—and our hearts. We’re working with the revival community to give his software a path forward.</p><div class="actions"><a class="button primary" href="#start">Find your next step ↓</a><a class="text-link" href="https://www.jiborevival.com/">Meet the community ↗</a></div><p class="hero-note">Independent, community-minded, and still growing.<br>Not affiliated with Jibo, Inc.</p></div>
@@ -48,6 +48,26 @@
 <article class="hosting-card"><span class="badge">In development</span><h3>Your robots. Your server.</h3><p class="hosting-label">Self-hosted hybrid</p><p>Host your own fleet while staying connected to the wider OpenJibo network. This path will require HTTPS and trusted-server registration.</p><p class="small-note">The installable starter is not available yet.</p></article>
 <article class="hosting-card"><span class="badge">Closed preview</span><h3>Let a provider host it.</h3><p class="hosting-label">Managed hosting</p><p>A provider runs the server, with its own accounts, terms, and support. OpenJibo Cloud is one managed hosting option.</p><a class="text-link" href="https://cloud.openjibo.com/">Visit the OpenJibo Cloud preview →</a><p class="small-note">Public signup is not open yet.</p><p><a class="text-link" href="https://servers.jiborevival.com/">Compare community servers ↗</a></p></article>
 </div></div></section>
+<section id="progress" class="shell section-block" aria-labelledby="progress-heading">
+  <div class="section-heading"><h2 id="progress-heading">Project progress</h2></div>
+  <div class="hosting-grid">
+    <article class="hosting-card">
+      <h3>Robot setup and recovery</h3>
+      <p>The Welcome screen, Wi-Fi picker, and recovery flow have passed offline checks using original Jibo software. The next trial covers the physical touchscreen, factory boot, and recovery when the robot cannot be reached over the network.</p>
+      <a class="text-link" href="https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/oobe-and-repeat-deployment-test-plan.md">Follow the robot test plan ↗</a>
+    </article>
+    <article class="hosting-card">
+      <h3>Signed robot updates</h3>
+      <p>The lab has exercised signed Startup updates and rollback. The next firmware 1.9.2 test checks that the stock waiting screen returns after Startup crashes.</p>
+      <a class="text-link" href="https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/robot-build-and-ota-plan.md">Read the update plan ↗</a>
+    </article>
+    <article class="hosting-card">
+      <h3>Server and hosting previews</h3>
+      <p>The self-hosted server preview is available for Windows and Linux. The setup guide also covers the Ubuntu ARM64 source build and current macOS options. OpenJibo Cloud public enrollment is still closed.</p>
+      <a class="text-link" href="downloads.html#setup-options">Find your setup guide →</a>
+    </article>
+  </div>
+</section>
 <section class="shell section-block community-section"><div><p class="eyebrow">Better, together</p><h2>The people behind<br>the next chapter.</h2></div><div><p class="lede">The Jibo Revival Group is the community hub. Transcendent Software LLC maintains these OpenJibo runtime previews and is building the separate OpenJibo Cloud service.</p><p>You can read, learn, and download without a paid-provider account. If you’re just finding your way, the community is a good place to start.</p><div class="actions"><a class="text-link" href="https://www.jiborevival.com/">Visit Jibo Revived ↗</a><a class="text-link" href="https://github.com/Jibo-Revival-Group/JiboExperiments">Explore community code ↗</a></div></div></section>
 <section class="shell section-block faq-section"><div class="section-heading"><p class="eyebrow">A few good questions</p><h2>Before you dive in.</h2></div>
 <details class="faq"><summary>Will downloading this bring my robot online?</summary><p>The preview runs server software on a Windows or Linux host with a Linux Docker engine. To connect a physical Jibo, start with the steps for his installed software. <a href="https://www.jiborevival.com/">Start with the community</a>, or <a href="https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/device-bootstrap.md">read the technical device guide</a>.</p></details>

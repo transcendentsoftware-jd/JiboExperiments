@@ -135,8 +135,33 @@ class Readiness(unittest.TestCase):
 
     def test_verify_target_refuses_a_report_that_withheld_export(self):
         report = self.build(probe_origin='http://127.0.0.1:8080')
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, 'exporter withheld the target'):
             Q.verify_target(self.output, Q.sha(Q.canonical(report)))
+
+    def test_verify_target_reports_which_copy_step_failed_without_printing_origins(self):
+        report = self.build()
+        report_hash = Q.sha(Q.canonical(report))
+        target = self.output / 'target.json'
+        original_target = target.read_bytes()
+
+        def check(pin, expected):
+            result = subprocess.run([sys.executable, '-I', '-B', str(Path(Q.__file__)),
+                                     '--verify-target', str(self.output), pin],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, '')
+            self.assertIn(expected, result.stderr)
+            self.assertNotIn(report['apiOrigin'], result.stderr)
+            self.assertNotIn(str(self.output), result.stderr)
+
+        check('invalid', '64-character reportSha256')
+        check('0' * 64, 'readiness.json does not match')
+        target.unlink()
+        check(report_hash, 'Copy target.json from the same export')
+        target.write_bytes(original_target + b'\n')
+        check(report_hash, 'target.json does not match')
+        (self.output / 'readiness.json').unlink()
+        check(report_hash, 'Copy the original readiness.json')
 
     def test_offline_planner_receives_the_verified_target_without_reopening_the_packet(self):
         report = self.build()
@@ -252,11 +277,15 @@ def export(candidate, output):
             replies[name] = (0, json.dumps(dict(valid, **{name: not valid[name]})).encode())
 
         for case, (status, stdout) in replies.items():
-            with self.subTest(case=case), patch.object(sys, 'argv', argv),                     patch.object(Q.subprocess, 'run', return_value=subprocess.CompletedProcess([], status, stdout)),                     patch('builtins.print') as emit:
+            with (self.subTest(case=case), patch.object(sys, 'argv', argv),
+                  patch.object(Q.subprocess, 'run', return_value=subprocess.CompletedProcess([], status, stdout)),
+                  patch('builtins.print') as emit):
                 self.assertEqual(Q.main(), 2)
                 emit.assert_called_once()
                 self.assertIs(emit.call_args.kwargs['file'], sys.stderr)
-        with patch.object(sys, 'argv', argv),                 patch.object(Q.subprocess, 'run', side_effect=subprocess.TimeoutExpired('worker', 15)),                 patch('builtins.print') as emit:
+        with (patch.object(sys, 'argv', argv),
+              patch.object(Q.subprocess, 'run', side_effect=subprocess.TimeoutExpired('worker', 15)),
+              patch('builtins.print') as emit):
             self.assertEqual(Q.main(), 2)
             emit.assert_called_once()
             self.assertIs(emit.call_args.kwargs['file'], sys.stderr)
@@ -271,7 +300,7 @@ def export(candidate, output):
         for url in ('https://user:password@example.test','http://127.0.0.1','https://[::1]','https://localhost',
                     'https://example.test/path','https://example.test?token=secret','https://example.test#secret',
                     'ftp://example.test','https://example.test:0','https://example.test:99999','https://2130706433',
-                    'https://example.test/\nsecret','https://☃.test','https://example.test\\evil'):
+                    'https://example.test/\nsecret','https://â˜ƒ.test','https://example.test\\evil'):
             with self.subTest(url=url),self.assertRaises(ValueError): Q.origin(url,True)
 
     def test_unreachable_robot_targets_are_refused_before_observing_the_host(self):
