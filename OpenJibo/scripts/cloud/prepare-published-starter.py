@@ -78,43 +78,43 @@ def release_identity(version, cpu_profile="portable"):
         raise ValueError("Unreviewed CPU profile")
     if version == PRIVACY_VERSION:
         avx2 = cpu_profile == "avx2"
-        return dict(version=version, archive_sha256=PRIVACY_AVX2_SHA256 if avx2 else PRIVACY_SHA256,
+        return dict(version=version, runtime_platform="linux/amd64", archive_sha256=PRIVACY_AVX2_SHA256 if avx2 else PRIVACY_SHA256,
                     runtime_image=PRIVACY_AVX2_IMAGE if avx2 else PRIVACY_IMAGE,
                     source_commit=PRIVACY_SOURCE_COMMIT, release_zip_attested=True,
                     url=f"https://github.com/transcendentsoftware-jd/JiboExperiments/releases/download/{version}/starter-{cpu_profile}-preview.zip")
     if version == PORTAL_VERSION:
         avx2 = cpu_profile == "avx2"
-        return dict(version=version, archive_sha256=PORTAL_AVX2_SHA256 if avx2 else PORTAL_SHA256,
+        return dict(version=version, runtime_platform="linux/amd64", archive_sha256=PORTAL_AVX2_SHA256 if avx2 else PORTAL_SHA256,
                     runtime_image=PORTAL_AVX2_IMAGE if avx2 else PORTAL_IMAGE,
                     source_commit=PORTAL_SOURCE_COMMIT, release_zip_attested=True,
                     url=f"https://github.com/transcendentsoftware-jd/JiboExperiments/releases/download/{version}/starter-{cpu_profile}-preview.zip")
     if version == DURABLE_VERSION:
         avx2 = cpu_profile == "avx2"
-        return dict(version=version, archive_sha256=DURABLE_AVX2_SHA256 if avx2 else DURABLE_SHA256,
+        return dict(version=version, runtime_platform="linux/amd64", archive_sha256=DURABLE_AVX2_SHA256 if avx2 else DURABLE_SHA256,
                     runtime_image=DURABLE_AVX2_IMAGE if avx2 else DURABLE_IMAGE,
                     source_commit=DURABLE_SOURCE_COMMIT, release_zip_attested=True,
                     url=f"https://github.com/transcendentsoftware-jd/JiboExperiments/releases/download/{version}/starter-{cpu_profile}-preview.zip")
     if version == GUARDED_VERSION:
         avx2 = cpu_profile == "avx2"
-        return dict(version=version, archive_sha256=GUARDED_AVX2_SHA256 if avx2 else GUARDED_SHA256,
+        return dict(version=version, runtime_platform="linux/amd64", archive_sha256=GUARDED_AVX2_SHA256 if avx2 else GUARDED_SHA256,
                     runtime_image=GUARDED_AVX2_IMAGE if avx2 else GUARDED_IMAGE,
                     source_commit=GUARDED_SOURCE_COMMIT, release_zip_attested=True,
                     url=f"https://github.com/transcendentsoftware-jd/JiboExperiments/releases/download/{version}/starter-{cpu_profile}-preview.zip")
     if cpu_profile == "avx2":
         if version != AUDIO_VERSION:
             raise ValueError("AVX2 preparation is pinned only for the audio preview")
-        return dict(version=version, archive_sha256=AUDIO_AVX2_SHA256, runtime_image=AUDIO_AVX2_IMAGE,
+        return dict(version=version, runtime_platform="linux/amd64", archive_sha256=AUDIO_AVX2_SHA256, runtime_image=AUDIO_AVX2_IMAGE,
                     source_commit=AUDIO_SOURCE_COMMIT, release_zip_attested=True,
                     url=f"https://github.com/transcendentsoftware-jd/JiboExperiments/releases/download/{version}/starter-avx2-preview.zip")
     if version == AUDIO_VERSION:
-        return dict(version=version, archive_sha256=AUDIO_SHA256, runtime_image=AUDIO_IMAGE,
+        return dict(version=version, runtime_platform="linux/amd64", archive_sha256=AUDIO_SHA256, runtime_image=AUDIO_IMAGE,
                     source_commit=AUDIO_SOURCE_COMMIT, release_zip_attested=True,
                     url=f"https://github.com/transcendentsoftware-jd/JiboExperiments/releases/download/{version}/starter-portable-preview.zip")
     if version == VERSION:
-        return dict(version=version, archive_sha256=SHA256, runtime_image=IMAGE,
+        return dict(version=version, runtime_platform="linux/amd64", archive_sha256=SHA256, runtime_image=IMAGE,
                     source_commit=SOURCE_COMMIT, release_zip_attested=False, url=URL)
     if version == SIGNED_VERSION:
-        return dict(version=version, archive_sha256=SIGNED_SHA256, runtime_image=SIGNED_IMAGE,
+        return dict(version=version, runtime_platform="linux/amd64", archive_sha256=SIGNED_SHA256, runtime_image=SIGNED_IMAGE,
                     source_commit=SIGNED_SOURCE_COMMIT, release_zip_attested=True,
                     url=f"https://github.com/transcendentsoftware-jd/JiboExperiments/releases/download/{version}/starter-portable-preview.zip")
     raise ValueError("Unreviewed release version")
@@ -212,6 +212,10 @@ def prepare(data, destination, require_provenance=False, attestation=None, versi
         report = verifier.verify_bundle(snapshot, identity["archive_sha256"])
     if report["runtime_image"] != identity["runtime_image"] or report["declared_cpu_profile"] != cpu_profile:
         raise ValueError("Verified package differs from the reviewed release identity")
+    # Schema 1 archives omit the platform field and represent existing AMD64 releases.
+    runtime_platform = report.get("declared_runtime_platform", "linux/amd64")
+    if runtime_platform != identity["runtime_platform"]:
+        raise ValueError("Starter platform differs from the reviewed release identity")
     if require_provenance:
         if cpu_profile == "portable":
             verify_provenance(data, attestation, version)
@@ -234,6 +238,7 @@ def prepare(data, destination, require_provenance=False, attestation=None, versi
             target.chmod(0o755 if info.filename.endswith(".sh") else 0o600)
     return {"prepared": True, "version": version, "cpu_profile": cpu_profile,
             "archive_sha256": identity["archive_sha256"], "runtime_image": identity["runtime_image"],
+            "runtime_platform": runtime_platform,
             "destination": str(destination), "docker_started": False,
             "provenance_verified": require_provenance,
             "verification_policy": "signed-provenance" if require_provenance else "reviewed-preview-checksum-only",
