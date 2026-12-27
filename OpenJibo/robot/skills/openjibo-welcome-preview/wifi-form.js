@@ -147,10 +147,14 @@ window.mountOpenJiboWifi = function (adapter, options) {
         keyboard.hidden = busy;
         showPassword.disabled = busy;
         if (state.code === 'joined' || state.code === 'cancelled') clearPassword();
-        cancel.disabled = !busy || state.code === 'scanning' || state.code === 'rolling-back';
+        cancel.disabled = !busy || recoveryFailed || state.code === 'scanning' || state.code === 'rolling-back';
         cancel.textContent = state.code === 'joined' || state.code === 'rollback-failed' ? 'Remove trial profile' : 'Cancel';
         notice.textContent = state.code === 'joined' ? 'Connected to ' + state.ssid + ' · ' + state.ipv4 : messages[state.code];
-        if (state.step === 'enrollment' && state.code === 'rolling-back') {
+        if (recoveryFailed && state.step === 'enrollment') {
+            notice.textContent = 'Server setup recovery is incomplete. Retry recovery before joining Wi-Fi.';
+        } else if (recoveryFailed && state.enrollmentRestored) {
+            notice.textContent = 'Server setup restored. Wi-Fi recovery is incomplete. Retry recovery before joining Wi-Fi.';
+        } else if (state.step === 'enrollment' && state.code === 'rolling-back') {
             notice.textContent = 'Restoring server setup…';
         } else if (state.step === 'enrollment' && state.code === 'rollback-failed') {
             notice.textContent = 'Server rollback is incomplete. The Wi-Fi profile is still active.';

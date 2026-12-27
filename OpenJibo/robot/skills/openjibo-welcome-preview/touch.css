@@ -53,6 +53,7 @@ button {
 button:focus, input:focus { outline: 3px solid #256755; outline-offset: 1px; }
 button:disabled { opacity: .5; cursor: default; }
 #open-wifi { min-height: 118px; min-width: 256px; padding: 14px 24px; font-size: 36px; }
+#rehearse-recovery { margin-top: 12px; }
 .wifi-heading, .qr-row, .password-row, .key-row, .actions { display: flex; }
 .wifi-heading { align-items: center; justify-content: space-between; }
 #open-qr { flex: 0 0 auto; margin-left: 8px; }

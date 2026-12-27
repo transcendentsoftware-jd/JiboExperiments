@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the offline Welcome 0.2.10 RC1 VM preview from public source."""
+"""Build the offline Welcome 0.2.10 RC2 VM preview from public source."""
 
 import argparse
 from hashlib import sha256

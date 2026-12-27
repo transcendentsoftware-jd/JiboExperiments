@@ -110,31 +110,37 @@ ZIP and checksum from a successful [Welcome VM preview workflow](../../.github/w
 for the revision you are testing:
 
 ```sh
-python3 -B OpenJibo/robot/skills/openjibo-welcome-preview/build-vm-preview.py openjibo-welcome-0210-rc1-vm-preview.zip
+python3 -B OpenJibo/robot/skills/openjibo-welcome-preview/build-vm-preview.py openjibo-welcome-0210-rc2-vm-preview.zip
 ```
 
 Use `py -3 -B` on Windows. The builder prints the ZIP checksum and includes
-a manifest for the extracted files. The reference RC1 archive SHA-256 is
-`8444a22a8e8d8470a4512c8f14831ecc5825fc4b8842f63bb88fba706ca2f536`.
-The archive runs in a browser with synthetic Wi-Fi and enrollment. It ships
-the same Wi-Fi form, styling, and setup flow used in the factory trial, with
-no device installer or firmware.
+a manifest for the extracted files. The RC2 archive SHA-256 is
+`5d465823e1702cb2f4bc4f5224300f7866101a1ea66d8c47b108bb607432f5a0`.
+The RC2 archive runs in a browser with synthetic Wi-Fi and enrollment. Choose
+**Rehearse interrupted setup** to test server recovery, Wi-Fi recovery, and
+joining only after both have finished. The RC2 form distinguishes the two
+failure messages and disables Cancel while startup recovery is pending. The
+factory trial still uses its separately pinned package.
 
 The preview workflow also exercises the extracted package in headless Chrome.
 Its DOM checks cover the network picker, QR and keyboard interaction, explicit
-enrollment, reconnect, and server rollback followed by Wi-Fi rollback. Run
+enrollment, reconnect, interrupted startup recovery, and server rollback
+followed by Wi-Fi rollback. Run
 the same check on a verified extraction with `--preview` set to the extracted
 directory and `--browser` set to a local Chromium executable:
 
 ```sh
 python3 -I -B OpenJibo/tests/welcome-preview-browser.py \
-  --browser google-chrome --preview welcome-0210-rc1-vm
+  --browser google-chrome --preview welcome-0210-rc2-vm
 ```
 
 This covers the packaged UI with synthetic input. Keep the stock Electron
 and physical touchscreen checks in WELCOME-01E and WELCOME-01F.
 
-Welcome 0.2.10 RC1 passed two detached stock SSM 3.8.3 and Electron 1.0.1
+The earlier RC1 VM ZIP SHA-256 is
+`8444a22a8e8d8470a4512c8f14831ecc5825fc4b8842f63bb88fba706ca2f536`.
+The separate Welcome 0.2.10 RC1 factory package passed two detached stock
+SSM 3.8.3 and Electron 1.0.1
 userspace starts with simulated boot identities. The packaged helper verified
 both starts, missing-endpoint recovery, factory restore, and repeated rollback.
 A synthetic provisioning endpoint and lease observer verified explicit

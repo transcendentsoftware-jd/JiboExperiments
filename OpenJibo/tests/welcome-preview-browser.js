@@ -3,6 +3,7 @@
 
     const byId = (id) => document.getElementById(id);
     const status = () => byId('status').textContent;
+    const rehearseRestart = document.currentScript.dataset.scenario === 'restart';
     const phase = (name) => document.documentElement.setAttribute('data-welcome-test', name);
     const assert = (condition) => { if (!condition) throw new Error('Unexpected Welcome state'); };
 
@@ -27,11 +28,31 @@
         key.click();
     }
 
+    function checkBlockedRecovery() {
+        assert(byId('connect').disabled && byId('cancel').disabled && byId('network').disabled &&
+            byId('open-qr').disabled && byId('passphrase').disabled && byId('setup-next').hidden &&
+            !byId('scan').disabled && byId('scan').textContent === 'Retry recovery');
+    }
+
     async function test() {
         phase('welcome');
         await waitFor(() => document.querySelector('#welcome img').naturalWidth > 0);
-        click('open-wifi');
+        if (rehearseRestart) {
+            phase('startup-server-recovery');
+            click('rehearse-recovery');
+            await waitFor(() => status() === 'Server setup recovery is incomplete. Retry recovery before joining Wi-Fi.');
+            checkBlockedRecovery();
+            phase('startup-wifi-recovery');
+            click('scan');
+            await waitFor(() => status() === 'Server setup restored. Wi-Fi recovery is incomplete. Retry recovery before joining Wi-Fi.');
+            checkBlockedRecovery();
+            phase('startup-baseline-restored');
+            click('scan');
+        } else {
+            click('open-wifi');
+        }
         await waitFor(() => status() === 'Choose a network.');
+        assert(!byId('connect').disabled && !byId('network').disabled && !byId('open-qr').disabled);
 
         phase('network-picker');
         click('network');

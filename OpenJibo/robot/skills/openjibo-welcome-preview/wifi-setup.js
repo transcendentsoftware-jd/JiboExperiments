@@ -86,7 +86,7 @@
         function scan() {
             if (active || scanning) return Promise.resolve();
             scanning = true;
-            var recovering = true;
+            var recoveryStep = enrollment ? 'enrollment' : 'wifi';
             show('scanning');
             return Promise.resolve().then(function () {
                 if (!enrollment) return;
@@ -94,9 +94,10 @@
                     if (!receipt || receipt.baselineRestored !== true) throw failure('startup-recovery-failed');
                 });
             }).then(function () {
+                recoveryStep = 'wifi';
                 return adapter.recover();
             }).then(function () {
-                recovering = false;
+                recoveryStep = null;
                 recoveryBlocked = false;
                 return adapter.scan();
             }).then(function (networks) {
@@ -107,8 +108,12 @@
                 return show(names.length ? 'networks' : 'no-networks', { networks: names });
             }).catch(function () {
                 scanning = false;
-                recoveryBlocked = recovering;
-                return show(recovering ? 'startup-recovery-failed' : 'scan-failed');
+                recoveryBlocked = !!recoveryStep;
+                if (recoveryStep) {
+                    return show('startup-recovery-failed', { step: recoveryStep,
+                        enrollmentRestored: !!enrollment && recoveryStep === 'wifi' });
+                }
+                return show('scan-failed');
             });
         }
 
