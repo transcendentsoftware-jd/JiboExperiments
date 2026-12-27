@@ -16,10 +16,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[3]
 TOOLS = (
     "backup-self-hosted.py",
+    "inspect-openjibo-host.py",
     "launch-published-starter.py",
     "preflight-native-linux-starter.py",
     "preflight-whisper-avx2.py",
     "prepare-published-starter.py",
+    "prepare-self-hosted-readiness.py",
     "restore-published-portable-preview.py",
     "stage-published-portable-upgrade.py",
     "verify-openjibo-starter-bundle.py",

@@ -42,7 +42,7 @@ class PreviewToolsTests(unittest.TestCase):
         with zipfile.ZipFile(self.bundle) as archive:
             manifest = json.loads(archive.read("MANIFEST.json"))
             members = set(archive.namelist())
-            self.assertEqual(len(archive.namelist()), 13)
+            self.assertEqual(len(archive.namelist()), 15)
             self.assertEqual(members, set(manifest["sha256"]) | {"MANIFEST.json"})
             self.assertEqual(manifest["schema"], "openjibo.preview-tools.v1")
             self.assertEqual(manifest["sourceRevision"], self.commit)
@@ -70,9 +70,32 @@ class PreviewToolsTests(unittest.TestCase):
         self.assertEqual(result["archive_sha256"], DIGEST)
         self.assertFalse(target.exists())
         for tool in ("launch-published-starter", "backup-self-hosted", "stage-published-portable-upgrade",
-                     "restore-published-portable-preview", "verify-runtime-migration-upgrade"):
+                     "restore-published-portable-preview", "verify-runtime-migration-upgrade",
+                     "inspect-openjibo-host", "prepare-self-hosted-readiness"):
             self.assertIn("usage:", run(tools / f"scripts/cloud/{tool}.py", "--help", cwd=tools).stdout)
         self.assertEqual(set(tools.rglob("*")), inventory)
+
+    def test_extracted_readiness_tool_verifies_synthetic_conversion_target(self):
+        tools = self.scratch / "handoff-tools"
+        with zipfile.ZipFile(self.bundle) as archive:
+            archive.extractall(tools)
+        check = ROOT / "OpenJibo/tests/check_self_hosted_readiness.py"
+        packet = self.scratch / "synthetic-target"
+        run(check, "--output", packet, "--source-revision", self.commit, cwd=self.scratch)
+        original_receipt = json.loads((packet / "target-verification.json").read_bytes())
+        verifier = tools / "scripts/cloud/prepare-self-hosted-readiness.py"
+        received = packet / "received-packet"
+        receipt = json.loads(run(verifier, "--verify-target", received, original_receipt["reportSha256"],
+                                 cwd=tools).stdout)
+        self.assertEqual(receipt, original_receipt)
+        self.assertTrue(receipt["targetVerified"])
+        self.assertFalse(receipt["readyForApply"])
+        with (received / "target.json").open("ab") as edited:
+            edited.write(b"\n")
+        rejected = run(verifier, "--verify-target", received, original_receipt["reportSha256"],
+                       cwd=tools, check=False)
+        self.assertEqual(rejected.returncode, 2)
+        self.assertEqual(rejected.stdout, "")
 
     def test_refuses_mutable_source_reference_and_existing_output(self):
         output = self.scratch / "must-not-exist.zip"

@@ -292,7 +292,7 @@ def main():
         print(json.dumps(receipt, sort_keys=True))
         return 0
     class Parser(argparse.ArgumentParser):
-        def error(self,message): self.exit(2,'Readiness packet refused; see docs/self-hosted-readiness.md.\n')
+        def error(self,message): self.exit(2,'Readiness packet refused. Use --help to check the required arguments.\n')
     parser=Parser(description=__doc__)
     for name in ('api-origin','hub-origin','output'): parser.add_argument('--'+name,required=True,type=Path if name=='output' else str)
     parser.add_argument('--probe-origin')

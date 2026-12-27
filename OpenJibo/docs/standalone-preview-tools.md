@@ -34,6 +34,38 @@ same arguments with `--status`, `--stop`, or `--resume` for that installation.
 The [platform setup guide](https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/platform-setup-guide.md)
 has the host requirements and paths to robot setup once a server is ready.
 
+## Prepare a target for JiboAutoMod
+
+When you have configured the preview with its robot-facing addresses, run
+this from the extracted tools folder. Replace both example origins with
+those of your API and Hub, and choose a new output folder. Use `py -3` on
+Windows in place of `python3`.
+
+```text
+python3 -I -B scripts/cloud/prepare-self-hosted-readiness.py --api-origin http://192.168.50.20:8080 --hub-origin http://hub.local:8080 --allow-isolated-http --check-hub-transport --output observations
+```
+
+The HTTP example is for an isolated private network. With HTTPS, use your
+HTTPS origins and omit `--allow-isolated-http`. The readiness command
+checks the selected addresses and the server's redacted configuration. A
+default loopback-only preview needs a robot-facing address configuration
+before it can export a target.
+Follow the [readiness and target guide](https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/self-hosted-readiness.md)
+for an observation from loopback and help interpreting the report.
+
+When the command reports `targetExported: true`, save its `reportSha256`
+separately. Keep `readiness.json` and `target.json` together. You can use the
+same standalone tools to verify the packet on the receiving computer.
+
+```text
+python3 -I -B scripts/cloud/prepare-self-hosted-readiness.py --verify-target observations ORIGINAL_REPORT_SHA256
+```
+
+After `targetVerified: true`, use that exact `target.json` in the
+[JiboAutoMod offline conversion plan](https://github.com/Jibo-Revival-Group/JiboAutoMod/blob/Dev/Docs/conversion-preparation.md).
+Device inventory, compatibility, and recovery evidence are required
+before applying a conversion.
+
 ## Back up or recover an existing preview
 
 Use the [private backup and recovery guide](https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/self-hosted-recovery.md)

@@ -21,12 +21,14 @@ calendar. This initialization does not change the configuration-only scope of
 
 ## Run
 
+Run from the `OpenJibo` folder of a trusted checkout or from the root of the
+[verified standalone tools folder](standalone-preview-tools.md).
 Use a runtime with `GET /health/self-hosted`. The signed
 [`runtime-preview-41768412801` portable release](integration-transfer-runtime-preview-20261103.md)
 exposes this route. Older previews without it return an attention report.
 This command leaves the deployed runtime and image in place.
 
-Windows, from `OpenJibo`:
+Windows:
 
 ```powershell
 py -3 scripts/cloud/prepare-self-hosted-readiness.py `
@@ -88,8 +90,8 @@ a completed report and matching file hashes, partial output is incomplete.
 
 Save `reportSha256` from the original successful export separately from the
 files you transfer. On the receiving computer, put `readiness.json` and
-`target.json` together in one folder. From `OpenJibo` in the trusted checkout,
-verify the pair against the original hash:
+`target.json` together in one folder. From the trusted checkout or extracted
+tools folder described above, verify the pair against the original hash:
 
 ```bash
 python3 -B scripts/cloud/prepare-self-hosted-readiness.py --verify-target /path/to/copied-packet YOUR_REPORT_SHA256
