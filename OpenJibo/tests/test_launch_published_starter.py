@@ -334,6 +334,29 @@ class LauncherTests(unittest.TestCase):
         with self.assertRaisesRegex(launcher.LaunchCheckError, "engine pipe"):
             launcher.check_desktop_avx2_selection(launcher.PRIVACY_AVX2_IMAGE, "npipe:////./pipe/other")
 
+    def test_windows_avx2_resume_requires_fresh_successful_probe(self):
+        port = 19997
+        (self.target / "preview-launch.compose.yaml").write_text(launcher.preview_override(port))
+        container = launcher.PreviewContainer("a" * 64, False, "exited", 0, None, None)
+        args = (self.target, "openjibo-windows-avx2", port, ["docker"], {})
+        with patch.object(launcher, "checked_files", return_value=self.target), \
+             patch.object(launcher, "manifest_identity", return_value=("runtime-preview-41768412801", launcher.PRIVACY_AVX2_IMAGE)), \
+             patch.object(launcher.platform, "system", return_value="Windows"), \
+             patch.object(launcher.platform, "machine", return_value="AMD64"), \
+             patch.object(launcher, "local_docker_endpoint", return_value=WINDOWS_PIPE), \
+             patch.object(launcher, "run", side_effect=lambda cmd, env:
+                          "x86_64" if "{{.Architecture}}" in cmd else "linux/Docker Desktop"), \
+             patch.object(launcher, "preview_containers", return_value={"api": container}), \
+             patch.object(launcher, "probe_desktop_avx2", side_effect=launcher.LaunchCheckError("missing flags")) as probe, \
+             patch.object(launcher, "resume_preview") as resume:
+            with self.assertRaisesRegex(launcher.LaunchCheckError, "requires --avx2-docker-desktop"):
+                launcher.preview_lifecycle(*args, resume=True)
+            probe.assert_not_called()
+            with self.assertRaisesRegex(launcher.LaunchCheckError, "missing flags"):
+                launcher.preview_lifecycle(*args, resume=True, avx2_docker_desktop=True)
+            probe.assert_called_once_with(["docker", "--host", WINDOWS_PIPE], {})
+            resume.assert_not_called()
+
     def test_unqualified_host_profiles_refuse_before_docker_or_initialization(self):
         for system, machine in (("Darwin", "x86_64"), ("Darwin", "arm64"),
                                 ("Linux", "aarch64"), ("Windows", "ARM64")):

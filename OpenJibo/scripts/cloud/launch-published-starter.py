@@ -216,7 +216,7 @@ def probe_desktop_avx2(docker, env):
     try:
         result = cpu.assess_desktop(platform.system(), platform.machine(), command)
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        raise LaunchCheckError("Windows AVX2 CPU probe failed; check Docker Desktop and the cached portable preview") from None
+        raise LaunchCheckError("Windows AVX2 CPU probe failed. Check Docker Desktop and the cached portable preview") from None
     if not result["avx2_cpu_prerequisites_passed"]:
         raise LaunchCheckError("Docker Desktop does not expose every instruction required by the AVX2 preview")
 
