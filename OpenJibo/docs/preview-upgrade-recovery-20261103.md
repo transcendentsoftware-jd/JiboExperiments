@@ -46,6 +46,44 @@ with explicit version and CPU profile, into a new private directory. Do not run
 the fresh-key initializer or `Start` entrypoint there. Review the new package's
 Compose settings against the retained old settings before starting services.
 
+### Stage the rehearsed portable pair
+
+For `runtime-preview-41757874916` to `runtime-preview-41768412801` on Windows
+Docker Desktop or native Linux x86-64, the staging command checks the verified
+backup against the original stopped installation, the original loopback
+override, and the two cached image digests. Keep PostgreSQL running and leave
+application and external writers stopped as for backup capture. If the legacy
+integration file exists or the storage path is custom, follow the
+[credential preservation procedure](self-hosted-recovery.md#preserve-existing-integration-credentials-before-changing-their-path)
+before staging.
+
+From `OpenJibo` on Windows, set `$originalDir` and `$candidateDir` to the original
+installation and freshly prepared signed candidate directories. Set `$backupDir`
+and `$manifestSha256` from the verified backup, `$project` and `$port` from the
+original installation, and `$stageDir` to a new path under your private
+installation folder.
+
+```powershell
+py -3 -I -B scripts/cloud/stage-published-portable-upgrade.py `
+  --source "$originalDir" --candidate "$candidateDir" --backup "$backupDir" `
+  --expected-manifest-sha256 "$manifestSha256" --project "$project" `
+  --port "$port" --output "$stageDir"
+```
+
+Linux uses `python3 -I -B` with the same arguments. A complete stage has
+`upgrade-plan.json` alongside the checked Compose files and private `.env`,
+and reports `staged: true`. The command validates the staged Compose config
+while the source API and migrator are quiesced. Review the plan's Compose
+arguments and image and volume identities before the separate manual upgrade.
+Keep the source, stage and backup private, and keep the verified backup for recovery.
+
+The Windows rehearsal ran the upgrade from the staged files and recovered on
+separate volumes. The local `windows-portable-upgrade-stage-recovery.zip`
+contains the redacted result and fixture verifier. Its SHA-256 is
+`5c71f4711e098de3b3c84371897d143d9fc40fac29a2790f6ea7c202fc96b029`.
+
+### Prepare other reviewed configurations manually
+
 Copy the retained private environment into the new directory, preserving every
 original secret. Published preview Compose files pin the API and migrator image
 directly; editing an `OPENJIBO_RUNTIME_IMAGE` variable does not select a different

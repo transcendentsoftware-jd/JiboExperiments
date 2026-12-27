@@ -63,23 +63,25 @@ def docker(*args, output=subprocess.PIPE, timeout=30):
                           check=True, timeout=timeout).stdout
 
 
-def image_id(image):
-    value = docker("image", "inspect", "--format", "{{.Id}}", "--", image).decode("ascii").strip()
+def image_id(image, command=None):
+    command = command or docker
+    value = command("image", "inspect", "--format", "{{.Id}}", "--", image).decode("ascii").strip()
     if not IMAGE_ID.fullmatch(value):
         raise ValueError("Unexpected image identity")
     return value
 
 
-def copy_scripts(image):
-    container = docker("create", "--pull", "never", "--network", "none", image).decode("ascii").strip()
+def copy_scripts(image, command=None):
+    command = command or docker
+    container = command("create", "--pull", "never", "--network", "none", image).decode("ascii").strip()
     if not CONTAINER_ID.fullmatch(container):
         raise ValueError("Unexpected inspection container identity")
     try:
         with tempfile.TemporaryFile() as stream:
-            docker("cp", f"{container}:{MIGRATIONS}", "-", output=stream, timeout=60)
+            command("cp", f"{container}:{MIGRATIONS}", "-", output=stream, timeout=60)
             return read_scripts(stream)
     finally:
-        docker("rm", "--volumes", container, output=subprocess.DEVNULL)
+        command("rm", "--volumes", container, output=subprocess.DEVNULL)
 
 
 def compare(baseline, candidate):
