@@ -46,6 +46,23 @@ with explicit version and CPU profile, into a new private directory. Do not run
 the fresh-key initializer or `Start` entrypoint there. Review the new package's
 Compose settings against the retained old settings before starting services.
 
+### Rehearse an ARM64 source upgrade in CI
+
+Enable `upgrade_from_v1_0_20` in the
+[native ARM64 source rehearsal](https://github.com/transcendentsoftware-jd/JiboExperiments/actions/workflows/openjibo-arm64-source-rehearsal.yml)
+at the candidate source ref. The job builds the reviewed `v1.0.20` source on
+the native runner, backs up its disposable Compose project, and verifies the
+backup before building the candidate. It checks candidate startup with the
+same PostgreSQL and API volumes and unchanged migration ledgers. It then
+restores the pre-upgrade backup under the earlier image on separate volumes
+and verifies independent writes and restored restart.
+
+Use `upgrade-result.json` and `restore-result.json` to verify the exact
+source pair, both local image IDs, and the backup manifest hash. The CI
+rehearsal covers a source pair with matching Compose inputs and migration
+ledgers. Published ARM64 packages, physical robot behavior, and installations
+with changed migration ledgers require separate acceptance.
+
 ### Stage the rehearsed portable pair
 
 For `runtime-preview-41757874916` to `runtime-preview-41768412801` on Windows
