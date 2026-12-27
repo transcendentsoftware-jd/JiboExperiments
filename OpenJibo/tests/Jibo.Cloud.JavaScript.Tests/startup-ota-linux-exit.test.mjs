@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
+import fs from 'node:fs';
 import fsPromises, { chmod, chown, mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -11,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import observer from '../../robot/startup-launcher/ssm-startup-health-observer.js';
 import waitingIpc from '../../robot/startup-launcher/ssm-startup-waiting-rollback-ipc.js';
 import ownerSocket from '../../robot/startup-launcher/ssm-startup-owner-socket.js';
+import stockProcess from '../../robot/startup-launcher/stock-startup-process.js';
 import waitingHook from '../../robot/startup-launcher/stock-startup-waiting-hook.js';
 import skillLaunch from '../../robot/startup-launcher/stock-startup-skill-launch.js';
 
@@ -51,6 +53,23 @@ test('Linux confirms process absence when a procfs stat read races with Startup 
             syncBuiltinESMExports();
         }
     });
+
+test('a matching unreaped renderer is accepted as exited', { skip: process.platform !== 'linux' }, async (t) => {
+    const boot = stockProcess.currentBootId();
+    const launch = { bootId: boot, launchId: randomUUID() };
+    const renderer = stockProcess.pin(launch, process.pid);
+    const originalReadFile = fs.readFileSync;
+    t.mock.method(fs, 'readFileSync', (path, ...options) => {
+        const data = originalReadFile(path, ...options);
+        if (path !== `/proc/${renderer.pid}/stat`) return data;
+        const state = data.lastIndexOf(')') + 2;
+        return data.slice(0, state) + 'Z' + data.slice(state + 1);
+    });
+    assert.equal(stockProcess.pinIfLive(launch, process.pid), null);
+    const signal = AbortSignal.timeout(100);
+    assert.deepEqual(await stockProcess.observeExit({ invalidatedLaunch: launch, renderer },
+        { get cancelled() { return signal.aborted; } }, boot), { ...renderer, exitObserved: true });
+});
 
 test('owner preflight requires a private directory where the owner can bind a socket',
     { skip: process.platform !== 'linux' }, async (t) => {
@@ -130,7 +149,13 @@ test('owner preflight refuses a private socket directory below an unsearchable p
             { encoding: 'utf8', timeout: 5000 });
         assert.ifError(result.error);
         assert.equal(result.status, 2, result.stderr);
-        if (result.stdout) assert.equal(JSON.parse(result.stdout).ancestorSearchVerified, false);
+        if (differentUser.uid) {
+            const report = JSON.parse(result.stdout);
+            assert.equal(report.ancestorSearchVerified, false);
+            assert.equal(report.directoryAndProcessOwnersCompatible, false);
+        } else {
+            assert.equal(result.stdout, '');
+        }
     });
 
 test('private Unix socket carries stock waiting reports between separate processes',
@@ -410,7 +435,13 @@ test('reboot recovery observes the first stock show and releases it when arming 
         waitingHook.showInitialWaitingWindow(window);
         assert.equal(window.showCount(), 1);
         signal.abort();
-        await assert.rejects(adapter.armRestoreWaiting(expected, new AbortController()), /missed the initial show/);
+        const retrySignal = new AbortController();
+        t.after(() => retrySignal.abort());
+        const retryPeer = await adapter.armRestoreWaiting(expected, retrySignal);
+        const retried = await observeStartupWaitingOwner(retryPeer)(expected, retrySignal.signal);
+        assert.equal(await retried.isCurrent(), true);
+        assert.equal(window.showCount(), 1);
+        retrySignal.abort();
 
         const retry = newWindow();
         const unavailable = waitingHook.createWaitingAdapter(join(root, 'missing'), 1000);

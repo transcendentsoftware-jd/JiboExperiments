@@ -39,6 +39,10 @@ function inspect(pid) {
     return { state: fields[0], startTicks: fields[19] };
 }
 
+function isLive(identity) {
+    return identity && !/^[XZx]$/.test(identity.state);
+}
+
 // The SSM launch owner supplies its renderer PID. Procfs alone does not establish ownership.
 function pinIfLive(launch, pid) {
     var boot = currentBootId();
@@ -46,7 +50,7 @@ function pinIfLive(launch, pid) {
     if (launch.bootId !== boot || currentBootId() !== boot) {
         throw new Error('Could not inspect the Startup renderer in this boot.');
     }
-    if (!identity || /^[XZx]$/.test(identity.state)) return null;
+    if (!isLive(identity)) return null;
     return { bootId: boot, launchId: launch.launchId, systemBootId: boot, pid: pid, startTicks: identity.startTicks };
 }
 
@@ -68,7 +72,10 @@ function observeExit(pending, cancellation, systemBootId) {
             try {
                 if (cancellation.cancelled || currentBootId() !== systemBootId) { resolve(null); return; }
                 var identity = launch.bootId === systemBootId ? inspect(renderer.pid) : null;
-                if (identity && identity.startTicks === renderer.startTicks) { setTimeout(poll, 25); return; }
+                if (isLive(identity) && identity.startTicks === renderer.startTicks) {
+                    setTimeout(poll, 25);
+                    return;
+                }
                 if (currentBootId() !== systemBootId) { resolve(null); return; }
                 resolve({ bootId: launch.bootId, launchId: launch.launchId, systemBootId: systemBootId,
                     pid: renderer.pid, startTicks: renderer.startTicks, exitObserved: true });

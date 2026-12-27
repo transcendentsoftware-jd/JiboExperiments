@@ -302,7 +302,8 @@ function observeRestoredStartupWaiting(options, callback) {
             waitingScreenVisible: true, isCurrent: isCurrent });
     }
 
-    var wasVisible = options.allowInitiallyVisible === true && bootId === systemBootId && matches(true);
+    var wasVisible = (options.allowInitiallyVisible === true && bootId === systemBootId ||
+        options.allowPreviouslyShown === true) && matches(true);
     if (!wasVisible && !matches(false)) {
         invalidate();
         return cancel;
