@@ -225,7 +225,7 @@ function checkStoppedRendererRecovery() {
     var systemBoot = stock.currentBootId();
     var launch = service.begin(fixture.packets[0], systemBoot);
     var alias = registration.publish(options, developerRoot, launch.loadedDirectory);
-    var visible = false;
+    var visible = true;
     var listed = true;
     var requests = [];
     var url = 'file:///fixture/waiting/index.html';
@@ -244,14 +244,6 @@ function checkStoppedRendererRecovery() {
         if (route === 'GET /skill/list') {
             res.end(JSON.stringify({ skills: listed ?
                 [{ name: 'openjibo-startup', version: '0.3.1', path: alias, running: false }] : [] }));
-            if (!visible) {
-                visible = true;
-                waiting.emit('show');
-            }
-        } else if (route === 'POST /skill/refresh') {
-            listed = false;
-            res.writeHead(204);
-            res.end();
         } else {
             res.writeHead(404);
             res.end();
@@ -280,19 +272,28 @@ function checkStoppedRendererRecovery() {
                 resolve(waitingRecovery.open({ ota: options, developerSkillRoot: developerRoot,
                     socketDirectory: scratch, timeoutMs: 8000, skillsServicePort: port,
                     systemManagerPort: port, terminateStoppedStartup: true
-                }).recover());
+                }));
             });
         });
+    }).then(function (controller) {
+        return controller.recover().then(function (pending) {
+            assert.strictEqual(pending.state, 'rollback-pending');
+            assert.strictEqual(fs.existsSync(alias), true);
+            assert.deepStrictEqual(requests, ['GET /skill/list']);
+            // The fixture models independent cleanup with admission quiesced.
+            registration.remove(developerRoot, launch.loadedDirectory);
+            listed = false;
+            return controller.recover();
+        });
     }).then(function (result) {
-        server.close();
         assert.strictEqual(result.state, 'baseline-restored');
         assert.strictEqual(result.rollbackEvidence.rendererExitVerified, true);
         assert.strictEqual(result.rollbackEvidence.rendererExitVerifiedBeforeCleanupTerminate, false);
         assert.strictEqual(result.rollbackEvidence.waitingScreenRecheckedAfterExitProof, true);
         assert.strictEqual(visible, true);
         assert.strictEqual(fs.existsSync(alias), false);
-        assert.deepStrictEqual(requests, ['GET /skill/list', 'GET /skill/list', 'GET /skill/list',
-            'POST /skill/refresh', 'GET /skill/list']);
+        assert.deepStrictEqual(requests, ['GET /skill/list', 'GET /skill/list']);
+        server.close();
     }, function (error) {
         if (server.listening) server.close();
         throw error;
@@ -304,7 +305,7 @@ Promise.resolve().then(checkConfirmation).then(checkTimeout).then(checkRestart)
     console.log(JSON.stringify({ mode: args[0], arch: process.arch, node: process.version,
         signatureRefusal: true, confirmedOnReopen: true, timeoutRestored: true,
         replayRefused: true, interruptedBootRestored: true, legacyFlagsSymlinkRefused: true,
-        stockTransportConfirmed: true, stoppedRendererBaselineRestored: true }));
+        stockTransportConfirmed: true, stoppedRendererPendingUntilIndependentCleanup: true }));
 }, function (error) {
     console.error(error.stack);
     process.exitCode = 1;

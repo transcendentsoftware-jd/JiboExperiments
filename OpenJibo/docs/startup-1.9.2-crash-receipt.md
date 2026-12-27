@@ -5,13 +5,13 @@ The attended runner must return `rollbackEvidence` in its final JSONL result.
 Apply the shared supervisor receipt change to the lab branch if its 1.9.2 runner
 does not yet return those fields.
 
-The native same-boot crash trial is pending an SSM cleanup operation that can
-target the verified launch. The shared supervisor ignores the old
-`terminateStoppedStartup` setting. After a renderer has exited, it waits for
-the stock registration to stop and for the waiting display to return. A
-changed registration or a hidden display leaves rollback pending and retains
-the trial alias for a retry. Preserve the pending receipt and display evidence
-if stock SSM needs a reboot to recover.
+The native same-boot crash trial is pending an instance-bound recovery path.
+Stock rollback verification neither terminates by name nor mutates the
+registration. The legacy `terminateStoppedStartup` setting has no effect.
+The supervisor retains the pending journal until the pinned renderer exits,
+the Startup entry and alias are independently cleared under quiesced launch
+admission, and the current waiting display is verified. Preserve the pending
+receipt and display evidence for the next qualified lab trial.
 
 The procedure below and its verifier document the previous receipt contract.
 Use them to inspect retained evidence. A new native trial needs a reviewed

@@ -46,6 +46,10 @@ function remove(developerRoot, expectedDirectory) {
     return true;
 }
 
+function isAbsent(developerRoot) {
+    return ownedTarget(location(developerRoot)) === null;
+}
+
 function resolveIndex(options, developerRoot, indexPath) {
     var aliasIndex = path.join(developerRoot, 'openjibo-startup-ota', 'index.html');
     if (indexPath !== aliasIndex) return indexPath;
@@ -57,4 +61,4 @@ function resolveIndex(options, developerRoot, indexPath) {
     return path.join(target, 'index.html');
 }
 
-module.exports = { publish: publish, remove: remove, resolveIndex: resolveIndex, location: location };
+module.exports = { publish: publish, remove: remove, isAbsent: isAbsent, resolveIndex: resolveIndex, location: location };
