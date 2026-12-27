@@ -260,7 +260,11 @@ jobs:
             test "$(docker inspect "$migration" --format '{{.Image}}/{{.State.Status}}/{{.State.ExitCode}}')" = "$expected_image/exited/0"
             test "$(docker compose port api 8080)" = '127.0.0.1:8080'
             curl --fail --silent --show-error --max-time 5 --retry 15 --retry-delay 2 \
-              --retry-connrefused --noproxy '*' http://127.0.0.1:8080/health >/dev/null
+              --retry-all-errors --retry-max-time 45 --noproxy '*' http://127.0.0.1:8080/health >/dev/null
+          }
+
+          database() {
+            docker compose exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U openjibo -d "$1" -c "$2"
           }
 
           OPENJIBO_POSTGRES_PASSWORD="$(openssl rand -hex 24)" bash start.sh
@@ -268,18 +272,25 @@ jobs:
           initial_api="$api"
           env_sha=$(sha256sum .env)
           docker compose exec -T api sh -ec 'printf %s openjibo-arm64-smoke > /data/published-starter-smoke.txt'
+          for db in openjibo_state openjibo_memory; do
+            database "$db" "CREATE TABLE public.openjibo_published_starter_smoke (marker text PRIMARY KEY); INSERT INTO public.openjibo_published_starter_smoke VALUES ('$db');"
+          done
           docker compose down
           bash start.sh
           assert_running
           test "$api" != "$initial_api"
           test "$(sha256sum .env)" = "$env_sha"
           test "$(docker compose exec -T api cat /data/published-starter-smoke.txt)" = openjibo-arm64-smoke
+          for db in openjibo_state openjibo_memory; do
+            test "$(database "$db" 'SELECT marker FROM public.openjibo_published_starter_smoke;')" = "$db"
+          done
 
           jq -n --arg archiveSha256 "$sha" --arg sourceCommit "$SOURCE_COMMIT" \
             --arg runtimeImage "$IMAGE@$PORTABLE_DIGEST" \
             '{archiveSha256:$archiveSha256, sourceCommit:$sourceCommit, runtimeImage:$runtimeImage,
               platform:"linux/arm64", freshInstall:true, migrationSucceeded:true, loopbackHealth:true,
-              repeatStart:true, environmentPreserved:true, dataRetained:true}' > "$receipt"
+              repeatStart:true, environmentPreserved:true, dataRetained:true,
+              stateDatabaseRetained:true, memoryDatabaseRetained:true}' > "$receipt"
 
       - uses: actions/upload-artifact@v7
         with:
