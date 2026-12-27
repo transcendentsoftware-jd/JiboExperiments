@@ -18,7 +18,7 @@ downloads and the supported preview paths.
 | Native Ubuntu x86-64 | Portable and AVX2 fresh installs, synthetic robot sockets and recorded speech. The [signed portable restore](self-hosted-recovery.md#rehearse-recovery-into-a-separate-installation) verified separate volumes, retained writes across restart, and unchanged source data. | Physical robot behavior and supported version-pair updates and rollback. |
 | Windows x86-64 with Docker Desktop Linux | [Signed portable installation and recovery](windows-portable-runtime-preview-20261103.md#recorded-windows-acceptance), [one portable upgrade pair](preview-upgrade-recovery-20261103.md#windows-portable-signed-upgrade-and-recovery), and [opt-in AVX2 fresh install and same-release recovery](windows-portable-runtime-preview-20261103.md#avx2-launch-and-recovery-rehearsal). | Physical robot behavior, additional portable version pairs, and AVX2 cross-version recovery. |
 | Ubuntu ARM64 | [Native source install, restore and synthetic speech](platform-setup-guide.md#linux-arm64-setup). | Signed ARM64 downloads and physical ARM64 host qualification. |
-| macOS | The [offline conversion demo](offline-conversion-review-preview-20261104.md) ran on hosted Intel macOS with synthetic inputs. | Native self-hosted server acceptance on Intel and Apple Silicon. |
+| macOS | The [published offline conversion demo](offline-conversion-review-preview-20261104.md#macos-rehearsal) ran on native Intel and Apple Silicon GitHub runners with synthetic inputs. | Self-hosted server acceptance and physical conversion on each supported Mac path. |
 
 These are experimental previews. Stable-channel metadata, redistribution
 approval, and native robot conversion and OTA acceptance remain open. This

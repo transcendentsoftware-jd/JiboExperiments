@@ -68,6 +68,14 @@ Open the `reviewFile` path printed by the command in your browser. The SHA-256
 check verifies archive integrity. The release manifest records the 53 payload
 hashes for source `e148736e75a1a22da22bbeea063042acbecf93e8`.
 
+## macOS rehearsal
+
+The published ZIP passed the commands above on native macOS 15 runners using
+Python 3.9.25 on Intel and Python 3.12.10 on Apple Silicon. Both generated a
+local synthetic review with Apply unavailable and refused a corrupted ZIP
+before extraction. Self-hosted server and physical robot tests remain separate.
+[Mac rehearsal and receipts](https://github.com/transcendentsoftware-jd/JiboExperiments/actions/runs/52157985044)
+
 ## Open the demo
 
 To generate a fresh report after extraction and open it automatically, run the
