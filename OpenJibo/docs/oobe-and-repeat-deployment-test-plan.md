@@ -36,6 +36,7 @@ layouts/features stop that profile's admission; do not guess GPT labels or mount
 | HOST-02 | Same server, repeat startup | Same encryption keys, data volumes and selected image; migration ledger and existing ownership/state survive; no duplicate records |
 | HOST-03 | Separate restore rehearsal | Verified backup, distinct database and API volumes, both databases and media restored, matching keys, recovered writes survive restart, and original state stays unchanged |
 | HOST-04 | Supported version-pair upgrade and recovery | Pin both image identities and CPU profile. Preserve historical SQL bytes, verify the backup before upgrading, exercise the original state and synthetic speech on the candidate, and recover the prior state and speech in a separate project on the original image. |
+| HOST-WIN-AVX2 | Windows x86-64 and local Docker Desktop Linux engine | Verify AVX2 in the actual daemon, signed starter preparation, launcher startup, repeat startup and separate-volume restore with synthetic speech on the retained installation. |
 | HOST-ARM64-01 | Physical Raspberry Pi running 64-bit Linux | Record board, RAM, OS, native Docker engine and exact source revision. Run HOST-01 through HOST-03 and the synthetic socket and local speech probes on the same board. |
 | OOBE-01 | A initial baseline | Observed installed release, mode, partition/filesystem mapping and device-specific recovery checks; no invented credential region |
 | WELCOME-01 | A local welcome and Wi-Fi | Welcome once per boot across two boots; input at the actual touchscreen size; Cancel after address assignment and before the DHCP handoff; verify return to the Wi-Fi and boot baselines |
@@ -162,6 +163,18 @@ as distinct outcomes. Repeat for each supported CPU profile and candidate
 digest. The recorded Linux x64 audio results cover the portable and AVX2 local
 candidate image IDs in the guide. Qualification of a published candidate
 digest remains open.
+
+### HOST-WIN-AVX2 · Windows Docker Desktop
+
+The [runtime compatibility rehearsal](windows-portable-runtime-preview-20261103.md#avx2-runtime-compatibility-rehearsal)
+confirmed the CPU flags inside the local daemon, the signed AVX2 starter and
+authenticated local speech for the pinned runtime. From `OpenJibo`, use
+`py -3 -B scripts/cloud/preflight-whisper-avx2.py --docker-desktop` to repeat
+the CPU check with the portable preview already cached. Keep the launcher path
+open until it verifies the actual local daemon's capabilities, rejects an
+ineligible daemon before startup, and passes HOST-01 through HOST-03 on the
+same Windows host. Check speech again after replacement and on recovery's
+distinct volumes. Windows portable remains the supported installation path.
 
 ### HOST-ARM64-01 · Physical hardware
 

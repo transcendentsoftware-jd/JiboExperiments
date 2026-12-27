@@ -159,6 +159,32 @@ URL path; the Linux tests separately exercised the header adapter. These are
 fixture observations, not a microphone, physical playback or performance SLA.
 No real calendar feed or external Home Assistant server was contacted.
 
+### AVX2 runtime compatibility rehearsal
+
+On Windows x86-64 with Docker Desktop 29.10.1 and a WSL2 Linux amd64 daemon,
+all 36 virtual processors exposed the AVX2 build's required flags. The
+published portable and AVX2 images each migrated two disposable PostgreSQL
+databases and passed three authenticated synthetic Ogg/Opus speech turns.
+All six turns matched the expected phrase, returned the cloud-version
+instruction and emitted an end-of-turn response. The API logs confirmed local
+Whisper for every turn with Azure Speech disabled. The rehearsal used internal
+Docker networks and removed its temporary resources.
+
+The AVX2 starter passed signed preparation on the same Windows host. Its archive
+SHA-256 was `6124c5876c6f3fb4230ddea4c7a3129c16ede5d63bfb8fb87d255959006f9e50`
+and its runtime digest was
+`sha256:0751de785ba77dd15725ba76ec5cee6c83624b1946c03eab6c212f64205abe92`.
+The fixture exercised the pinned runtime directly. The current public launcher
+still refuses AVX2 on Windows. Startup through an AVX2-capable launcher,
+restart persistence and separate-volume restore are open under
+[HOST-WIN-AVX2](oobe-and-repeat-deployment-test-plan.md#host-win-avx2--windows-docker-desktop).
+
+The local `windows-docker-desktop-avx2-qualification.zip` has the CPU check,
+signed preparation receipt, synthetic input and per-turn results. Its SHA-256
+is `8f1abbc390fc48b733072442116a84bd2ddcf4fce7d463536dac7c9f73e4fabf`.
+
+### Portable acceptance notes
+
 The original Linux-only guard and a pre-mutation harness report-key mistake were
 retained before the Windows feature run. Later read-only checks also retained a
 low-disk refusal and a transient Docker command timeout. Only rebuildable output

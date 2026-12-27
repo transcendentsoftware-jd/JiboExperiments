@@ -16,6 +16,18 @@ It requires every reported logical processor to expose the six required flags.
 Missing evidence fails closed. This does not inspect a remote Docker daemon or
 automatically select an image. Recheck after moving to another host or VM.
 
+On Windows x86-64, if the signed portable runtime image is already cached in
+local Docker Desktop, check the flags inside its Linux engine from `OpenJibo`:
+
+```powershell
+py -3 -B scripts/cloud/preflight-whisper-avx2.py --docker-desktop
+```
+
+The explicit option runs one disposable, read-only container with networking
+disabled and pulling disabled. Its result covers the engine's CPU flags.
+See the [Windows AVX2 runtime rehearsal](windows-portable-runtime-preview-20261103.md#avx2-runtime-compatibility-rehearsal)
+for the remaining launcher and recovery checks.
+
 The Ubuntu acceptance laptop reported an i5-8250U (four cores, eight threads)
 and all required flags. Keep `base.en`, four inference threads, audio fixtures,
 and the application configuration unchanged. Compare one client first, then

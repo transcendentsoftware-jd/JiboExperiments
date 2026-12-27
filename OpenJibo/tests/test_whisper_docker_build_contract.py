@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import unittest
 import importlib.util
+from unittest.mock import Mock, patch
 
 
 DOCKERFILE = Path(__file__).resolve().parents[1] / "Dockerfile"
@@ -134,6 +135,36 @@ class Avx2PreflightTests(unittest.TestCase):
             result = self.module.assess("Linux", "x86_64", f"processor:0\nflags:{flags}")
             self.assertFalse(result["avx2_cpu_prerequisites_passed"])
             self.assertEqual([absent], result["missing_flags"])
+
+    def test_desktop_probe_pins_local_pipe_and_cached_portable_image(self):
+        flags = " ".join(sorted(self.module.REQUIRED))
+        outputs = iter((
+            '{"OperatingSystem":"Docker Desktop","OSType":"linux","Architecture":"x86_64"}',
+            self.module.PROBE_IMAGE_ID, f"processor:0\nflags:{flags}",
+        ))
+        with patch.object(self.module.subprocess, "run", side_effect=lambda *args, **kwargs:
+                          Mock(stdout=next(outputs))) as run:
+            result = self.module.assess_desktop("Windows", "AMD64")
+        self.assertTrue(result["avx2_cpu_prerequisites_passed"])
+        commands = [call.args[0] for call in run.call_args_list]
+        prefix = ["docker", "--host", self.module.DESKTOP_ENDPOINT]
+        self.assertTrue(all(command[:3] == prefix for command in commands))
+        self.assertEqual(commands[1][3:], ["image", "inspect", "--format", "{{.Id}}", "--", self.module.PROBE_IMAGE])
+        self.assertEqual(commands[2][3:], ["run", "--rm", "--pull", "never", "--network", "none", "--read-only",
+                                           "--entrypoint", "/bin/cat", self.module.PROBE_IMAGE_ID, "/proc/cpuinfo"])
+
+    def test_desktop_probe_refuses_wrong_platform_engine_or_image_before_running(self):
+        desktop = '{"OperatingSystem":"Docker Desktop","OSType":"linux","Architecture":"x86_64"}'
+        for system, machine, output in (
+                ("Windows", "ARM64", []),
+                ("Windows", "AMD64", ['{"OperatingSystem":"Other","OSType":"linux","Architecture":"x86_64"}']),
+                ("Windows", "AMD64", [desktop, "sha256:wrong"]),
+        ):
+            with self.subTest(system=system, machine=machine, output=output):
+                command = Mock(side_effect=output)
+                with self.assertRaises(ValueError):
+                    self.module.assess_desktop(system, machine, command)
+                self.assertEqual(command.call_count, len(output))
 
 
 if __name__ == "__main__":
