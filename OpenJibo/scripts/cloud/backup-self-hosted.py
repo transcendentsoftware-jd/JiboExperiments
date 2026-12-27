@@ -167,7 +167,9 @@ def observe(docker, compose, project):
 def identity(containers):
     result = {}
     for name, item in containers.items():
-        result[name] = {key: item[key] for key in ("Id", "Image", "Mounts", "Config", "RestartCount")}
+        result[name] = {key: item[key] for key in ("Id", "Image", "Config", "RestartCount")}
+        # Docker can return the same mounts in a different order on successive inspections.
+        result[name]["Mounts"] = sorted(item["Mounts"], key=lambda mount: mount["Destination"])
         result[name]["State"] = {key: item["State"].get(key) for key in
                                  ("Running", "Status", "StartedAt", "FinishedAt", "Paused", "Restarting")}
     return result

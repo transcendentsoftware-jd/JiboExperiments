@@ -38,6 +38,10 @@ def containers():
             "State": {"Running": pg, "Status": "running" if pg else "exited", "Paused": False,
                       "Restarting": False, "StartedAt": "start", "FinishedAt": "finish"},
         }
+    result["postgres"]["Mounts"].append({
+        "Type": "bind", "Source": "/fixture/postgres-init",
+        "Destination": "/docker-entrypoint-initdb.d", "RW": False,
+    })
     return result
 
 
@@ -249,6 +253,26 @@ class BackupTests(unittest.TestCase):
         after["api"]["State"]["StartedAt"] = "new-start"
         with self.assertRaises(backup.BackupError):
             self.capture(after=after)
+        self.assertFalse((self.output / "manifest.json").exists())
+
+    def test_postgres_mount_order_does_not_invalidate_backup(self):
+        before = containers()
+        after = copy.deepcopy(before)
+        after["postgres"]["Mounts"].reverse()
+
+        result = self.capture(before=before, after=after)
+
+        self.assertTrue(result["backupCompleted"])
+        self.assertTrue(backup.verify(self.output, result["manifestSha256"])["backupBytesVerified"])
+
+    def test_changed_postgres_mount_refuses_completion(self):
+        before = containers()
+        after = copy.deepcopy(before)
+        after["postgres"]["Mounts"].reverse()
+        after["postgres"]["Mounts"][0]["Source"] = "/fixture/different-postgres-init"
+
+        with self.assertRaisesRegex(backup.BackupError, "changed during backup"):
+            self.capture(before=before, after=after)
         self.assertFalse((self.output / "manifest.json").exists())
 
     def test_postgres_health_probe_changes_do_not_invalidate_backup(self):
