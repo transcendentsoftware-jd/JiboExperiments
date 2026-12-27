@@ -532,10 +532,14 @@ if (process.argv[2] === '--fixture-only') {
 
     test('pre-start maintenance holds the OTA lock and never runs after same-boot admission', linux, async (t) => {
         const { root, service, packets } = state(t);
+        const developerSkillRoot = scratch();
+        t.after(() => rmSync(developerSkillRoot, { recursive: true, force: true }));
         const currentBoot = stockProcess.currentBootId();
         const laterBoot = '22222222-2222-4222-8222-222222222222';
         const launch = service.begin(packets[0], boot);
         service.pinRenderer(launch, renderer(launch));
+        const alias = registration.location(developerSkillRoot);
+        symlinkSync(launch.loadedDirectory, alias);
         service.selection();
 
         assert.equal((await service.beforeStartupAdmission(currentBoot, () => assert.fail())).maintenanceApplied, false);
@@ -544,15 +548,18 @@ if (process.argv[2] === '--fixture-only') {
             /new boot/);
         const admitted = join(root, 'ota-startup-admission.json');
         const before = readFileSync(admitted);
-        await assert.rejects(service.beforeStartupAdmission(laterBoot, () => { throw new Error('cleanup interrupted'); }),
-            /interrupted/);
+        await assert.rejects(service.beforeStartupAdmission(laterBoot, directory => {
+            assert.equal(registration.retireBeforeAdmission(developerSkillRoot, directory), true);
+            throw new Error('cleanup interrupted before admission was saved');
+        }), /interrupted/);
+        assert.throws(() => readFileSync(join(alias, 'package.json')), { code: 'ENOENT' });
         assert.deepEqual(readFileSync(admitted), before);
 
         let release;
         let entered;
         const locked = new Promise(resolve => { entered = resolve; });
-        const operation = service.beforeStartupAdmission(laterBoot, () => new Promise(resolve => {
-            release = resolve;
+        const operation = service.beforeStartupAdmission(laterBoot, directory => new Promise(resolve => {
+            release = () => resolve(registration.retireBeforeAdmission(developerSkillRoot, directory));
             entered();
         }));
         try {
@@ -561,7 +568,7 @@ if (process.argv[2] === '--fixture-only') {
                 /already active/);
             await assert.rejects(service.cancelMaintenance(launch.launchId), /already active/);
         } finally {
-            if (release) release(false);
+            if (release) release();
         }
         const receipt = await operation;
         assert.equal(receipt.maintenanceApplied, true);

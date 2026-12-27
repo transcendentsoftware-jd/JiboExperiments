@@ -13,8 +13,8 @@ const gate = [
         `var root = "${hookRoot}"; ` +
         'require(root + "/stock-startup-waiting-recovery.js").beforeNativeStart(' +
         'require(root + "/waiting-recovery-config.js")).then(function (result) { ' +
-        'console.log(JSON.stringify(result)); }, function (error) { ' +
-        'console.error(error.message); process.exitCode = 1; });' + "' || exit 1",
+        'process.stdout.write(JSON.stringify(result) + "\\n", function () { process.exit(0); }); }, function (error) { ' +
+        'process.stderr.write(error.message + "\\n", function () { process.exit(1); }); });' + "' || exit 1",
 ].join('\n');
 
 try {

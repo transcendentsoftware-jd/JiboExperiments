@@ -43,6 +43,8 @@ in this change replaces the stock boot script on a device.
 The Linux test exercises the complete gate and waiting-owner sequence with a
 modeled service and a displaced alias. The ARMv7 runtime probe exercises the
 maintenance transaction using stock Electron 1.0.1 and embedded Node 5.10.0
-with a synthetic prior boot journal. These checks do not boot a robot or
+with a synthetic prior boot journal. A detached replay of the generated init
+entry also verifies that same-boot refusal prevents a downstream service start
+and that allowed admission sees the alias already retired. These checks do not boot a robot or
 qualify the stock boot installer. A physical trial also requires the independent
 recovery route and the approved visual acceptance procedure.
