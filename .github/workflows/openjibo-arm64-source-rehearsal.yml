@@ -138,9 +138,24 @@ jobs:
 
           docker compose exec -T api sh -ec 'printf %s arm64-source-volume > /data/arm64-rehearsal.txt'
           docker compose stop --timeout 45 api migrate
-          captured=$(python3 -B scripts/cloud/backup-self-hosted.py capture --directory . \
+          if ! captured=$(python3 -B scripts/cloud/backup-self-hosted.py capture --directory . \
             --project-name "$COMPOSE_PROJECT_NAME" --env-file .env --compose-file docker-compose.yml \
-            --compose-file "$overlay" --writers-stopped --output "$backup")
+            --compose-file "$overlay" --writers-stopped --output "$backup"); then
+            # The backup tool emits a redacted JSON error. Never print or upload backup members.
+            jq -ce 'select(.ok == false and (.error | type) == "string") | {error}' <<< "$captured" \
+              | tee "$evidence/capture-error.json"
+            python3 -B - "$backup" "$evidence/capture-progress.json" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          backup, receipt = map(Path, sys.argv[1:])
+          names = ("state.dump", "memory.dump", "api-data.tar")
+          progress = {name: (backup / name).stat().st_size if (backup / name).is_file() else None for name in names}
+          receipt.write_text(json.dumps(progress, indent=2) + "\n", encoding="utf-8")
+          PY
+            exit 1
+          fi
           manifest=$(jq -er 'select(.backupCompleted) | .manifestSha256' <<< "$captured")
           python3 -B scripts/cloud/backup-self-hosted.py verify --backup "$backup" \
             --expected-manifest-sha256 "$manifest" | jq -e '.backupBytesVerified == true' >/dev/null
