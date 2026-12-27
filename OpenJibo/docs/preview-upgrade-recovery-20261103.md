@@ -58,12 +58,20 @@ restores the pre-upgrade backup under the earlier image on separate volumes
 and verifies independent writes and restored restart. It checks authenticated
 sockets and three local speech turns on each installation.
 
-Use `upgrade-result.json` and `restore-result.json` to verify the exact
-source pair, both local image IDs, and the backup manifest hash. The CI
-rehearsal also retains socket and speech receipts for both installations.
-It covers a source pair with matching Compose inputs and migration
-ledgers. Published ARM64 packages, physical robot behavior, and installations
-with changed migration ledgers require separate acceptance.
+Use `upgrade-result.json` for the source pair, both local image IDs, and the
+backup manifest SHA-256. In upgrade mode, `result.json` records first and
+repeat startup on the pinned `v1.0.20` baseline, and `restore-result.json`
+records recovery under that same baseline image. The rehearsal also retains
+socket and speech receipts for both installations.
+
+For the preview publication input `arm64_source_run_id`, use a successful
+default-mode rehearsal on `main` at the exact publication commit. Leave
+`upgrade_from_v1_0_20` disabled for that run. The publisher requires
+`result.json` and `restore-result.json` to identify the publication commit,
+so an upgrade-mode run is ineligible. The source-pair rehearsal covers
+matching Compose inputs and migration ledgers. Published ARM64 packages,
+physical robot behavior, and installations with changed migration ledgers
+require separate acceptance.
 
 ### Stage the rehearsed portable pair
 
