@@ -28,6 +28,11 @@ public sealed class BufferedAudioSttOptions
     public int WhisperThreads { get; set; }
     /// <summary>whisper.cpp -bs beam size.</summary>
     public int WhisperBeamSize { get; set; } = 1;
+    /// <summary>Gain in whole decibels applied after silence trimming for local Whisper.</summary>
+    public int WhisperInputGainDb { get; set; } = 8;
+
+    internal string WhisperAudioPreprocessFilter => FormattableString.Invariant(
+        $"silenceremove=start_periods=1:start_duration=0.03:start_threshold=-45dB:stop_periods=-1:stop_duration=0.5:stop_threshold=-45dB,volume={WhisperInputGainDb}dB");
     public string? TempDirectory { get; set; }
     public bool CleanupTempFiles { get; set; }
 }

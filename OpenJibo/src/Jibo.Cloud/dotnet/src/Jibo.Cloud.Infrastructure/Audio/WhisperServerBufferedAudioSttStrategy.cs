@@ -23,8 +23,6 @@ public sealed class WhisperServerBufferedAudioSttStrategy(
     private const int ShortAnswerBufferedAudioBytes = 16;
     private const int MinimumTranscribableWavBytes = 1024;
 
-    private const string FfmpegAudioPreprocessFilter =
-        "silenceremove=start_periods=1:start_duration=0.03:start_threshold=-45dB:stop_periods=-1:stop_duration=0.5:stop_threshold=-45dB,volume=8dB";
 
     private readonly BufferedAudioSttOptions _options = BufferedAudioSttPathResolver.Resolve(options);
 
@@ -78,7 +76,7 @@ public sealed class WhisperServerBufferedAudioSttStrategy(
                 _options.FfmpegPath!,
                 [
                     "-y", "-i", oggPath,
-                    "-af", FfmpegAudioPreprocessFilter,
+                    "-af", _options.WhisperAudioPreprocessFilter,
                     "-ar", "16000",
                     "-ac", "1",
                     "-f", "wav",
@@ -224,7 +222,7 @@ public sealed class WhisperServerBufferedAudioSttStrategy(
                 ["ffmpegPath"] = _options.FfmpegPath,
                 ["whisperServerUrl"] = _options.WhisperServerUrl,
                 ["wavPath"] = wavPath,
-                ["ffmpegAudioFilter"] = FfmpegAudioPreprocessFilter,
+                ["ffmpegAudioFilter"] = _options.WhisperAudioPreprocessFilter,
                 ["ffmpegStdOut"] = ffmpegResult.StdOut,
                 ["ffmpegStdErr"] = ffmpegResult.StdErr,
                 ["whisperServerResponse"] = rawResponse

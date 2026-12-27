@@ -382,7 +382,10 @@ public sealed class LocalWhisperCppBufferedAudioSttStrategyTests
     [InlineData(false)]
     [InlineData(true)]
     [InlineData(true, false)]
-    public async Task TranscribeAsync_UsesFfmpegAndWhisperCpp_WhenConfigured(bool widerSearch, bool applyAudioPreprocessing = true)
+    [InlineData(false, true, 3)]
+    [InlineData(true, false, 3)]
+    public async Task TranscribeAsync_UsesFfmpegAndWhisperCpp_WhenConfigured(
+        bool widerSearch, bool applyAudioPreprocessing = true, int gainDb = 8)
     {
         var tempDirectory = Path.Combine(Path.GetTempPath(), $"openjibo-stt-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDirectory);
@@ -397,6 +400,7 @@ public sealed class LocalWhisperCppBufferedAudioSttStrategyTests
                     FfmpegPath = "ffmpeg",
                     WhisperCliPath = "whisper-cli",
                     WhisperModelPath = "model.bin",
+                    WhisperInputGainDb = gainDb,
                     TempDirectory = tempDirectory
                 },
                 runner);
@@ -422,7 +426,7 @@ public sealed class LocalWhisperCppBufferedAudioSttStrategyTests
             Assert.Equal("ffmpeg", runner.Calls[0].FileName);
             Assert.Contains("-af", runner.Calls[0].Arguments);
             var filter = applyAudioPreprocessing
-                ? "silenceremove=start_periods=1:start_duration=0.03:start_threshold=-45dB:stop_periods=-1:stop_duration=0.5:stop_threshold=-45dB,volume=8dB"
+                ? $"silenceremove=start_periods=1:start_duration=0.03:start_threshold=-45dB:stop_periods=-1:stop_duration=0.5:stop_threshold=-45dB,volume={gainDb}dB"
                 : "anull";
             Assert.Contains(filter, runner.Calls[0].Arguments);
             Assert.Equal("whisper-cli", runner.Calls[1].FileName);

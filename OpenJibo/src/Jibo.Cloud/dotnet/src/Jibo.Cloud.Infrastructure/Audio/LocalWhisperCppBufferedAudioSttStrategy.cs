@@ -17,8 +17,6 @@ public sealed class LocalWhisperCppBufferedAudioSttStrategy(
     private const int ShortAnswerBufferedAudioBytes = 16;
     private const int MinimumTranscribableWavBytes = 1024;
 
-    private const string FfmpegAudioPreprocessFilter =
-        "silenceremove=start_periods=1:start_duration=0.03:start_threshold=-45dB:stop_periods=-1:stop_duration=0.5:stop_threshold=-45dB,volume=8dB";
 
     private readonly BufferedAudioSttOptions _options = BufferedAudioSttPathResolver.Resolve(options);
 
@@ -118,7 +116,7 @@ public sealed class LocalWhisperCppBufferedAudioSttStrategy(
                 pageCounts.AudioBearingPageCount,
                 pageCounts.MetadataPageCount);
 
-            var audioFilter = applyAudioPreprocessing ? FfmpegAudioPreprocessFilter : "anull";
+            var audioFilter = applyAudioPreprocessing ? _options.WhisperAudioPreprocessFilter : "anull";
             logger.LogDebug(
                 "STT ffmpeg launch turnId={TurnId} ffmpegPath={FfmpegPath} audioFilter={AudioFilter}",
                 turn.TurnId,

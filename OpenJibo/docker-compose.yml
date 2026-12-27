@@ -58,6 +58,7 @@ services:
       OpenJibo__PersonalMemory__Backend: PostgreSql
       OpenJibo__Media__Backend: File
       OpenJibo__Stt__EnableLocalWhisperCpp: ${OPENJIBO_ENABLE_LOCAL_WHISPER:-true}
+      OpenJibo__Stt__WhisperInputGainDb: ${OPENJIBO_STT_INPUT_GAIN_DB:-8}
       OPENJIBO_STT_WHISPER_CLI_PATH: /usr/bin/whisper.cpp/build/bin/whisper-cli
       OPENJIBO_STT_WHISPER_MODEL_PATH: /usr/bin/whisper.cpp/models/ggml-${OPENJIBO_WHISPER_MODEL:-base.en}.bin
       OPENJIBO_STT_WHISPER_AUDIO_CTX: ${OPENJIBO_STT_WHISPER_AUDIO_CTX:-512}
