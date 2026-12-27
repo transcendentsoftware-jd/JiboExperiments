@@ -17,11 +17,14 @@ From the extracted tools directory, run the commands below using the Python 3
 command available on your computer. On Windows use `py -3` in place of `python3`.
 
 ```text
+python3 -I -B scripts/cloud/inspect-openjibo-host.py --published-preview
 python3 -I -B scripts/cloud/prepare-published-starter.py --channel preview --version runtime-preview-41768412801 --cpu-profile portable --destination PATH_TO_NEW_PREVIEW --download-with-gh
 python3 -I -B scripts/cloud/launch-published-starter.py --directory PATH_TO_NEW_PREVIEW --project openjibo-preview --port 8099
 ```
 
 Replace `PATH_TO_NEW_PREVIEW` with your path and quote it if it contains spaces.
+The host check uses a local Docker context. If it reports `docker-local-context`,
+select a local engine on this computer before preparing the preview.
 Use a new project name and a free loopback port. On Linux, add `--sudo-docker` to
 the launcher command if your local Docker access requires sudo. Preparation
 verifies the runtime starter's signed provenance. The launcher preflight
