@@ -178,6 +178,34 @@ hashes and complete ZIP digest. It leaves the ZIP untouched. The Ubuntu and
 Windows CI jobs retain this source evidence alongside the lab test results.
 The receipt records byte-for-byte reproducibility. Publisher signing,
 artwork redistribution review and native study acceptance remain separate gates.
+
+For redistribution review, prepare a private JSON document with schema
+`openjibo.startup-ota-redistribution-review.v1`, the verified `sourceRevision`,
+the verified `bundleSha256`, and a `files` object. Use repository-relative
+paths as keys for all five packaged source inputs. Include `LICENSE`,
+`index.html`, `startup.js`, `package.json`, and `openjibo-hero.png`.
+The builder itself is part of source verification and is outside the payload.
+Each file decision contains `sourceSha256` from `sourceFiles` in the source
+verification receipt, a `license` designation, an `evidence` reference to
+the retained review, and the reviewer's `redistributionApproved` decision.
+The review covers the baseline and the candidate derived from these files for
+the declared bundle digest.
+
+After review, retain the finalized document's SHA-256 independently and check
+the exact document against the verified lab bundle:
+
+```sh
+python3 -B scripts/bootstrap/build-startup-ota-lab.py startup-ota-lab.zip \
+  --verify-source "$reviewed_revision" \
+  --redistribution-review "$private_review" \
+  --redistribution-review-sha256 "$retained_review_sha256"
+```
+
+The verifier checks the retained decision and its bindings without reading
+the referenced evidence files. A successful receipt keeps
+`readyToDistribute: false`. Keep the underlying review private and continue
+through signing and device acceptance before promoting a release.
+
 To prepare an unsigned offer from the verified bundle, use a new output
 directory and supply the reviewed sequence and Unix expiry in milliseconds:
 

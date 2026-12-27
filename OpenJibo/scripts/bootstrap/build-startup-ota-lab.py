@@ -18,6 +18,7 @@ BASELINE = "0.3.0"
 CANDIDATE = "0.3.1"
 MAX_SAFE_INTEGER = 2**53 - 1
 MAX_PACKAGE_BYTES = 4 * 1024 * 1024
+MAX_REVIEW_BYTES = 64 * 1024
 PAYLOAD = {
     "LICENSE": Path("LICENSE"),
     "index.html": SKILL / "index.html",
@@ -149,6 +150,47 @@ def verify_source(root, revision, bundle):
     }
 
 
+def verify_redistribution_review(raw, expected_digest, source_verification):
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_digest) or sha256(raw) != expected_digest:
+        raise ValueError("Redistribution review does not match its independently retained SHA-256")
+
+    def unique_object(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Redistribution review contains duplicate JSON keys")
+        return result
+
+    review = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    if (not isinstance(review, dict) or
+            set(review) != {"schema", "sourceRevision", "bundleSha256", "files"} or
+            review["schema"] != "openjibo.startup-ota-redistribution-review.v1" or
+            review["sourceRevision"] != source_verification["sourceRevision"] or
+            review["bundleSha256"] != source_verification["bundleSha256"]):
+        raise ValueError("Redistribution review targets a different Startup lab build")
+
+    files = review["files"]
+    if not isinstance(files, dict) or set(files) != {path.as_posix() for path in PAYLOAD.values()}:
+        raise ValueError("Redistribution review must cover exactly the packaged source files")
+    for path, decision in files.items():
+        if (not isinstance(decision, dict) or
+                set(decision) != {"sourceSha256", "license", "evidence", "redistributionApproved"} or
+                decision["sourceSha256"] != source_verification["sourceFiles"][path]["sha256"] or
+                decision["redistributionApproved"] is not True or
+                not all(isinstance(decision[field], str) and decision[field].strip()
+                        for field in ("license", "evidence"))):
+            raise ValueError("Missing matching redistribution decision for " + path)
+
+    return {
+        "schema": "openjibo.startup-ota-redistribution-verification.v1",
+        "sourceRevision": source_verification["sourceRevision"],
+        "bundleSha256": source_verification["bundleSha256"],
+        "redistributionReviewSha256": expected_digest,
+        "reviewedFileCount": len(files),
+        "redistributionReviewVerified": True,
+        "readyToDistribute": False,
+    }
+
+
 def prepare_unsigned_offer(bundle, verification, output, sequence, expires_at_ms):
     if not (type(sequence) is int and 1 <= sequence <= MAX_SAFE_INTEGER):
         raise ValueError("Expected a positive lab sequence representable in JavaScript")
@@ -197,8 +239,13 @@ def main():
     parser.add_argument("bundle", type=Path, help="New output ZIP, or an existing ZIP to verify")
     parser.add_argument("--verify-source", metavar="COMMIT",
                         help="Rebuild from the specified Git commit and verify an existing unsigned ZIP")
-    parser.add_argument("--prepare-offer", type=Path, metavar="DIRECTORY",
-                        help="Export a verified lab candidate and exact unsigned offer to a new directory")
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--prepare-offer", type=Path, metavar="DIRECTORY",
+                           help="Export a verified lab candidate and exact unsigned offer to a new directory")
+    operation.add_argument("--redistribution-review", type=Path, metavar="REVIEW",
+                           help="Check a pinned redistribution review for the verified lab bundle")
+    parser.add_argument("--redistribution-review-sha256", metavar="DIGEST",
+                        help="Independently retained SHA-256 of the redistribution review")
     parser.add_argument("--sequence", type=int, help="Explicit lab sequence for --prepare-offer")
     parser.add_argument("--expires-at-ms", type=int, help="Explicit Unix expiry for --prepare-offer")
     args = parser.parse_args()
@@ -207,12 +254,24 @@ def main():
             parser.error("--prepare-offer requires --verify-source, --sequence and --expires-at-ms")
     elif args.sequence is not None or args.expires_at_ms is not None:
         parser.error("--sequence and --expires-at-ms require --prepare-offer")
+    if args.redistribution_review is not None:
+        if args.verify_source is None or args.redistribution_review_sha256 is None:
+            parser.error("--redistribution-review requires --verify-source and --redistribution-review-sha256")
+    elif args.redistribution_review_sha256 is not None:
+        parser.error("--redistribution-review-sha256 requires --redistribution-review")
     try:
         if args.verify_source is not None:
             bundle = args.bundle.read_bytes()
             verified = verify_source(ROOT, args.verify_source, bundle)
-            result = (verified if args.prepare_offer is None else
-                      prepare_unsigned_offer(bundle, verified, args.prepare_offer, args.sequence, args.expires_at_ms))
+            result = verified
+            if args.prepare_offer is not None:
+                result = prepare_unsigned_offer(bundle, verified, args.prepare_offer, args.sequence, args.expires_at_ms)
+            elif args.redistribution_review is not None:
+                with args.redistribution_review.open("rb") as review:
+                    raw = review.read(MAX_REVIEW_BYTES + 1)
+                if len(raw) > MAX_REVIEW_BYTES:
+                    raise ValueError("Redistribution review exceeds its size limit")
+                result = verify_redistribution_review(raw, args.redistribution_review_sha256, verified)
             print(json.dumps(result, sort_keys=True))
             return
         bundle = build(ROOT)

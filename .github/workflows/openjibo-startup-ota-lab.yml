@@ -12,6 +12,7 @@ on:
       - 'OpenJibo/robot/startup-launcher/ssm-startup-waiting-rollback-ipc.js'
       - 'OpenJibo/robot/startup-launcher/stock-startup-*.js'
       - 'OpenJibo/scripts/bootstrap/*startup-ota-lab*'
+      - 'OpenJibo/scripts/bootstrap/test_startup_ota_redistribution.py'
       - 'OpenJibo/scripts/bootstrap/check-startup-ota-signing-request.mjs'
       - 'OpenJibo/scripts/bootstrap/plan-conversion-startup-ota.mjs'
       - 'OpenJibo/scripts/bootstrap/prepare-stock-startup-ota.mjs'
@@ -65,6 +66,8 @@ jobs:
           python -B scripts/bootstrap/build-startup-ota-lab.py $bundle --verify-source $env:GITHUB_SHA |
             Set-Content -LiteralPath $receipt -Encoding utf8
           if ($LASTEXITCODE -ne 0) { throw 'Startup lab source verification failed.' }
+      - name: Check redistribution review binding and refusal cases
+        run: python -I -B scripts/bootstrap/test_startup_ota_redistribution.py
       - name: Exercise signature verification, detached install, and recovery
         run: >-
           node --test
