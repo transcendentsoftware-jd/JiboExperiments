@@ -69,6 +69,21 @@ Local Chrome checks covered widths of 320, 390, 768, and 1280 pixels. They
 verified keyboard navigation to the Windows guide, clipboard content, the
 recovery link, and no page-wide horizontal overflow.
 
+### Preview tools without a Git checkout
+
+`scripts/cloud/build-published-preview-tools.py` builds the source-only tools
+ZIP from a full Git commit ID. For example, from `OpenJibo`:
+
+```sh
+python3 -I -B scripts/cloud/build-published-preview-tools.py --commit "$(git rev-parse HEAD)" --output /private/new/openjibo-preview-tools.zip
+```
+
+The [standalone guide](standalone-preview-tools.md) covers the extracted tools.
+The package admits only the preview tooling and retains the original runtime
+attestation check. Publish an approved, versioned tools asset and its verified
+identity before switching the public downloads page from the source checkout
+path.
+
 ## Earlier publication milestones
 
 Update, 2026-10-11: the owner approved recommending the guarded-source signed

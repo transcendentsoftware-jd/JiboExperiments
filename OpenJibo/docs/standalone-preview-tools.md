@@ -1,0 +1,45 @@
+# Standalone tools for the Open Jibo server preview
+
+This tools ZIP contains the Python scripts for preparing, checking, starting,
+and recovering an Open Jibo server preview. It runs from an extracted folder
+with Python 3.9 or newer and needs no Git checkout. The tools ZIP is separate
+from the signed runtime starter. Use a trusted publisher-provided ZIP and
+verify its independently supplied SHA-256 before extracting or running code.
+A ZIP built locally is a source artifact. Use release assets only when the
+project publishes and identifies them through its verified downloads.
+
+## Prepare a fresh preview
+
+Use native Linux x86-64 or Windows x86-64 with Docker Desktop in Linux-container
+mode. Use GitHub CLI with `gh attestation verify`. Linux also needs Bash and
+OpenSSL. Select a new private installation folder with an existing parent.
+From the extracted tools directory, run the commands below using the Python 3
+command available on your computer. On Windows use `py -3` in place of `python3`.
+
+```text
+python3 -I -B scripts/cloud/prepare-published-starter.py --channel preview --version runtime-preview-41768412801 --cpu-profile portable --destination PATH_TO_NEW_PREVIEW --download-with-gh
+python3 -I -B scripts/cloud/launch-published-starter.py --directory PATH_TO_NEW_PREVIEW --project openjibo-preview --port 8099
+```
+
+Replace `PATH_TO_NEW_PREVIEW` with your path and quote it if it contains spaces.
+Use a new project name and a free loopback port. On Linux, add `--sudo-docker` to
+the launcher command if your local Docker access requires sudo. Preparation
+verifies the runtime starter's signed provenance. The launcher preflight
+checks the host, installed files, project, and port without starting services.
+
+Read the prepared preview's README. After preflight succeeds, rerun the
+launcher command with `--start`. Check the printed health URL on the same
+computer. Keep the folder, project name, port, and private settings. Use the
+same arguments with `--status`, `--stop`, or `--resume` for that installation.
+The [platform setup guide](https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/platform-setup-guide.md)
+has the host requirements and paths to robot setup once a server is ready.
+
+## Back up or recover an existing preview
+
+Use the [private backup and recovery guide](https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/self-hosted-recovery.md)
+to preserve the original installation before changes. The included upgrade
+and separate recovery commands cover the
+[reviewed portable release pair](https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/preview-upgrade-recovery-20261103.md).
+Keep backups, passwords, and robot identities private. Use the
+[Open Jibo downloads page](https://openjibo.com/downloads.html) or
+[Jibo Revival](https://www.jiborevival.com/) for the other setup paths.
