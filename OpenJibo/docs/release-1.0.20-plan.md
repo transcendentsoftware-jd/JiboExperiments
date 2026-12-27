@@ -484,9 +484,9 @@ Storage trust planning starts in [storage-trust-consensus-plan.md](storage-trust
 - expanded dialog parsing guardrails for modal `can/could/would you happen to know ...` owner-preference recall prompts, including embedded `what my favorite/favourite/fave ... is` forms, so polite hesitant memory checks keep routing to memory lookup instead of generic chat.
 - expanded owner-memory recall wording for `what did I tell you my favorite ...` and `did I tell you my favorite ...` variants, including favourite/fave spellings and trailing `... is` forms, so conversational memory checks route to owner-memory lookup instead of incomplete preference-setting handling.
 
-## Working Order
+## Working Order at the 1.0.20 Milestone
 
-The current neutral `1.0.20` order is:
+The neutral runtime work was sequenced as follows:
 
 1. replace snapshot-backed in-memory durable state with normalized PostgreSQL/Blob persistence and bounded ephemeral state
 2. freeze the runtime to reliability work and supported-cohort regressions
@@ -501,8 +501,8 @@ Commercial membership, billing, entitlement, managed backup policy, funds transp
 
 ## Deferred Full Regression Milestone
 
-After the current `1.0.20` build reaches the next stability checkpoint, run the named full regression bundle in [regression-test-plan.md](regression-test-plan.md) before expanding into the next platform slice.
+The milestone plan deferred the full regression bundle in [regression-test-plan.md](regression-test-plan.md) until the next stability checkpoint. Use that test plan to review regression coverage for a later candidate.
 
 ## Closeout Note
 
-`1.0.19` is now treated as closed history. This plan is the active queue for the next pass, and the backlog should point here for current work ordering.
+This page records the work planned for the `1.0.20` milestone after `1.0.19` closed. See the [feature backlog](feature-backlog.md) and [development plan](development-plan.md) for current work.
