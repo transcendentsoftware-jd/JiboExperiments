@@ -109,15 +109,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Python 3.9 compatibility needs an image with published interpreter builds.
-        # The Intel macOS runner avoids the Arm runner queue while the tests still exercise Arm fixtures.
-        os: [ubuntu-24.04, windows-latest, macos-15-intel]
+        # Reserve the native Apple Silicon runner for manual rehearsals.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04","windows-latest","macos-15-intel","macos-15"]' || '["ubuntu-24.04","windows-latest","macos-15-intel"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.9'
+          python-version: ${{ matrix.os == 'macos-15' && '3.12' || '3.9' }}
       - name: Validate read-only host prerequisites without Docker or credentials
         working-directory: OpenJibo
         shell: pwsh
@@ -148,12 +147,17 @@ jobs:
             "https://github.com/Jibo-Revival-Group/JiboAutoMod/releases/download/offline-review-2026.11.05-preview.2/$archive"
           printf '%s' 'invalid archive' > "$trial/bad/$archive"
           python3 -I -B - "$trial" <<'PY'
+          import hashlib
           import json
+          import os
+          import platform
           import re
           import subprocess
           import sys
           from pathlib import Path
 
+          expected_machine = {"ARM64": "arm64", "X64": "x86_64"}[os.environ["RUNNER_ARCH"]]
+          assert platform.system() == "Darwin" and platform.machine() == expected_machine
           guide = Path("OpenJibo/docs/offline-conversion-review-preview-20261104.md")
           command, = re.findall(r"```bash\n(# Linux or macOS\n.*?)\n```", guide.read_text(encoding="utf-8"), re.S)
           trial = Path(sys.argv[1])
@@ -167,6 +171,19 @@ jobs:
                                text=True, timeout=15)
           assert bad.returncode == 1 and "Archive checksum mismatch" in bad.stderr
           assert not list((trial / "bad").glob("openjibo-conversion-demo.*"))
+          archive = trial / "valid" / "JiboRevival-Offline-Review.zip"
+          receipt = {
+              "sourceRevision": os.environ["GITHUB_SHA"],
+              "host": platform.system(),
+              "architecture": platform.machine(),
+              "pythonVersion": platform.python_version(),
+              "archiveSha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+              "syntheticDemo": True,
+              "readyForApply": False,
+              "corruptArchiveRejectedBeforeExtraction": True,
+          }
+          output = Path(os.environ["RUNNER_TEMP"]) / "self-hosted-readiness" / "conversion-guide.json"
+          output.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
           print("Published ZIP generated a synthetic local review. Corrupt ZIP was refused before extraction.")
           PY
       - name: Validate the published Windows preparer and launcher
@@ -181,7 +198,7 @@ jobs:
       - name: Retain synthetic self-hosted setup evidence
         uses: actions/upload-artifact@v4
         with:
-          name: SelfHostedReadiness-${{ runner.os }}-${{ github.sha }}
+          name: SelfHostedReadiness-${{ runner.os }}${{ matrix.os == 'macos-15' && '-ARM64' || '' }}-${{ github.sha }}
           path: ${{ runner.temp }}/self-hosted-readiness
           if-no-files-found: error
 
