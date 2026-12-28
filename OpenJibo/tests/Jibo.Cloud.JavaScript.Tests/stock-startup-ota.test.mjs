@@ -510,7 +510,7 @@ if (process.argv[2] === '--fixture-only') {
         await once(server, 'listening');
         t.after(() => new Promise(resolve => server.close(resolve)));
         const port = server.address().port;
-        const recovering = waitingRecovery.start({ ...config, skillsServicePort: port, systemManagerPort: port });
+        const recovering = waitingRecovery.start({ ...config, skillsServicePort: 1, systemManagerPort: port });
         await new Promise(setImmediate);
         const url = 'file:///fixture/waiting/index.html';
         let shown = 0;

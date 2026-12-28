@@ -40,11 +40,15 @@ in this change replaces the stock boot script on a device.
    receipt for the current boot and sequence. Confirm the used sequence is
    still rejected.
 
-The Linux test exercises the complete gate and waiting-owner sequence with a
-modeled service and a displaced alias. The ARMv7 runtime probe exercises the
-maintenance transaction using stock Electron 1.0.1 and embedded Node 5.10.0
-with a synthetic prior boot journal. A detached replay of the generated init
-entry also verifies that same-boot refusal prevents a downstream service start
-and that allowed admission sees the alias already retired. These checks do not boot a robot or
-qualify the stock boot installer. A physical trial also requires the independent
-recovery route and the approved visual acceptance procedure.
+The Linux regression exercises the gate, independent native registry and
+waiting owner, including an interruption between alias retirement and
+admission. The detached ARMv7 rehearsal used the generated study boot entry,
+stock Electron 1.0.1 with embedded Node 5.10.0, native System Manager, and
+the stock SSM waiting owner on Xvfb with software rendering. In the developer
+mode fixture, same-boot refusal prevented service start. An eligible
+synthetic prior boot retired the alias before native System Manager
+registered its services. The waiting owner verified the current screen,
+and the journal retained the used sequence. The stock launcher and waiting
+owner were run in a loopback-only namespace against a disposable overlay.
+A physical trial still requires qualification of the installed boot entry
+and independent recovery route.

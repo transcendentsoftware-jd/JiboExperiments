@@ -147,7 +147,9 @@ function createTrialLauncher(config) {
 // Stock endpoints do not offer instance-bound termination or exclusive
 // registration cleanup. Only verify recovery performed outside this adapter.
 function verifyRestoredRegistration(config, cancellation, exit) {
-    var port = config.skillsServicePort;
+    // Native System Manager owns registration and serves the list while
+    // the separate SSM HTTP endpoint can still be starting.
+    var port = config.systemManagerPort;
     var remaining = deadline(port, config.timeoutMs);
     var boot = stockProcess.currentBootId();
 
