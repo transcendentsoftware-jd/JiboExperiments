@@ -44,6 +44,16 @@ Look for `stoppedRendererPendingUntilIndependentCleanup: true` and
 `coldMaintenanceRetiredExactAliasBeforeAdmission: true` in the result. A
 pending rollback with the alias present is the expected negative control.
 
+## Verify the baseline display
+
+Use an independent display capture and require the stock developer-mode
+checkmark before arming a trial. The skill-list endpoint can respond while
+the boot spinner is still visible. Skills Service waits for the body
+service to acknowledge a display-power request before startup is complete.
+In the detached fixture, use a simulated body response and keep the stock
+SSM startup and renderer checks in place. Record that fixture dependency
+with the baseline frame.
+
 ## Port and qualify the native boot entry
 
 1. Identify the exact 1.9.2 System Manager start file and the commands that can
