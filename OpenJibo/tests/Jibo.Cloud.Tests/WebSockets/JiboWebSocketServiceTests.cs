@@ -9658,14 +9658,20 @@ public sealed class JiboWebSocketServiceTests
         " what's your glitter", " my mortal kombat")]
     [InlineData("what are you doing for nascar and tell me a", true, 2, true, 3,
         " my mortal kombat")]
+    [InlineData("what are you doing for nascar and tell me a", false, 2, true, 3, "", "",
+        "what are you doing for nascar and")]
+    [InlineData("what are you doing for nascar and tell me a", true, 2, true, 3, "", "",
+        "what are you doing for nascar and")]
     public async Task BufferedHotphraseOggAudio_PausedNascarConfirmsRiddleBeforeSkippingRepeatProbe(
         string partial, bool extraCommandInConfirmation, int appendedPages, bool confirmationWindowElapsed,
-        int expectedProbes, string firstCompleteSuffix = "", string confirmationSuffix = "")
+        int expectedProbes, string firstCompleteSuffix = "", string confirmationSuffix = "", string? dangling = null)
     {
         var full = partial.EndsWith(" a", StringComparison.Ordinal) ? partial + " riddle" : partial + " a riddle";
         var withExtraCommand = full + " and tell me your cloud version";
         var confirmed = extraCommandInConfirmation ? withExtraCommand : full + confirmationSuffix;
-        var stt = new QueuedBufferedAudioSttStrategy(partial, full + firstCompleteSuffix, confirmed, withExtraCommand);
+        var firstPartial = dangling is null ? partial : partial + " red";
+        string[] transcripts = [firstPartial, full + firstCompleteSuffix, confirmed, withExtraCommand];
+        var stt = new QueuedBufferedAudioSttStrategy(dangling is null ? transcripts : [dangling, .. transcripts]);
         var store = new InMemoryCloudStateStore();
         var service = CreateService(store, sttStrategies: [stt]);
         const string token = "hub-paused-nascar-confirmation";
@@ -9697,13 +9703,22 @@ public sealed class JiboWebSocketServiceTests
         stt.BeforeTranscriptAsync = async probe =>
         {
             probes = probe;
-            var pages = probe switch { 3 => appendedPages, 4 => 0, _ => 2 };
+            var confirmationProbe = dangling is null ? 3 : 4;
+            var pages = probe == confirmationProbe ? appendedPages : probe > confirmationProbe ? 0 : 2;
             for (var i = 0; i < pages; i++)
                 Assert.Empty(await service.HandleMessageAsync(Envelope(binary: BuildOggFrame(0x00))));
         };
 
         Assert.Empty(await service.HandleIdleAsync(session, Envelope()));
-        Assert.Equal(partial, session.TurnState.DeferredPegasusClauseTranscript);
+        if (dangling is not null)
+        {
+            Assert.Equal(dangling, session.TurnState.DeferredPegasusClauseTranscript);
+            session.TurnState.AutoFinalizeBlockedUntilUtc = DateTimeOffset.UtcNow.AddMilliseconds(-1);
+            session.TurnState.LastAutoFinalizeAttemptUtc = DateTimeOffset.UtcNow.AddMilliseconds(-350);
+            Assert.Empty(await service.HandleIdleAsync(session, Envelope()));
+        }
+
+        Assert.Equal(firstPartial, session.TurnState.DeferredPegasusClauseTranscript);
         Assert.Null(session.LastIntent);
         session.TurnState.AutoFinalizeBlockedUntilUtc = DateTimeOffset.UtcNow.AddMilliseconds(-1);
         session.TurnState.LastAutoFinalizeAttemptUtc = DateTimeOffset.UtcNow.AddMilliseconds(-350);
@@ -9724,7 +9739,7 @@ public sealed class JiboWebSocketServiceTests
             replies = await service.HandleIdleAsync(session, Envelope());
         }
 
-        Assert.Equal(expectedProbes, probes);
+        Assert.Equal(expectedProbes + (dangling is null ? 0 : 1), probes);
         var skill = Assert.Single(replies, reply => ReadReplyType(reply) == "SKILL_ACTION");
         Assert.Contains("Compoundrobotplansfornascar", skill.Text);
         Assert.Contains("Compoundrobottellriddle", skill.Text);

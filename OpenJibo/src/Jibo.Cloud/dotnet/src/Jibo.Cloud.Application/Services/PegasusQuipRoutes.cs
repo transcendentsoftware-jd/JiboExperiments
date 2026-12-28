@@ -15770,6 +15770,14 @@ public static class PegasusQuipRoutes
     internal readonly record struct UnfinishedClause(
         string Request, bool HasSecondCommandWords, string? RejoinPrefix = null);
 
+    private const string MisheardRiddleRequest = "tell me a red";
+    private const string RiddleRequestPrefix = "tell me a r";
+
+    internal static bool MatchesClippedNascarRiddleContinuation(string prefix, string transcript) =>
+        MatchesClippedClauseContinuation(prefix, transcript) ||
+        (prefix.EndsWith(" " + MisheardRiddleRequest, StringComparison.Ordinal) &&
+         MatchesClippedClauseContinuation(prefix[..^MisheardRiddleRequest.Length] + RiddleRequestPrefix, transcript));
+
     internal static bool MatchesClippedClauseContinuation(string prefix, string transcript) =>
         ExtendsPrefix(transcript, prefix) ||
         CollapseImmediateRepeats(transcript) is { } collapsed && ExtendsPrefix(collapsed, prefix);
@@ -15805,6 +15813,11 @@ public static class PegasusQuipRoutes
                                   (StartsAdjacentRequest(tail) || IsClippedLegacyPersonalityClause(followUp));
             if (joinerLength == 0 && !adjacentRequest) continue;
 
+            var request = TrimClausePauses(phrase[..boundary]);
+            if (followUp == MisheardRiddleRequest && ReadCompoundJoinerLength(tail) > 0 &&
+                SpokenIntents[request].Contains("robot_plans_for_nascar"))
+                return new UnfinishedClause(request, true, RiddleRequestPrefix);
+
             if (followUp.Length > 0 && !IsClippedRequest(followUp))
             {
                 if (CollapseImmediateRepeats(followUp) is not { } collapsed || !IsClippedRequest(collapsed))
@@ -15812,7 +15825,6 @@ public static class PegasusQuipRoutes
                 followUp = collapsed;
             }
 
-            var request = TrimClausePauses(phrase[..boundary]);
             var command = adjacentRequest
                 ? FindRegisteredAdjacentPredecessor(request)
                 : IsCompleteClause(request) ? request : CollapseImmediateRepeats(request);
