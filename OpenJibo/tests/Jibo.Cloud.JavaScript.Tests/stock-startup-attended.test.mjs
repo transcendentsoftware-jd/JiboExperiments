@@ -328,6 +328,8 @@ test('the local operator entry verifies the packet, serializes commands, and inv
     try {
         await running;
         assert.deepEqual(await liveCue, { watchScreen: true, observationMs: 8 });
+        assert.deepEqual(JSON.parse(await command('status')).result, { phase: 'baseline', sequenceFloor: 1 });
+        await assert.rejects(command('rollback'), error => /already running/.test(error.stdout));
         await assert.rejects(command('run'), error => /already running/.test(error.stdout));
         change({ phase: 'confirmed', floor: metadata.sequence,
             launch: { bootId: 'stale-boot', launchId: rollbackEvidence.launchId } });

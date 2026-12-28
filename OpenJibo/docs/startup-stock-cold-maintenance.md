@@ -91,13 +91,22 @@ Leave this setting absent for native execution on hardware.
    `cancel-maintenance` action removes a pending request and leaves
    the OTA journal and alias as they were.
 
-   If the final `run` response was lost, use the attended owner's `status`
-   command to inspect the journal. A baseline journal needs no maintenance.
-   Otherwise use the attended `rollback` command to reconcile the existing
-   trial. If it reports a busy operation or held writer lock, wait for that
-   operation to finish before retrying `rollback`. Arm maintenance only after
-   `rollback` returns `rollback-pending` and the writer operation has finished.
-   If it restores the baseline, preserve that receipt and stop here.
+   If the final `run` response was lost, use the same attended owner's
+   `rollback` command to reconcile the trial even if `status` reports
+   `baseline`. The journal can still be at baseline while `run` waits for the
+   initial display. Save the command's JSON output in a new private file on
+   each attempt and keep diagnostic output separate. If it reports a busy
+   operation or held writer lock, wait for that operation to finish before
+   retrying `rollback`. Use the returned state to choose the next step:
+
+   - `baseline-restored` can include a cached rollback receipt. Keep it and
+     skip cold maintenance.
+   - `baseline` from `rollback` means the owner is idle and the journal is at
+     baseline. Keep the response and skip cold maintenance.
+   - `rollback-pending` requires the exact recorded launch ID. Keep the
+     response and arm maintenance after the writer operation has finished.
+
+   Treat an absent response as unresolved and reconcile again before arming.
 3. Exercise a cold start through the candidate. The gate refuses cleanup on
    the original or arming boot and after native admission for the current boot.
    Verify the receipt records the exact retired launch and that the original
