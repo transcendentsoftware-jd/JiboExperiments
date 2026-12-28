@@ -245,13 +245,18 @@ function open(options) {
         requireMatch(state.phase !== 'confirmed' || state.renderer !== null);
         return state;
     }
-    function saveJson(destination, value) {
+    function saveJson(destination, value, beforeRename) {
         var scratch = path.join(root, '.state-' + randomId());
         write(scratch, json(value));
+        if (beforeRename && !beforeRename()) {
+            fs.unlinkSync(scratch);
+            return false;
+        }
         fs.renameSync(scratch, destination);
         syncDir(root);
+        return true;
     }
-    function save(state) { saveJson(statePath, state); }
+    function save(state, beforeRename) { return saveJson(statePath, state, beforeRename); }
 
     function readAdmission() {
         var record;
@@ -259,16 +264,25 @@ function open(options) {
             record = JSON.parse(read(admissionPath, 1024).toString('utf8'));
         } catch (error) {
             if (error.code !== 'ENOENT') throw error;
-            return { admittedBootId: null, request: null };
+            return { admittedBootId: null, maintenanceBootId: null, request: null };
         }
-        requireMatch(exactKeys(record, ['admittedBootId', 'request']) &&
+        if (exactKeys(record, ['admittedBootId', 'request'])) record.maintenanceBootId = null;
+        requireMatch(exactKeys(record, ['admittedBootId', 'maintenanceBootId', 'request']) &&
             (record.admittedBootId === null || token(record.admittedBootId, bootIdPattern, 36)),
         'Invalid stock Startup admission record.');
+        requireMatch(record.maintenanceBootId === null ||
+            record.maintenanceBootId === record.admittedBootId,
+        'Invalid stock Startup maintenance boot.');
         var request = record.request;
         requireMatch(request === null || exactKeys(request, ['armedBootId', 'launchId', 'sequence']) &&
             token(request.armedBootId, bootIdPattern, 36) && token(request.launchId, id, 32) &&
             Number.isSafeInteger(request.sequence) && request.sequence > 0, 'Invalid stock Startup maintenance request.');
         return record;
+    }
+
+    function inMaintenanceBoot(systemBootId) {
+        requireMatch(token(systemBootId, bootIdPattern, 36));
+        return readAdmission().maintenanceBootId === systemBootId;
     }
 
     function armMaintenance(systemBootId, launchId) {
@@ -308,6 +322,7 @@ function open(options) {
         return withWriter(function () {
             var admission = readAdmission();
             var receipt = { maintenanceApplied: false, bootId: systemBootId };
+            if (admission.maintenanceBootId !== systemBootId) admission.maintenanceBootId = null;
             if (admission.request) {
                 var request = admission.request;
                 var state = readState();
@@ -325,6 +340,7 @@ function open(options) {
                 return Promise.resolve(retireAlias(state.launch.loadedDirectory)).then(function (removed) {
                     requireMatch(typeof removed === 'boolean', 'Expected a verified Startup alias result.');
                     admission.request = null;
+                    admission.maintenanceBootId = systemBootId;
                     receipt = { maintenanceApplied: true, aliasRemoved: removed, bootId: systemBootId,
                         launchId: request.launchId, sequenceFloor: state.floor };
                     return releaseAdmission();
@@ -395,6 +411,7 @@ function open(options) {
         return state.phase;
     }
     function begin(packet, systemBootId) {
+        requireMatch(!inMaintenanceBoot(systemBootId), 'Exit fenced maintenance before starting a new Startup trial.');
         var state = readState();
         requireMatch(state.phase === 'baseline', 'Restore and verify the baseline before a new Startup trial.');
         verifyBaseline();
@@ -456,6 +473,7 @@ function open(options) {
             matches(state.launch, exit) && matches(state.launch, waiting) &&
             exit.systemBootId === systemBootId && waiting.systemBootId === systemBootId &&
             waiting.waitingScreenVisible === true && typeof waiting.isCurrent === 'function' &&
+            typeof waiting.isCurrentNow === 'function' &&
             typeof reports.verifyRegistration === 'function');
         var previousBootEnded = state.launch.bootId !== systemBootId;
         requireMatch(state.renderer ? exit.exitObserved === true &&
@@ -483,7 +501,7 @@ function open(options) {
                 waitingScreenRecheckedAfterExitProof: true
             };
             if (!state.renderer) evidence.previousBootEnded = true;
-            return { checkAlias: checkAlias, evidence: evidence };
+            return { checkAlias: checkAlias, checkWaitingNow: waiting.isCurrentNow, evidence: evidence };
         });
     }
     function finishRollback(launch, proof) {
@@ -491,11 +509,18 @@ function open(options) {
         requireMatch(state.phase === 'rollback' && matches(state.launch, launch) &&
             proof && proof.evidence.sequence === state.floor);
         verifyBaseline();
-        try { proof.checkAlias(); } catch (_) { return rollbackState(state); }
+        var pending = rollbackState(state);
         state.phase = 'baseline';
         state.launch = null;
         state.renderer = null;
-        save(state);
+        // The waiting owner lives in this process. Check its observation after
+        // the potentially slow fence checks and immediately before the rename.
+        if (!save(state, function () {
+            try {
+                proof.checkAlias();
+                return proof.checkWaitingNow() === true;
+            } catch (_) { return false; }
+        })) return pending;
         return { state: 'baseline-restored', directory: baseline, rollbackEvidence: proof.evidence };
     }
     function recover(systemBootId, adapter, timeoutMs, rollbackConfirmedLaunch) {
@@ -542,7 +567,8 @@ function open(options) {
     verifyBaseline();
     return { withWriter: withWriter, begin: begin, pinRenderer: pinRenderer, selection: selection, verifySkillLaunch: verifySkillLaunch,
         recover: recover, runTrial: runTrial, armMaintenance: armMaintenance,
-        cancelMaintenance: cancelMaintenance, beforeStartupAdmission: beforeStartupAdmission };
+        cancelMaintenance: cancelMaintenance, beforeStartupAdmission: beforeStartupAdmission,
+        inMaintenanceBoot: inMaintenanceBoot };
 }
 
 function cancellationScope() {

@@ -57,6 +57,11 @@ pending rollback with the alias present is the expected negative control.
 3. Review the 1.9.2 start entry before preparing a profile-matched candidate.
    Apply the [cold-boot acceptance sequence](startup-stock-cold-maintenance.md)
    only after every ordinary native start passes through the same gate.
+   Verify that the ordinary boot still uses the stock discovery configuration
+   with the maintenance directory configured. After the attended rollback,
+   the same maintenance boot must retain the empty view across a native
+   service restart and refuse a new trial. A later boot with no armed request
+   must use ordinary discovery again with the same installed hook files.
    Check same-boot refusal, the exact alias retired before admission, native
    registry without Startup, the stock waiting screen, and rejection of the
    already-used sequence. Keep an unrelated skill in the normal discovery
