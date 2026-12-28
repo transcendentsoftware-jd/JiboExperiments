@@ -55,15 +55,15 @@
 <section class="shell section-block step" id="standalone-tools" aria-labelledby="standalone-tools-title">
   <div class="section-heading"><h2 id="standalone-tools-title">Download the server preview tools</h2></div>
   <p>Use this option to prepare, start, or recover the preview on Windows or Linux x86-64 without cloning the repository. The tools verify and download the runtime starter separately.</p>
-  <p><a class="text-link" href="https://github.com/transcendentsoftware-jd/JiboExperiments/releases/download/preview-tools-e54516ca1a32/openjibo-preview-tools-e54516ca1a32.zip">Download the tools ZIP →</a> · <a href="https://github.com/transcendentsoftware-jd/JiboExperiments/releases/tag/preview-tools-e54516ca1a32">Checksum and release notes</a></p>
+  <p><a class="text-link" href="https://github.com/transcendentsoftware-jd/JiboExperiments/releases/download/preview-tools-03b4da030a59/openjibo-preview-tools-03b4da030a59.zip">Download the tools ZIP →</a> · <a href="https://github.com/transcendentsoftware-jd/JiboExperiments/releases/tag/preview-tools-03b4da030a59">Checksum and release notes</a></p>
   <p>Open a terminal in the folder where you saved the ZIP. These commands check the file before extracting it to a new folder.</p>
   <details class="technical">
     <summary>Verify and unpack on Windows</summary>
     <div class="command-heading"><span>PowerShell</span><button type="button" class="copy-button" data-copy="windows-standalone-unpack-command" data-shell="PowerShell" data-status="standalone-tools-copy-status" hidden>Copy commands</button></div>
     <pre><code id="windows-standalone-unpack-command">&amp; {
     $ErrorActionPreference = 'Stop'
-    $archive = 'openjibo-preview-tools-e54516ca1a32.zip'
-    $expected = 'd3113f96d765d38cff3ddebbdc1bb1250cb5e586c644c9791f43bc05311fb9f3'
+    $archive = 'openjibo-preview-tools-03b4da030a59.zip'
+    $expected = '7f1397f103786ade863ac580106d5483201e3e31830c30950f6e48f03881cea5'
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant() -ne $expected) {
         throw 'Tools ZIP checksum mismatch.'
     }
@@ -76,8 +76,8 @@
     <summary>Verify and unpack on Linux</summary>
     <div class="command-heading"><span>Bash</span><button type="button" class="copy-button" data-copy="standalone-unpack-command" data-status="standalone-tools-copy-status" hidden>Copy commands</button></div>
     <pre><code id="standalone-unpack-command">unpack_openjibo_tools() {
-  local archive='openjibo-preview-tools-e54516ca1a32.zip' tools_dir
-  printf '%s  %s\n' 'd3113f96d765d38cff3ddebbdc1bb1250cb5e586c644c9791f43bc05311fb9f3' "$archive" |
+  local archive='openjibo-preview-tools-03b4da030a59.zip' tools_dir
+  printf '%s  %s\n' '7f1397f103786ade863ac580106d5483201e3e31830c30950f6e48f03881cea5' "$archive" |
     sha256sum --strict -c - || return
   tools_dir=$(mktemp -d 'openjibo-preview-tools.XXXXXX') || return
   python3 -I -B -m zipfile -e "$archive" "$tools_dir" || return
@@ -85,7 +85,7 @@
 }
 unpack_openjibo_tools</code></pre>
   </details>
-  <p>Keep that terminal open and continue to the <a href="#check">Linux setup steps</a> or the <a href="#windows-preview">Windows setup steps</a>. For a compact command reference, see the <a href="https://github.com/transcendentsoftware-jd/JiboExperiments/blob/e54516ca1a32af7acb5ad250fd6e8a75c5686799/OpenJibo/docs/standalone-preview-tools.md">standalone setup guide</a>.</p>
+  <p>Keep that terminal open and continue to the <a href="#check">Linux setup steps</a> or the <a href="#windows-preview">Windows setup steps</a>. For a compact command reference, see the <a href="https://github.com/transcendentsoftware-jd/JiboExperiments/blob/03b4da030a596a62197f6accd167804c424d1fd3/OpenJibo/docs/standalone-preview-tools.md">standalone setup guide</a>.</p>
   <p>On Windows, use <code>python</code> if <code>py -3</code> is unavailable and <code>python --version</code> reports Python 3.9 or newer.</p>
   <p id="standalone-tools-copy-status" class="copy-status" role="status" aria-live="polite"></p>
 </section>

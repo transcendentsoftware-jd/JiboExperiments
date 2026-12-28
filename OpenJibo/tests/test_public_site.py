@@ -350,13 +350,18 @@ const script = JSON.parse(process.argv[1]);
         page = Page()
         page.feed((ROOT / "downloads.html").read_text(encoding="utf-8"))
         release = "https://github.com/transcendentsoftware-jd/JiboExperiments/releases"
-        self.assertIn(f"{release}/download/preview-tools-e54516ca1a32/openjibo-preview-tools-e54516ca1a32.zip",
+        self.assertIn(f"{release}/download/preview-tools-03b4da030a59/openjibo-preview-tools-03b4da030a59.zip",
                       page.links)
-        self.assertIn(f"{release}/tag/preview-tools-e54516ca1a32", page.links)
+        self.assertIn(f"{release}/tag/preview-tools-03b4da030a59", page.links)
+        self.assertIn(
+            "https://github.com/transcendentsoftware-jd/JiboExperiments/blob/"
+            "03b4da030a596a62197f6accd167804c424d1fd3/OpenJibo/docs/standalone-preview-tools.md",
+            page.links,
+        )
         for name in ("standalone-unpack-command", "windows-standalone-unpack-command"):
             command = page.commands[name]
-            self.assertIn("openjibo-preview-tools-e54516ca1a32.zip", command)
-            self.assertIn("d3113f96d765d38cff3ddebbdc1bb1250cb5e586c644c9791f43bc05311fb9f3", command)
+            self.assertIn("openjibo-preview-tools-03b4da030a59.zip", command)
+            self.assertIn("7f1397f103786ade863ac580106d5483201e3e31830c30950f6e48f03881cea5", command)
             self.assertNotIn("git clone", command)
         self.assertIn("Expand-Archive", page.commands["windows-standalone-unpack-command"])
 
@@ -367,10 +372,10 @@ const script = JSON.parse(process.argv[1]);
         page = Page()
         page.feed((ROOT / "downloads.html").read_text(encoding="utf-8"))
         command = page.commands["standalone-unpack-command"]
-        expected = "d3113f96d765d38cff3ddebbdc1bb1250cb5e586c644c9791f43bc05311fb9f3"
+        expected = "7f1397f103786ade863ac580106d5483201e3e31830c30950f6e48f03881cea5"
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            archive = directory / "openjibo-preview-tools-e54516ca1a32.zip"
+            archive = directory / "openjibo-preview-tools-03b4da030a59.zip"
             with zipfile.ZipFile(archive, "w") as fixture:
                 fixture.writestr("README.md", "Synthetic preview tools fixture")
             refusal = subprocess.run([bash, "-c", command], cwd=directory, capture_output=True, timeout=15)
