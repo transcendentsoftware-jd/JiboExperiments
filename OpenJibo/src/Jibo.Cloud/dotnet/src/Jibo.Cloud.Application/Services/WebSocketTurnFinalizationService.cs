@@ -3724,7 +3724,7 @@ public sealed class WebSocketTurnFinalizationService(
     {
         if (!PegasusQuipRoutes.IsNascarRiddlePair(compound) ||
             state.DeferredPegasusClauseTranscript is not { } partial ||
-            !PegasusQuipRoutes.MatchesClippedNascarRiddleContinuation(NormalizeLaunchCommand(partial), transcript) ||
+            !PegasusQuipRoutes.MatchesClippedCompoundContinuation(NormalizeLaunchCommand(partial), transcript) ||
             !turn.Attributes.TryGetValue("bufferedAudioFrames", out var frames) || frames is not byte[][] probedFrames ||
             HasReceivedOggEndOfStream(state))
         {

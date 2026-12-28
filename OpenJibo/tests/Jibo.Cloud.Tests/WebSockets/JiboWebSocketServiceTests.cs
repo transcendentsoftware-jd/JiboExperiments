@@ -9647,6 +9647,17 @@ public sealed class JiboWebSocketServiceTests
     {
         Assert.NotEqual(2, PegasusQuipRoutes.FindCompoundRequest(transcript, transcript)?.Length);
     }
+
+    [Theory]
+    [InlineData("play ping pong and tell me a red", "tell me a")]
+    [InlineData("play ping pong and show me a skill lie", "show me a")]
+    [InlineData("play ping pong and tell me a riddle", null)]
+    [InlineData("play ping pong and tell me a riddle and tell me your cloud version", null)]
+    public void CompoundFragments_WaitForAnUnresolvedOpeningAndLeaveSupportedCommandsAlone(
+        string transcript, string? expectedOpening)
+    {
+        Assert.Equal(expectedOpening, PegasusQuipRoutes.FindUnfinishedClause(transcript, transcript)?.RejoinPrefix);
+    }
     [Theory]
     [InlineData("what are your plans for nascar and tell me", false, 2, true, 3)]
     [InlineData("what are your plans for nascar and tell me", true, 2, true, 3)]
@@ -9659,17 +9670,20 @@ public sealed class JiboWebSocketServiceTests
     [InlineData("what are you doing for nascar and tell me a", true, 2, true, 3,
         " my mortal kombat")]
     [InlineData("what are you doing for nascar and tell me a", false, 2, true, 3, "", "",
-        "what are you doing for nascar and")]
+        "what are you doing for nascar and", " red")]
     [InlineData("what are you doing for nascar and tell me a", true, 2, true, 3, "", "",
-        "what are you doing for nascar and")]
+        "what are you doing for nascar and", " red")]
+    [InlineData("what are you doing for nascar and tell me a", false, 2, true, 3, "", "", null, " reed")]
+    [InlineData("what are you doing for nascar and tell me a", true, 2, true, 3, "", "", null, " rid dill")]
     public async Task BufferedHotphraseOggAudio_PausedNascarConfirmsRiddleBeforeSkippingRepeatProbe(
         string partial, bool extraCommandInConfirmation, int appendedPages, bool confirmationWindowElapsed,
-        int expectedProbes, string firstCompleteSuffix = "", string confirmationSuffix = "", string? dangling = null)
+        int expectedProbes, string firstCompleteSuffix = "", string confirmationSuffix = "", string? dangling = null,
+        string partialSuffix = "")
     {
         var full = partial.EndsWith(" a", StringComparison.Ordinal) ? partial + " riddle" : partial + " a riddle";
         var withExtraCommand = full + " and tell me your cloud version";
         var confirmed = extraCommandInConfirmation ? withExtraCommand : full + confirmationSuffix;
-        var firstPartial = dangling is null ? partial : partial + " red";
+        var firstPartial = partial + partialSuffix;
         string[] transcripts = [firstPartial, full + firstCompleteSuffix, confirmed, withExtraCommand];
         var stt = new QueuedBufferedAudioSttStrategy(dangling is null ? transcripts : [dangling, .. transcripts]);
         var store = new InMemoryCloudStateStore();

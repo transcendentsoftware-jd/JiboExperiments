@@ -15770,13 +15770,17 @@ public static class PegasusQuipRoutes
     internal readonly record struct UnfinishedClause(
         string Request, bool HasSecondCommandWords, string? RejoinPrefix = null);
 
-    private const string MisheardRiddleRequest = "tell me a red";
-    private const string RiddleRequestPrefix = "tell me a r";
+    internal static bool MatchesClippedCompoundContinuation(string partial, string transcript)
+    {
+        if (MatchesClippedClauseContinuation(partial, transcript)) return true;
 
-    internal static bool MatchesClippedNascarRiddleContinuation(string prefix, string transcript) =>
-        MatchesClippedClauseContinuation(prefix, transcript) ||
-        (prefix.EndsWith(" " + MisheardRiddleRequest, StringComparison.Ordinal) &&
-         MatchesClippedClauseContinuation(prefix[..^MisheardRiddleRequest.Length] + RiddleRequestPrefix, transcript));
+        if (FindUnfinishedClause(partial, partial) is not { RejoinPrefix: { } opening } previous ||
+            !transcript.StartsWith(previous.Request + " ", StringComparison.Ordinal))
+            return false;
+
+        var remainder = transcript.AsSpan(previous.Request.Length + 1);
+        return MatchesClippedClauseContinuation(opening, remainder[ReadCompoundJoinerLength(remainder)..].ToString());
+    }
 
     internal static bool MatchesClippedClauseContinuation(string prefix, string transcript) =>
         ExtendsPrefix(transcript, prefix) ||
@@ -15814,15 +15818,16 @@ public static class PegasusQuipRoutes
             if (joinerLength == 0 && !adjacentRequest) continue;
 
             var request = TrimClausePauses(phrase[..boundary]);
-            if (followUp == MisheardRiddleRequest && ReadCompoundJoinerLength(tail) > 0 &&
-                SpokenIntents[request].Contains("robot_plans_for_nascar"))
-                return new UnfinishedClause(request, true, RiddleRequestPrefix);
-
             if (followUp.Length > 0 && !IsClippedRequest(followUp))
             {
-                if (CollapseImmediateRepeats(followUp) is not { } collapsed || !IsClippedRequest(collapsed))
+                var collapsed = CollapseImmediateRepeats(followUp);
+                if (collapsed is not null && IsClippedRequest(collapsed))
+                    followUp = collapsed;
+                else if (ReadCompoundJoinerLength(tail) > 0 &&
+                         FindUnresolvedRequestOpening(collapsed ?? followUp) is { } opening)
+                    followUp = opening;
+                else
                     continue;
-                followUp = collapsed;
             }
 
             var command = adjacentRequest
@@ -15893,6 +15898,22 @@ public static class PegasusQuipRoutes
                 JiboInteractionService.IsUnfinishedLoopTraitQuestion(phrase) ||
                 IncompleteRequests.Contains(phrase) || IsClippedLegacyPersonalityClause(phrase);
         }
+    }
+
+    private static string? FindUnresolvedRequestOpening(string clause)
+    {
+        // Only consider short fragments. A request opening can justify another probe,
+        // but a later transcript still has to resolve to a real command before playback.
+        var words = clause.Split(' ');
+        if (words is not ["tell" or "show" or "give", "me" or "us", "a" or "an" or "another", .. var fragment] ||
+            fragment.Length is < 1 or > 2 ||
+            fragment.Any(word => word is "and" or "then" or "but" or "or" or "in"))
+            return null;
+
+        var request = TranscriptTextNormalizer.StripTrailingCourtesyWords(clause);
+        return SpokenIntents.Contains(request) || ResolveDynamicClause(request) is not null
+            ? null
+            : string.Join(' ', words, 0, 3);
     }
 
     private static int ReadUnfinishedClauseJoinerLength(string tail)
