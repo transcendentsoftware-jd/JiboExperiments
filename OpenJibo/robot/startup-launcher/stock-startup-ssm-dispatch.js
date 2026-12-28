@@ -160,6 +160,7 @@ function verifyRestoredRegistration(config, cancellation) {
         if (!registration.isAbsent(config.developerSkillRoot)) {
             throw new Error('Stock Startup rollback is waiting for the owned alias to be retired.');
         }
+        registration.assertRetirementComplete(config.developerSkillRoot);
     }
     return list(port, remaining).then(function (record) {
         if (!record || !Array.isArray(record.skills) || record.skills.length !== 0) {

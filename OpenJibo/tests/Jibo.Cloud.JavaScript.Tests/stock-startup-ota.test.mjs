@@ -176,6 +176,7 @@ if (process.argv[2] === '--fixture-only') {
             return map.get(name);
         };
         let switchManagerDuringLookup = false;
+        let changeMountDuringHash = false;
         const fs = {
             realpathSync: path => path, statSync: path => get(status, path),
             lstatSync: path => get(status, path), readdirSync: path => get(directories, path).slice(),
@@ -188,8 +189,12 @@ if (process.argv[2] === '--fixture-only') {
                 }
                 return get(links, path);
             },
-            readFileSync: (path, encoding) =>
-                encoding ? get(bytes, path) : Buffer.from(get(bytes, path)),
+            readFileSync(path, encoding) {
+                if (changeMountDuringHash && path === library) {
+                    bytes.set('/proc/self/mountinfo', readonly.replace(' ro,', ' rw,'));
+                }
+                return encoding ? get(bytes, path) : Buffer.from(get(bytes, path));
+            },
         };
         runInNewContext(readFileSync(new URL('../../robot/startup-launcher/stock-startup-registry-fence.js',
             import.meta.url), 'utf8'), {
@@ -226,6 +231,12 @@ if (process.argv[2] === '--fixture-only') {
             assert.throws(finalCheck, /not fenced/);
             map.set(key, original);
         }
+        assert.doesNotThrow(finalCheck);
+        changeMountDuringHash = true;
+        assert.throws(finalCheck, /not fenced/);
+        assert.throws(() => hold(config), /not fenced/);
+        changeMountDuringHash = false;
+        bytes.set('/proc/self/mountinfo', readonly);
         assert.doesNotThrow(finalCheck);
         const emulator = '/fixture/qemu-arm';
         const guestMapping = '\n2000-3000 r-xp 00000000 08:01 18 ' + manager;
@@ -662,12 +673,19 @@ if (process.argv[2] === '--fixture-only') {
         expireBeforeCommit = true;
         assert.equal((await controller.recover()).state, 'rollback-pending');
         expireBeforeCommit = false;
+        const holding = join(developerSkillRoot, '.openjibo-startup-ota-retiring');
+        mkdirSync(holding, { mode: 0o700 });
+        symlinkSync(launch.loadedDirectory, join(holding, 'entry'));
+        assert.equal(registration.isAbsent(developerSkillRoot), true);
+        assert.equal((await controller.recover()).state, 'rollback-pending');
+        assert.equal(fs.readlinkSync(join(holding, 'entry')), launch.loadedDirectory);
+        assert.equal(registration.retireBeforeAdmission(developerSkillRoot, launch.loadedDirectory), true);
         const outcome = await controller.recover();
         assert.equal(outcome.state, 'baseline-restored');
         assert.equal(outcome.rollbackEvidence.rendererExitVerified, true);
         assert.equal(outcome.rollbackEvidence.rendererExitVerifiedBeforeCleanupTerminate, false);
         assert.equal(outcome.rollbackEvidence.waitingScreenRecheckedAfterExitProof, true);
-        assert.deepEqual(calls, Array(12).fill('GET /skill/list'));
+        assert.deepEqual(calls, Array(13).fill('GET /skill/list'));
         assert.throws(() => readFileSync(join(alias, 'package.json')), { code: 'ENOENT' });
         assert.throws(() => service.begin(packets[0], stockProcess.currentBootId()), /already used/);
     });

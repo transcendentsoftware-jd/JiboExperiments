@@ -207,12 +207,13 @@ function hold(config) {
     var pid = identifyManager(config, frozen.filename, implementation.manager);
     var manager = pinManager(config, frozen.filename, pid, implementation);
     requireFence(nativeImplementation(config).identity === implementation.identity);
+    requireFence(nativeConfig(config).identity === frozen.identity);
     return function () {
-        var current = nativeConfig(config);
-        var currentManager = pinManager(config, current.filename, pid, implementation);
-        requireFence(current.identity === frozen.identity && nativeImplementation(config).identity === implementation.identity &&
+        var currentManager = pinManager(config, frozen.filename, pid, implementation);
+        requireFence(nativeImplementation(config).identity === implementation.identity &&
             currentManager.bootId === manager.bootId && currentManager.pid === manager.pid &&
             currentManager.startTicks === manager.startTicks);
+        requireFence(nativeConfig(config).identity === frozen.identity);
     };
 }
 
