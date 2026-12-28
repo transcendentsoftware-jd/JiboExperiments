@@ -23,16 +23,8 @@ function open(config) {
     var registrationConfigured = hasRegistration(config);
     if (registrationConfigured) adapter.startSkillPaused = dispatch.createTrialLauncher(config);
     adapter.restore = function (pending, cancellation) {
-        if (registrationConfigured) return function () {
-            return dispatch.verifyRestoredRegistration(config, cancellation);
-        };
-        if (!pending.renderer) throw new Error('Unpinned Startup recovery requires registration verification.');
-        if (pending.invalidatedLaunch.bootId === stockProcess.currentBootId()) {
-            throw new Error('Stock Startup same-boot recovery requires the configured registration adapter.');
-        }
-        // The new stock process owns the baseline waiting display. Its first
-        // show is released by the arm hook. The supervisor verifies that show
-        // and the previous boot's renderer exit independently.
+        if (!registrationConfigured) throw new Error('Stock Startup rollback requires registration verification.');
+        return function () { return dispatch.verifyRestoredRegistration(config, cancellation); };
     };
     var controller = supervisor.open(config.ota, adapter, config.timeoutMs);
     if (!registrationConfigured) controller.run = function () {

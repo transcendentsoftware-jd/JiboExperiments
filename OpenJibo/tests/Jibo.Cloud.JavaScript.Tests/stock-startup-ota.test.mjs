@@ -155,7 +155,7 @@ if (process.argv[2] === '--fixture-only') {
         assert.deepEqual(readFileSync(journal), before);
     });
 
-    test('waiting-process startup recovers a persisted interrupted trial across boots', linux, async (t) => {
+    test('waiting-process recovery without a registry adapter keeps the journal pending', linux, async (t) => {
         const { root, service, options, packets } = state(t);
         assert.notEqual(stockProcess.currentBootId(), boot);
         await assert.rejects(waitingRecovery.open({ socketDirectory: root, timeoutMs: 2000, ota: options }).run(packets[0]),
@@ -178,10 +178,10 @@ if (process.argv[2] === '--fixture-only') {
         waitingHook.registerWaitingWindow(() => waiting, url);
         waitingHook.showInitialWaitingWindow(waiting);
         assert.equal(shown, 0);
-        assert.equal((await recovering).state, 'baseline-restored');
+        assert.equal((await recovering).state, 'rollback-pending');
         assert.equal(shown, 1);
-        assert.equal(robot.open(options).selection().state, 'baseline');
-        assert.throws(() => service.begin(packets[0], stockProcess.currentBootId()), /already used/);
+        assert.equal(robot.open(options).selection().state, 'rollback-pending');
+        assert.throws(() => service.begin(packets[0], stockProcess.currentBootId()), /Restore and verify the baseline/);
     });
 
     test('confirms a pinned renderer and both current observations, then revalidates after reopen', linux, async (t) => {
@@ -586,6 +586,22 @@ if (process.argv[2] === '--fixture-only') {
         assert.equal((await service.beforeStartupAdmission(laterBoot, () => assert.fail('stale cleanup ran'))).maintenanceApplied,
             false);
         assert.equal(JSON.parse(readFileSync(admitted)).request, null);
+    });
+
+    test('a newer pending launch supersedes an armed older maintenance request', linux, async (t) => {
+        const { service, packets } = state(t);
+        const nextBoot = stockProcess.currentBootId();
+        const original = service.begin(packets[0], boot);
+        service.pinRenderer(original, renderer(original));
+        service.selection();
+        await service.armMaintenance(boot, original.launchId);
+        assert.equal((await service.recover(boot, rollback, 1000)).state, 'baseline-restored');
+        const newer = service.begin(packets[1], boot);
+
+        assert.deepEqual(await service.beforeStartupAdmission(nextBoot, () => assert.fail('retired a newer alias')), {
+            maintenanceApplied: false, bootId: nextBoot,
+        });
+        assert.equal(service.selection().invalidatedLaunch.launchId, newer.launchId);
     });
 
     test('refuses tampering, wrong device, stale offer and replaced key without selecting a trial', linux, (t) => {

@@ -77,7 +77,8 @@ function observeExit(pending, cancellation, systemBootId) {
             try {
                 if (cancellation.cancelled || currentBootId() !== systemBootId) { resolve(null); return; }
                 var identity = launch.bootId === systemBootId ? inspect(renderer.pid) : null;
-                if (isLive(identity) && identity.startTicks === renderer.startTicks) {
+                // A zombie thread-group leader can outlive active sibling threads.
+                if (identity && identity.startTicks === renderer.startTicks) {
                     setTimeout(poll, 25);
                     return;
                 }

@@ -54,7 +54,7 @@ test('Linux confirms process absence when a procfs stat read races with Startup 
         }
     });
 
-test('a matching unreaped renderer is accepted as exited', { skip: process.platform !== 'linux' }, async (t) => {
+test('an unreaped renderer leader cannot prove all renderer threads have exited', { skip: process.platform !== 'linux' }, async (t) => {
     const boot = stockProcess.currentBootId();
     const launch = { bootId: boot, launchId: randomUUID() };
     const renderer = stockProcess.pin(launch, process.pid);
@@ -67,8 +67,8 @@ test('a matching unreaped renderer is accepted as exited', { skip: process.platf
     });
     assert.equal(stockProcess.pinIfLive(launch, process.pid), null);
     const signal = AbortSignal.timeout(100);
-    assert.deepEqual(await stockProcess.observeExit({ invalidatedLaunch: launch, renderer },
-        { get cancelled() { return signal.aborted; } }, boot), { ...renderer, exitObserved: true });
+    assert.equal(await stockProcess.observeExit({ invalidatedLaunch: launch, renderer },
+        { get cancelled() { return signal.aborted; } }, boot), null);
 });
 
 test('owner preflight requires a private directory where the owner can bind a socket',

@@ -311,7 +311,7 @@ function open(options) {
             if (admission.request) {
                 var request = admission.request;
                 var state = readState();
-                if (state.phase === 'baseline' && state.floor >= request.sequence) {
+                if (state.floor > request.sequence || state.phase === 'baseline' && state.floor === request.sequence) {
                     verifyBaseline();
                     admission.request = null;
                     return releaseAdmission();
