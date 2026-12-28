@@ -5,6 +5,9 @@ var path = require('path');
 var crypto = require('crypto');
 var stock = require('./stock-startup-process.js');
 
+var managerPath = '/usr/local/bin/jibo-system-manager';
+var implementationPath = '/usr/local/lib/libJiboSystemManager.so';
+
 function requireFence(ok) {
     if (!ok) throw new Error('Stock Startup maintenance registry is not fenced.');
 }
@@ -96,8 +99,30 @@ function ownsListener(pid, socket) {
     });
 }
 
+function nativeImplementation(config, inspectBytes) {
+    var approved = config.registryFenceNativeHashes;
+    requireFence(approved && /^[0-9a-f]{64}$/.test(approved.manager) &&
+        /^[0-9a-f]{64}$/.test(approved.library));
+    function fingerprint(filename, expected) {
+        var info = fs.statSync(filename);
+        requireFence(info.isFile());
+        if (inspectBytes) {
+            requireFence(crypto.createHash('sha256').update(fs.readFileSync(filename)).digest('hex') === expected);
+        }
+        return [info.dev, info.ino, info.size, Number(info.ctime)].join(':');
+    }
+    return [fingerprint(managerPath, approved.manager), fingerprint(implementationPath, approved.library)].join('/');
+}
+
+function hasNativeLibrary(pid) {
+    var info = fs.statSync(implementationPath);
+    return fs.readFileSync('/proc/' + pid + '/maps', 'utf8').split('\n').some(function (mapping) {
+        var fields = mapping.trim().split(/\s+/);
+        return fields[4] === String(info.ino) && fields.slice(5).join(' ') === implementationPath;
+    });
+}
+
 function readsConfig(pid, args, filename, fixtureEmulator) {
-    var managerPath = '/usr/local/bin/jibo-system-manager';
     var index = args.length - 4;
     if (args[index] !== managerPath || args[index + 1] !== '-c' ||
         args[index + 2] !== filename || args[index + 3] !== '--daemon') return false;
@@ -127,23 +152,28 @@ function runningManager(config, filename) {
     var managerRoot = fs.statSync('/proc/' + pid + '/root');
     var ourRoot = fs.statSync('/');
     requireFence(sameNamespace(pid, 'mnt') && sameNamespace(pid, 'net') &&
-        managerRoot.dev === ourRoot.dev && managerRoot.ino === ourRoot.ino);
+        managerRoot.dev === ourRoot.dev && managerRoot.ino === ourRoot.ino && hasNativeLibrary(pid));
     return stock.pin({ bootId: stock.currentBootId() }, pid);
 }
 
 function hold(config) {
     var frozen = nativeConfig(config, true);
+    var implementation = nativeImplementation(config, true);
     var manager = runningManager(config, frozen.filename);
     return function () {
         var current = nativeConfig(config, false);
         var currentManager = runningManager(config, current.filename);
-        requireFence(current.identity === frozen.identity && currentManager.bootId === manager.bootId &&
-            currentManager.pid === manager.pid && currentManager.startTicks === manager.startTicks);
+        requireFence(current.identity === frozen.identity && nativeImplementation(config, false) === implementation &&
+            currentManager.bootId === manager.bootId && currentManager.pid === manager.pid &&
+            currentManager.startTicks === manager.startTicks);
     };
 }
 
 module.exports = {
-    prepare: function (config) { return nativeConfig(config, true).filename; },
+    prepare: function (config) {
+        nativeImplementation(config, true);
+        return nativeConfig(config, true).filename;
+    },
     hold: hold,
     mountIdentity: mountIdentity
 };

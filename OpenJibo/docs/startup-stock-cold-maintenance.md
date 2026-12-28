@@ -21,7 +21,10 @@ node scripts/bootstrap/prepare-stock-startup-registry-config.mjs \
 ```
 
 Set `registryFenceRoot` to `/lab/maintenance-registry` in the detached
-waiting-recovery configuration. Start the detached pre-start gate and
+waiting-recovery configuration. Set `registryFenceNativeHashes.manager`
+and `registryFenceNativeHashes.library` to the approved SHA-256 values of
+the native System Manager executable and `libJiboSystemManager.so` in that
+same detached image. Keep the runtime profile and hash evidence together. Start the detached pre-start gate and
 waiting owner in the same controlled mount and network context. The
 [sealing wrapper](../scripts/bootstrap/seal-detached-startup-registry.sh)
 copies the seed to a private tmpfs, mounts it read-only under the detached
