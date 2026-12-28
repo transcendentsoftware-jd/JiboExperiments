@@ -90,6 +90,14 @@ Leave this setting absent for native execution on hardware.
    `arm-maintenance` action in the detached environment. The matching
    `cancel-maintenance` action removes a pending request and leaves
    the OTA journal and alias as they were.
+
+   If the final `run` response was lost, use the attended owner's `status`
+   command to inspect the journal. A baseline journal needs no maintenance.
+   Otherwise use the attended `rollback` command to reconcile the existing
+   trial. If it reports a busy operation or held writer lock, wait for that
+   operation to finish before retrying `rollback`. Arm maintenance only after
+   `rollback` returns `rollback-pending` and the writer operation has finished.
+   If it restores the baseline, preserve that receipt and stop here.
 3. Exercise a cold start through the candidate. The gate refuses cleanup on
    the original or arming boot and after native admission for the current boot.
    Verify the receipt records the exact retired launch and that the original

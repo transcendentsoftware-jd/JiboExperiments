@@ -110,7 +110,10 @@ recovery path in a disposable detached lab before running a signed trial.
    rollback attempt and release the writer lock. If the result is
    `rollback-pending`, arm maintenance for the exact recorded launch.
    If it reports `baseline-restored`, preserve the result and skip cold
-   maintenance. Verify the gate refuses maintenance admission on the original or arming boot and
+   maintenance. If the final `run` response was lost, follow the
+   [cold-maintenance reconciliation steps](startup-stock-cold-maintenance.md#qualify-the-boot-entry)
+   before arming. Verify that the gate refuses maintenance admission on
+   the original or arming boot and
    that the exact alias is retired before native discovery on the recovery
    boot. After the cold start, save the single gate JSON object from the boot log
    and the single attended `rollback` response in separate private files.
