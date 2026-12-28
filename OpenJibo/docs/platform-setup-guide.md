@@ -243,6 +243,14 @@ It includes the v3 backup-GPT/MBR review and separate blank-credential intake.
 The guide gives exact release/hash and OS entry points, and explains why Apply
 is unavailable. It performs no robot conversion.
 
+For a graphical walkthrough of the community conversion flow, see the
+[Jibo Revival Conversion Preview](https://github.com/Jibo-Revival-Group/JiboAutoMod/blob/3f5cb17fe8418812d5c26b6573c3e0f42ad0940b/Docs/owner-preview.md).
+The [packaged preview checks](https://github.com/Jibo-Revival-Group/JiboAutoMod/actions/runs/52306844061)
+passed on Windows x64, Linux x64, Intel Mac and Apple Silicon. These CI
+candidates use sample data to show the screens from setup through verification.
+For a real robot, use the community host support matrix and the recovery
+instructions for the installed firmware.
+
 JiboAutoMod owns USB/device mutation; this runtime repository owns server and
 protocol configuration. Start from its [repository and current instructions](https://github.com/Jibo-Revival-Group/JiboAutoMod)
 and the [community host support matrix](https://github.com/Jibo-Revival-Group/JiboAutoMod/blob/Dev/Docs/host-support.md).
