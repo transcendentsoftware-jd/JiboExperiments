@@ -12,11 +12,12 @@ var path = require('path');
 function hasRegistration(config) {
     if (config.developerSkillRoot === undefined && config.systemManagerPort === undefined) return false;
     function validPort(port) { return Number.isInteger(port) && port > 0 && port <= 65535; }
-    if (!config.developerSkillRoot || !validPort(config.systemManagerPort) || !validPort(config.skillsServicePort)) {
-        throw new Error('Stock Startup registration requires the developer directory and both service ports.');
+    if (!config.developerSkillRoot || !validPort(config.skillsServicePort) ||
+        (config.systemManagerPort !== undefined && !validPort(config.systemManagerPort))) {
+        throw new Error('Stock Startup registration requires the developer directory and valid service ports.');
     }
     registration.location(config.developerSkillRoot);
-    return true;
+    return config.systemManagerPort !== undefined;
 }
 
 function open(config) {

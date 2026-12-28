@@ -70,7 +70,9 @@ If your planner's help lists `--target-file-sha256`, pass the
 `targetSha256` from the verification output to that option. This binds
 the plan to the file bytes you verified.
 The [combined offline handoff](https://github.com/transcendentsoftware-jd/JiboExperiments/blob/main/OpenJibo/docs/self-hosted-readiness.md#verify-and-export-an-offline-plan-in-one-step)
-can also verify the packet and export a plan in one command using AutoMod Dev.
+uses a current JiboExperiments checkout or a bundle that supports
+`--plan-target --help`. Use the two-step handoff above with
+`preview-tools-e54516ca1a32`.
 Device inventory, compatibility, and recovery evidence are required
 before applying a conversion.
 

@@ -111,27 +111,26 @@ function ownsListener(pid, socket) {
     });
 }
 
-function nativeImplementation(config, inspectBytes) {
+function fingerprint(filename, expected) {
+    var info = fs.statSync(filename);
+    requireFence(info.isFile());
+    var fd = fs.openSync(filename, 'r');
+    try {
+        requireFence(sameInode(info, fs.fstatSync(fd)));
+        var hash = crypto.createHash('sha256').update(fs.readFileSync(fd)).digest('hex');
+        var current = fs.statSync(filename);
+        requireFence(hash === expected && sameInode(info, current) &&
+            Number(info.ctime) === Number(current.ctime));
+    } finally {
+        fs.closeSync(fd);
+    }
+    return info;
+}
+
+function nativeImplementation(config) {
     var approved = config.registryFenceNativeHashes;
     requireFence(approved && /^[0-9a-f]{64}$/.test(approved.manager) &&
         /^[0-9a-f]{64}$/.test(approved.library));
-    function fingerprint(filename, expected) {
-        var info = fs.statSync(filename);
-        requireFence(info.isFile());
-        if (inspectBytes) {
-            var fd = fs.openSync(filename, 'r');
-            try {
-                requireFence(sameInode(info, fs.fstatSync(fd)));
-                var hash = crypto.createHash('sha256').update(fs.readFileSync(fd)).digest('hex');
-                var current = fs.statSync(filename);
-                requireFence(hash === expected && sameInode(info, current) &&
-                    Number(info.ctime) === Number(current.ctime));
-            } finally {
-                fs.closeSync(fd);
-            }
-        }
-        return info;
-    }
     var manager = fingerprint(managerPath, approved.manager);
     var library = fingerprint(implementationPath, approved.library);
     var identity = [manager, library].map(function (info) {
@@ -140,10 +139,10 @@ function nativeImplementation(config, inspectBytes) {
     return { manager: manager, library: library, identity: identity };
 }
 
-function hasNativeLibrary(pid, info) {
+function hasMappedFile(pid, filename, info) {
     return fs.readFileSync('/proc/' + pid + '/maps', 'utf8').split('\n').some(function (mapping) {
         var fields = mapping.trim().split(/\s+/);
-        if (fields[4] !== String(info.ino) || fields.slice(5).join(' ') !== implementationPath) return false;
+        if (fields[4] !== String(info.ino) || fields.slice(5).join(' ') !== filename) return false;
         var device = /^([0-9a-f]+):([0-9a-f]+)$/.exec(fields[3]);
         return device && linuxDevice(parseInt(device[1], 16), parseInt(device[2], 16)) === info.dev;
     });
@@ -157,10 +156,13 @@ function readsConfig(pid, args, filename, fixtureEmulator, approvedManager) {
     var executable = fs.readlinkSync(executableLink);
     if (index === 0) return executable === managerPath &&
         sameInode(fs.statSync(executableLink), approvedManager);
-    // The offline ARM fixture uses binfmt preserve-argv0. Require the exact
-    // explicitly configured emulator and the duplicated native argv0.
-    return index === 2 && args[1] === managerPath && typeof fixtureEmulator === 'string' &&
-        path.isAbsolute(fixtureEmulator) && executable === fixtureEmulator;
+    // Only the detached binfmt fixture opts into emulated admission. Check
+    // the running emulator's bytes and the mapped guest executable.
+    if (index !== 2 || args[1] !== managerPath || !fixtureEmulator ||
+        typeof fixtureEmulator.path !== 'string' || !path.isAbsolute(fixtureEmulator.path) ||
+        executable !== fixtureEmulator.path || !/^[0-9a-f]{64}$/.test(fixtureEmulator.sha256)) return false;
+    fingerprint(executableLink, fixtureEmulator.sha256);
+    return hasMappedFile(pid, managerPath, approvedManager);
 }
 
 function processUsesConfig(pid, filename, fixtureEmulator, approvedManager) {
@@ -169,8 +171,7 @@ function processUsesConfig(pid, filename, fixtureEmulator, approvedManager) {
     return readsConfig(pid, args, filename, fixtureEmulator, approvedManager);
 }
 
-function identifyManager(config, filename, approvedManager) {
-    var socket = listener(config.systemManagerPort);
+function identifyManager(config, filename, approvedManager, socket) {
     var matches = fs.readdirSync('/proc').filter(function (pid) {
         if (!/^[1-9]\d*$/.test(pid)) return false;
         try {
@@ -185,7 +186,7 @@ function identifyManager(config, filename, approvedManager) {
     return Number(matches[0]);
 }
 
-function pinManager(config, filename, pid, implementation) {
+function pinManager(config, filename, pid, implementation, socket) {
     requireNoMountPrivilege(pid);
     var managerRoot = fs.statSync('/proc/' + pid + '/root');
     var ourRoot = fs.statSync('/');
@@ -194,29 +195,32 @@ function pinManager(config, filename, pid, implementation) {
     requireFence(sameNamespace(pid, 'mnt') && sameNamespace(pid, 'net') &&
         managerRoot.dev === ourRoot.dev && managerRoot.ino === ourRoot.ino &&
         processUsesConfig(pid, filename, config.registryFenceFixtureEmulator, implementation.manager) &&
-        ownsListener(pid, listener(config.systemManagerPort)) && hasNativeLibrary(pid, implementation.library));
+        hasMappedFile(pid, implementationPath, implementation.library) &&
+        listener(config.systemManagerPort) === socket && ownsListener(pid, socket));
     requireFence(stock.pin({ bootId: boot }, pid).startTicks === before.startTicks);
     return before;
 }
 
 function hold(config) {
     var frozen = nativeConfig(config);
-    var implementation = nativeImplementation(config, true);
-    var pid = identifyManager(config, frozen.filename, implementation.manager);
-    var manager = pinManager(config, frozen.filename, pid, implementation);
-    requireFence(nativeImplementation(config, false).identity === implementation.identity);
-    return function () {
-        var current = nativeConfig(config);
-        var currentManager = pinManager(config, current.filename, pid, implementation);
-        requireFence(current.identity === frozen.identity && nativeImplementation(config, false).identity === implementation.identity &&
-            currentManager.bootId === manager.bootId && currentManager.pid === manager.pid &&
+    var implementation = nativeImplementation(config);
+    var socket = listener(config.systemManagerPort);
+    var pid = identifyManager(config, frozen.filename, implementation.manager, socket);
+    var manager = pinManager(config, frozen.filename, pid, implementation, socket);
+    function verifyFence() {
+        requireFence(nativeImplementation(config).identity === implementation.identity);
+        requireFence(nativeConfig(config).identity === frozen.identity);
+        var currentManager = pinManager(config, frozen.filename, pid, implementation, socket);
+        requireFence(currentManager.bootId === manager.bootId && currentManager.pid === manager.pid &&
             currentManager.startTicks === manager.startTicks);
-    };
+    }
+    verifyFence();
+    return verifyFence;
 }
 
 module.exports = {
     prepare: function (config) {
-        nativeImplementation(config, true);
+        nativeImplementation(config);
         return nativeConfig(config).filename;
     },
     hold: hold,

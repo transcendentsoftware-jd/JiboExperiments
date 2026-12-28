@@ -46,6 +46,8 @@ test('legacy hook journals can restore and clean up with the recorded hashes', {
     for (const folder of [lib, state, bundle, installed]) mkdirSync(folder, { mode: 0o700 });
     const write = (file, value) => writeFileSync(file, value, { mode: 0o600 });
     const digest = value => createHash('sha256').update(value).digest('hex');
+    const bootEntry = join(dir, 'S78');
+    const reviewedBoot = 'reviewed stock boot entry';
     const stock = {
         'skills-main-process.js': { bytes: Buffer.from('stock skill entry').toString('base64'), uid: process.getuid(),
             gid: process.getgid(), mode: 0o600 },
@@ -56,7 +58,9 @@ test('legacy hook journals can restore and clean up with the recorded hashes', {
         .replace('758343d9f4d44cf67e18557cce0c945c7fdd88b80360e263dfcde5ac8e7cb8fc',
             digest(Buffer.from(stock['skills-main-process.js'].bytes, 'base64')))
         .replace('5dcad186368b4034ae18d7a1276a3170dc721dccb4e7eb914d22c7df15305888',
-            digest(Buffer.from(stock['main-process.js'].bytes, 'base64')));
+            digest(Buffer.from(stock['main-process.js'].bytes, 'base64')))
+        .replace("'/etc/init.d/S78jibo-system-manager'", JSON.stringify(bootEntry))
+        .replace('aa5a7f9a6bb15edc4d41d72d76b2614cf3ddc26b568b817799bfa7a0fd5332e8', digest(reviewedBoot));
     const module = { exports: {} };
     runInNewContext(script, { module, require: createRequire(import.meta.url), Buffer, process });
     const { transact, names, hooks } = module.exports;
@@ -87,6 +91,11 @@ test('legacy hook journals can restore and clean up with the recorded hashes', {
     assert.throws(() => transact('cleanup', lib, state), /Unexpected hook file/);
     assert.equal(existsSync(retained), true);
     write(retained, 'stock-startup-ota.js');
+    assert.throws(() => transact('cleanup', lib, state), { code: 'ENOENT' });
+    writeFileSync(bootEntry, 'gated boot entry', { mode: 0o700 });
+    assert.throws(() => transact('cleanup', lib, state), /Restore and verify the stock S78/);
+    assert.equal(existsSync(retained), true);
+    writeFileSync(bootEntry, reviewedBoot, { mode: 0o700 });
     assert.equal(transact('cleanup', lib, state).hooksRemoved, true);
     assert.equal(existsSync(installed), false);
 });

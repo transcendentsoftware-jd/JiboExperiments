@@ -176,6 +176,8 @@ if (process.argv[2] === '--fixture-only') {
             return map.get(name);
         };
         let switchManagerDuringLookup = false;
+        let changeMountDuringHash = false;
+        let dropListenerDuringHash = false;
         const fs = {
             realpathSync: path => path, statSync: path => get(status, path),
             lstatSync: path => get(status, path), readdirSync: path => get(directories, path).slice(),
@@ -188,8 +190,15 @@ if (process.argv[2] === '--fixture-only') {
                 }
                 return get(links, path);
             },
-            readFileSync: (path, encoding) =>
-                encoding ? get(bytes, path) : Buffer.from(get(bytes, path)),
+            readFileSync(path, encoding) {
+                if (dropListenerDuringHash && path === library) {
+                    bytes.set('/proc/net/tcp', '');
+                }
+                if (changeMountDuringHash && path === library) {
+                    bytes.set('/proc/self/mountinfo', readonly.replace(' ro,', ' rw,'));
+                }
+                return encoding ? get(bytes, path) : Buffer.from(get(bytes, path));
+            },
         };
         runInNewContext(readFileSync(new URL('../../robot/startup-launcher/stock-startup-registry-fence.js',
             import.meta.url), 'utf8'), {
@@ -209,6 +218,8 @@ if (process.argv[2] === '--fixture-only') {
         assert.doesNotThrow(finalCheck);
         for (const [map, key, replacement] of [
             [status, '/proc/42/exe', { ...managerInfo, dev: 2050 }],
+            [bytes, manager, 'MANAGER'],
+            [bytes, library, 'LIBRARY'],
             [bytes, '/proc/42/maps', libraryMapping.replace('08:01', '08:02')],
             [links, '/proc/42/fd/4', 'socket:[402]'],
             [links, '/proc/42/ns/mnt', 'mnt:[3]'],
@@ -225,6 +236,50 @@ if (process.argv[2] === '--fixture-only') {
             map.set(key, original);
         }
         assert.doesNotThrow(finalCheck);
+        const legacyStatus = limited.split('\n')
+            .filter(line => !line.startsWith('NoNewPrivs:') && !line.startsWith('CapAmb:')).join('\n');
+        bytes.set('/proc/self/status', legacyStatus);
+        assert.throws(() => module.exports.prepare(config), /not fenced/);
+        bytes.set('/proc/self/status', limited);
+        bytes.set('/proc/42/status', legacyStatus);
+        assert.throws(() => hold(config), /not fenced/);
+        assert.throws(finalCheck, /not fenced/);
+        bytes.set('/proc/42/status', limited);
+        changeMountDuringHash = true;
+        assert.throws(finalCheck, /not fenced/);
+        assert.throws(() => hold(config), /not fenced/);
+        changeMountDuringHash = false;
+        bytes.set('/proc/self/mountinfo', readonly);
+        assert.doesNotThrow(finalCheck);
+        const originalListener = bytes.get('/proc/net/tcp');
+        dropListenerDuringHash = true;
+        assert.throws(finalCheck, /not fenced/);
+        dropListenerDuringHash = false;
+        bytes.set('/proc/net/tcp', originalListener.replace('401', '402'));
+        links.set('/proc/42/fd/4', 'socket:[402]');
+        assert.throws(finalCheck, /not fenced/);
+        assert.doesNotThrow(() => hold(config));
+        bytes.set('/proc/net/tcp', originalListener);
+        links.set('/proc/42/fd/4', 'socket:[401]');
+        const emulator = '/fixture/qemu-arm';
+        const guestMapping = '\n2000-3000 r-xp 00000000 08:01 18 ' + manager;
+        const emulated = { ...config, registryFenceFixtureEmulator: { path: emulator, sha256: digest('emulator') } };
+        bytes.set('/proc/42/cmdline', [emulator, manager, manager, '-c', filename, '--daemon', ''].join('\0'));
+        bytes.set('/proc/42/exe', 'emulator');
+        links.set('/proc/42/exe', emulator);
+        status.set('/proc/42/exe', file(20, 'emulator'));
+        assert.throws(() => hold(config), /not fenced/);
+        assert.throws(() => hold(emulated), /not fenced/);
+        bytes.set('/proc/42/maps', libraryMapping + guestMapping);
+        const recheckEmulated = hold(emulated);
+        assert.doesNotThrow(recheckEmulated);
+        bytes.set('/proc/42/exe', 'EMULATOR');
+        assert.throws(() => hold(emulated), /not fenced/);
+        assert.throws(recheckEmulated, /not fenced/);
+        bytes.set('/proc/42/cmdline', [manager, '-c', filename, '--daemon', ''].join('\0'));
+        links.set('/proc/42/exe', manager);
+        status.set('/proc/42/exe', managerInfo);
+        bytes.set('/proc/42/maps', libraryMapping);
         switchManagerDuringLookup = true;
         assert.throws(() => hold(config), /not fenced/);
     });
@@ -379,8 +434,13 @@ if (process.argv[2] === '--fixture-only') {
             restore: () => assert.fail('trial must confirm in the fixture'),
         }, 1000);
         const stockRecord = { name: 'openjibo-startup', path: confirmed.directory, version: '0.3.1', running: false };
+        const developerSkillRoot = join(root, 'developer');
+        mkdirSync(developerSkillRoot);
+        const alias = registration.location(developerSkillRoot);
+        symlinkSync(confirmed.directory, alias);
         const cases = [
             { records: [{ ...stockRecord, path: stockRecord.path + '/' }], launch: true },
+            { records: [{ ...stockRecord, path: alias }], launch: true, developerSkillRoot },
             { records: [stockRecord], rejected: true },
             { records: [stockRecord], dropped: true },
             { records: [{ ...stockRecord, path: join(root, 'other') }] },
@@ -418,7 +478,7 @@ if (process.argv[2] === '--fixture-only') {
                 });
                 waitingHook.registerWaitingWindow(() => window, url);
                 const starting = waitingRecovery.start({ socketDirectory: root, timeoutMs: 1000,
-                    ota: options, skillsServicePort: server.address().port });
+                    ota: options, skillsServicePort: server.address().port, developerSkillRoot: scenario.developerSkillRoot });
                 await new Promise(setImmediate);
                 assert.deepEqual(calls, []);
                 waitingHook.showInitialWaitingWindow(window);
@@ -549,6 +609,7 @@ if (process.argv[2] === '--fixture-only') {
         let hideDuringList = false;
         let loseFenceDuringList = false;
         let loseFenceBeforeCommit = false;
+        let expireBeforeCommit = false;
         let hideBeforeCommit = false;
         let fenceHeld = true;
         const url = 'file:///fixture/stock-waiting/index.html';
@@ -598,6 +659,9 @@ if (process.argv[2] === '--fixture-only') {
                     visible = false;
                     window.emit('hide');
                 }
+                if (expireBeforeCommit && checks > 1) {
+                    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 550);
+                }
             };
         });
         // The original can disappear while SSM still holds its old running record.
@@ -634,12 +698,22 @@ if (process.argv[2] === '--fixture-only') {
         assert.equal((await controller.recover()).state, 'rollback-pending');
         hideBeforeCommit = false;
         visible = true;
+        expireBeforeCommit = true;
+        assert.equal((await controller.recover()).state, 'rollback-pending');
+        expireBeforeCommit = false;
+        const holding = join(developerSkillRoot, '.openjibo-startup-ota-retiring');
+        mkdirSync(holding, { mode: 0o700 });
+        symlinkSync(launch.loadedDirectory, join(holding, 'entry'));
+        assert.equal(registration.isAbsent(developerSkillRoot), true);
+        assert.equal((await controller.recover()).state, 'rollback-pending');
+        assert.equal(fs.readlinkSync(join(holding, 'entry')), launch.loadedDirectory);
+        assert.equal(registration.retireBeforeAdmission(developerSkillRoot, launch.loadedDirectory), true);
         const outcome = await controller.recover();
         assert.equal(outcome.state, 'baseline-restored');
         assert.equal(outcome.rollbackEvidence.rendererExitVerified, true);
         assert.equal(outcome.rollbackEvidence.rendererExitVerifiedBeforeCleanupTerminate, false);
         assert.equal(outcome.rollbackEvidence.waitingScreenRecheckedAfterExitProof, true);
-        assert.deepEqual(calls, Array(11).fill('GET /skill/list'));
+        assert.deepEqual(calls, Array(13).fill('GET /skill/list'));
         assert.throws(() => readFileSync(join(alias, 'package.json')), { code: 'ENOENT' });
         assert.throws(() => service.begin(packets[0], stockProcess.currentBootId()), /already used/);
     });
@@ -718,9 +792,11 @@ if (process.argv[2] === '--fixture-only') {
         await once(server, 'listening');
         t.after(() => new Promise(resolve => server.close(resolve)));
         const port = server.address().port;
-        assert.throws(() => waitingRecovery.open({ ...config, systemManagerPort: undefined }), /both service ports/);
+        const confirmedOnly = { ...config, systemManagerPort: undefined };
+        await assert.rejects(waitingRecovery.open(confirmedOnly).run(packets[1]), /registration is unavailable/);
+        assert.throws(() => waitingRecovery.beforeNativeStart(confirmedOnly), /maintenance requires registration/);
         assert.throws(() => waitingRecovery.beforeNativeStart({ ...config, skillsServicePort: undefined }),
-            /both service ports/);
+            /valid service ports/);
         const recovering = waitingRecovery.start({ ...config, skillsServicePort: 1, systemManagerPort: port });
         await new Promise(setImmediate);
         const url = 'file:///fixture/waiting/index.html';
@@ -904,6 +980,15 @@ if (process.argv[2] === '--fixture-only') {
             const reports = rollback(...args);
             return { ...reports, waiting: { ...reports.waiting, isCurrent: () => false } };
         }, 500)).state, 'rollback-pending');
+        let ranFinalCheck = false;
+        assert.equal((await reopened.recover(nextBoot, (...args) => ({
+            ...rollback(...args),
+            verifyRegistration: () => () => {
+                ranFinalCheck = true;
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+            },
+        }), 250)).state, 'rollback-pending');
+        assert.equal(ranFinalCheck, true);
         assert.equal((await reopened.recover(nextBoot, rollback, 500)).state, 'baseline-restored');
         assert.throws(() => reopened.begin(packets[0], boot), /already used/);
     });

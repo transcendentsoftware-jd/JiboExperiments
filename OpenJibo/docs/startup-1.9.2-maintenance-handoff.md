@@ -8,8 +8,14 @@ The shared stock rollback verifier now leaves the trial pending whenever
 cleanup has not happened independently. It sends no name-based termination,
 refresh, or alias removal. A separate attended cold-boot gate cleared the
 exact alias before native admission and recovered the stock waiting screen in
-the SSM 3.8.3 lab. The reviewed S78 hash and admission candidate are specific to
-that image. Qualification of the SSM 14.2.9 boot entry remains open.
+the SSM 3.8.3 lab. The boot-entry candidate from that lab still needs
+qualification for the SSM 14.2.9 runtime.
+
+Use a detached host with Linux 4.10 or later that exposes `NoNewPrivs` and
+`CapAmb` in `/proc/<pid>/status`. The supervisor and native manager must
+both expose those fields. The recorded stock Linux 3.10.104 kernel lacks them.
+QEMU user-mode results use the host kernel. Keep cold maintenance in the
+detached lab until stock-kernel compatibility is established.
 
 ## Run the shared guard probe first
 

@@ -61,7 +61,12 @@ function bindOwner(channel, options, protocol, observe) {
     }
 
     function isCurrent() {
-        return !stopped && !!report && report.isCurrent() === true;
+        return !stopped && !expired() && !!report && report.isCurrent() === true;
+    }
+
+    function expired() {
+        var span = process.hrtime(began);
+        return span[0] * 1000 + span[1] / 1000000 >= options.timeoutMs;
     }
 
     function stop() {
@@ -84,8 +89,7 @@ function bindOwner(channel, options, protocol, observe) {
     }
 
     function navigate() {
-        var span = process.hrtime(began);
-        if (span[0] * 1000 + span[1] / 1000000 >= options.timeoutMs ||
+        if (expired() ||
             !skillContents || options.getSkillWindow() !== skillWindow ||
             skillWindow.webContents !== skillContents || ['', 'about:blank'].indexOf(skillContents.getURL()) === -1 ||
             skillContents.isLoadingMainFrame() || skillContents.isCrashed()) {

@@ -507,7 +507,7 @@ function open(options) {
             return { checkAlias: checkAlias, checkWaitingNow: waiting.isCurrentNow, evidence: evidence };
         });
     }
-    function finishRollback(launch, proof) {
+    function finishRollback(launch, proof, beforeDeadline) {
         var state = readState();
         requireMatch(state.phase === 'rollback' && matches(state.launch, launch) &&
             proof && proof.evidence.sequence === state.floor);
@@ -521,7 +521,7 @@ function open(options) {
         if (!save(state, function () {
             try {
                 proof.checkAlias();
-                return proof.checkWaitingNow() === true;
+                return proof.checkWaitingNow() === true && beforeDeadline();
             } catch (_) { return false; }
         })) return pending;
         return { state: 'baseline-restored', directory: baseline, rollbackEvidence: proof.evidence };
@@ -533,14 +533,17 @@ function open(options) {
         var pending = rollbackConfirmedLaunch && state.phase === 'confirmed' ? restore(state) : selection();
         if (pending.state !== 'rollback-pending') return Promise.resolve(pending);
         var cancellation = cancellationScope();
+        var began = process.hrtime();
         return bounded(function () {
             return Promise.resolve(adapter(pending, cancellation, systemBootId)).then(function (reports) {
                 if (!cancellation.cancelled) {
                     return checkRollback(pending.invalidatedLaunch, systemBootId, reports);
                 }
             });
-        }, cancellation, timeoutMs).then(function (proof) {
-            try { return finishRollback(pending.invalidatedLaunch, proof); }
+        }, cancellation, timeoutMs, began).then(function (proof) {
+            try { return finishRollback(pending.invalidatedLaunch, proof, function () {
+                return elapsedMilliseconds(began) < timeoutMs;
+            }); }
             finally { cancellation.cancel(); }
         }, function () { return pending; });
     }
@@ -590,13 +593,14 @@ function cancellationScope() {
     return scope;
 }
 
-function bounded(action, cancellation, timeoutMs) {
+function elapsedMilliseconds(began) {
+    var span = process.hrtime(began);
+    return span[0] * 1000 + span[1] / 1000000;
+}
+
+function bounded(action, cancellation, timeoutMs, began) {
     var timer;
-    var began = process.hrtime();
-    function elapsed() {
-        var span = process.hrtime(began);
-        return span[0] * 1000 + span[1] / 1000000;
-    }
+    began = began || process.hrtime();
     var timeout = new Promise(function (_, reject) {
         timer = setTimeout(function () {
             cancellation.cancel();
@@ -605,7 +609,7 @@ function bounded(action, cancellation, timeoutMs) {
     });
     return Promise.race([Promise.resolve().then(action), timeout]).then(function (value) {
         clearTimeout(timer);
-        if (elapsed() >= timeoutMs) cancellation.cancel();
+        if (elapsedMilliseconds(began) >= timeoutMs) cancellation.cancel();
         requireMatch(!cancellation.cancelled);
         return value;
     }, function (error) {

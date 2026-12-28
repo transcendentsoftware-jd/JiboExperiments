@@ -99,10 +99,17 @@ python3 -B scripts/cloud/prepare-self-hosted-readiness.py --verify-target /path/
 
 On Windows, use `py -3 -B` in place of `python3 -B` and quote the packet path
 if it contains spaces. A successful result prints `targetVerified: true` and
-the target hash. You can then pass that exact `target.json` to the offline
-AutoMod planner. Verification checks transfer integrity against the hash you
-retained. Robot compatibility, installation and apply readiness are still
-separate checks.
+the target hash. From the published preview tools ZIP, use this verification
+step and then pass the verified `target.json` to the offline AutoMod planner:
+
+```bash
+python3 -I -B /path/to/AutoMod/conversion_plan.py --inventory /path/to/inventory.json --target /path/to/copied-packet/target.json --output plan.json
+```
+
+Use `py -3 -I -B` for the same planner command on Windows. If your planner's
+help lists `--target-file-sha256`, pass the reported `targetSha256` to it.
+Verification checks transfer integrity against the hash you retained. Robot
+compatibility, installation and apply readiness are separate checks.
 
 If verification reports a missing file or a mismatch, copy both files again
 from the same export without opening and saving them in an editor. Use the
@@ -111,9 +118,11 @@ was withheld, resolve the listed checks and export a fresh packet first.
 
 ### Verify and export an offline plan in one step
 
-Use the combined handoff from the extracted Open Jibo tools folder. Supply the
-original report hash, a trusted local `conversion_plan.py` from AutoMod Dev,
-your existing inventory, and a new output path.
+Use a current JiboExperiments checkout, or a tools bundle whose readiness CLI
+accepts `--plan-target --help`. Supply the original report hash, a trusted local
+`conversion_plan.py` from AutoMod Dev, your existing inventory, and a new output
+path. With the published `preview-tools-e54516ca1a32` ZIP, follow the two-step
+handoff above.
 
 ```bash
 python3 -I -B scripts/cloud/prepare-self-hosted-readiness.py --plan-target /path/to/copied-packet YOUR_REPORT_SHA256 --automod-planner /path/to/conversion_plan.py --inventory /path/to/inventory.json --output plan.json
