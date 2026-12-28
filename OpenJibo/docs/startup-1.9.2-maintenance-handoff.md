@@ -62,6 +62,12 @@ pending rollback with the alias present is the expected negative control.
    the same maintenance boot must retain the empty view across a native
    service restart and refuse a new trial. A later boot with no armed request
    must use ordinary discovery again with the same installed hook files.
+   On the disposable image, run two start attempts against the same boot entry.
+   Verify the competing caller is refused before spawning a second manager.
+   With a synthetic entry held by interrupted alias retirement, verify
+   cancellation and ordinary admission refuse, preserve the held entry, and
+   leave the maintenance record intact until reconciliation. Record these
+   outcomes alongside the receipt verifier result.
    Check same-boot refusal, the exact alias retired before admission, native
    registry without Startup, the stock waiting screen, and rejection of the
    already-used sequence. Keep an unrelated skill in the normal discovery
