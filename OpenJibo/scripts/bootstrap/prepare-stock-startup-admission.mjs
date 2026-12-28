@@ -10,17 +10,19 @@ const gate = [
     '        echo "System Manager is already running. Startup maintenance cannot be applied." >&2',
     '        exit 1',
     '    fi',
-    "    ELECTRON_RUN_AS_NODE=1 /usr/local/electron/electron -e '" +
+    "    openjibo_native_config=$(ELECTRON_RUN_AS_NODE=1 /usr/local/electron/electron -e '" +
         `var root = "${hookRoot}"; ` +
         'require(root + "/stock-startup-waiting-recovery.js").beforeNativeStart(' +
         'require(root + "/waiting-recovery-config.js")).then(function (result) { ' +
-        'process.stdout.write(JSON.stringify(result) + "\\n", function () { process.exit(0); }); }, function (error) { ' +
-        'process.stderr.write(error.message + "\\n", function () { process.exit(1); }); });' + "' || exit 1",
+        'process.stderr.write(JSON.stringify(result) + "\\n", function () { ' +
+        'process.stdout.write((result.nativeConfig || "") + "\\n", function () { process.exit(0); }); }); }, function (error) { ' +
+        'process.stderr.write(error.message + "\\n", function () { process.exit(1); }); });' + "') || exit 1",
 ].join('\n');
 
 export function prepareAdmission(source) {
     if (source.split(launch).length !== 2) throw new Error('Could not locate the unique stock start command.');
-    return source.replace(launch, gate + '\n' + launch);
+    return source.replace(launch, gate + '\n' +
+        '    $BIN_DIR/$PROCESS -c "${openjibo_native_config:-$CFG_DIR/$PROCESS.json}" --daemon');
 }
 
 export async function prepareAdmissionFile(input, output, expectedSha256 = stockSha256) {

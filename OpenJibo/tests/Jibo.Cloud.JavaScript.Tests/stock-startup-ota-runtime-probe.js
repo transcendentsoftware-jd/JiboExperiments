@@ -14,6 +14,7 @@ var stock = require('../../robot/startup-launcher/stock-startup-process.js');
 var waitingHook = require('../../robot/startup-launcher/stock-startup-waiting-hook.js');
 var waitingRecovery = require('../../robot/startup-launcher/stock-startup-waiting-recovery.js');
 var registration = require('../../robot/startup-launcher/stock-startup-registration.js');
+var fence = require('../../robot/startup-launcher/stock-startup-registry-fence.js');
 var skillHook = require('../../robot/startup-launcher/stock-startup-skill-hook.js');
 var skillLaunch = require('../../robot/startup-launcher/stock-startup-skill-launch.js');
 
@@ -250,6 +251,10 @@ function checkStoppedRendererRecovery() {
             res.end();
         }
     });
+    // The HTTP fixture models native admission. The real fence is exercised
+    // separately against a stock manager and a Linux mount namespace.
+    var hold = fence.hold;
+    fence.hold = function () { return function () {}; };
     var child = spawn('/bin/sleep', ['20'], { stdio: 'ignore' });
     return new Promise(function (resolve, reject) {
         child.once('error', reject);
@@ -295,7 +300,9 @@ function checkStoppedRendererRecovery() {
         assert.strictEqual(fs.existsSync(alias), false);
         assert.deepStrictEqual(requests, ['GET /skill/list', 'GET /skill/list']);
         server.close();
+        fence.hold = hold;
     }).catch(function (error) {
+        fence.hold = hold;
         if (server.listening) server.close();
         throw error;
     });
@@ -311,10 +318,21 @@ function checkColdMaintenance() {
     var alias = registration.location(developerRoot);
     fs.symlinkSync(launch.loadedDirectory, alias);
     assert.strictEqual(service.selection().state, 'rollback-pending');
+    var prepare = fence.prepare;
+    var config = { ota: options, developerSkillRoot: developerRoot, skillsServicePort: 8779, systemManagerPort: 8585 };
     return service.armMaintenance(boot, launch.launchId).then(function () {
-        return waitingRecovery.beforeNativeStart({ ota: options, developerSkillRoot: developerRoot,
-            skillsServicePort: 8779, systemManagerPort: 8585 });
+        return waitingRecovery.beforeNativeStart(config).then(function () {
+            throw new Error('Expected maintenance without a fence to be refused.');
+        }, function () {
+            assert.strictEqual(fs.existsSync(alias), true);
+        });
+    }).then(function () {
+        fence.prepare = function () { return '/fixture/fenced/system-manager.json'; };
+        config.registryFenceRoot = '/fixture/fenced';
+        return waitingRecovery.beforeNativeStart(config);
     }).then(function (receipt) {
+        fence.prepare = prepare;
+        assert.strictEqual(receipt.nativeConfig, '/fixture/fenced/system-manager.json');
         assert.strictEqual(receipt.maintenanceApplied, true);
         assert.strictEqual(receipt.aliasRemoved, true);
         assert.strictEqual(receipt.launchId, launch.launchId);

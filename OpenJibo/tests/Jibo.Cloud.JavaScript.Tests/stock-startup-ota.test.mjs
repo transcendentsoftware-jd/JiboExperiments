@@ -18,6 +18,7 @@ import waitingHook from '../../robot/startup-launcher/stock-startup-waiting-hook
 import waitingRecovery from '../../robot/startup-launcher/stock-startup-waiting-recovery.js';
 import skillLaunch from '../../robot/startup-launcher/stock-startup-skill-launch.js';
 import registration from '../../robot/startup-launcher/stock-startup-registration.js';
+import fence from '../../robot/startup-launcher/stock-startup-registry-fence.js';
 import stockDispatch from '../../robot/startup-launcher/stock-startup-ssm-dispatch.js';
 import { prepareStockStartupApproval } from '../../scripts/bootstrap/prepare-stock-startup-ota.mjs';
 
@@ -109,6 +110,17 @@ if (process.argv[2] === '--fixture-only') {
         waiting: { ...launch, systemBootId, waitingScreenVisible: true, isCurrent: () => Promise.resolve(true) },
     });
     const linux = { skip: process.platform !== 'linux' };
+
+    test('registry fence needs a single read-only tmpfs without writable aliases or nested mounts', () => {
+        const root = '/run/maintenance registry';
+        const ro = String.raw`12 1 0:13 / /run/maintenance\040registry ro,nosuid - tmpfs tmpfs rw`;
+        assert.equal(fence.mountIdentity(ro, root), '12:0:13');
+        assert.throws(() => fence.mountIdentity(ro.replace(' ro,', ' rw,'), root), /not fenced/);
+        assert.throws(() => fence.mountIdentity(ro + '\n13 1 0:13 / /writable rw - tmpfs tmpfs rw', root), /not fenced/);
+        assert.throws(() => fence.mountIdentity(ro + '\n' +
+            String.raw`13 12 0:14 / /run/maintenance\040registry/jibo ro - tmpfs tmpfs rw`, root), /not fenced/);
+        assert.throws(() => fence.mountIdentity(ro.replace(' - tmpfs', ' - ext4'), root), /not fenced/);
+    });
 
     test('a second supervisor cannot mutate the journal and a killed writer releases the lock', linux, async (t) => {
         const { options, root, packets } = state(t);
@@ -393,6 +405,9 @@ if (process.argv[2] === '--fixture-only') {
         let skills = [original];
         let visible = true;
         let hideDuringList = false;
+        let loseFenceDuringList = false;
+        let loseFenceBeforeCommit = false;
+        let fenceHeld = true;
         const url = 'file:///fixture/stock-waiting/index.html';
         const window = Object.assign(new EventEmitter(), {
             isVisible: () => visible,
@@ -408,6 +423,7 @@ if (process.argv[2] === '--fixture-only') {
                 response.writeHead(404).end();
                 return;
             }
+            if (loseFenceDuringList) fenceHeld = false;
             if (hideDuringList) {
                 visible = false;
                 window.emit('hide');
@@ -428,6 +444,15 @@ if (process.argv[2] === '--fixture-only') {
         child.kill('SIGKILL');
         await exited;
 
+        assert.equal((await controller.recover()).state, 'rollback-pending');
+        assert.deepEqual(calls, []);
+        t.mock.method(fence, 'hold', () => {
+            let checks = 0;
+            return () => {
+                checks++;
+                assert.equal(fenceHeld && !(loseFenceBeforeCommit && checks > 1), true);
+            };
+        });
         // The original can disappear while SSM still holds its old running record.
         assert.equal((await controller.recover()).state, 'rollback-pending');
         skills = [{ ...original, path: '/fixture/replacement' }];
@@ -449,12 +474,19 @@ if (process.argv[2] === '--fixture-only') {
 
         hideDuringList = false;
         visible = true;
+        loseFenceDuringList = true;
+        assert.equal((await controller.recover()).state, 'rollback-pending');
+        loseFenceDuringList = false;
+        fenceHeld = true;
+        loseFenceBeforeCommit = true;
+        assert.equal((await controller.recover()).state, 'rollback-pending');
+        loseFenceBeforeCommit = false;
         const outcome = await controller.recover();
         assert.equal(outcome.state, 'baseline-restored');
         assert.equal(outcome.rollbackEvidence.rendererExitVerified, true);
         assert.equal(outcome.rollbackEvidence.rendererExitVerifiedBeforeCleanupTerminate, false);
         assert.equal(outcome.rollbackEvidence.waitingScreenRecheckedAfterExitProof, true);
-        assert.deepEqual(calls, Array(7).fill('GET /skill/list'));
+        assert.deepEqual(calls, Array(9).fill('GET /skill/list'));
         assert.throws(() => readFileSync(join(alias, 'package.json')), { code: 'ENOENT' });
         assert.throws(() => service.begin(packets[0], stockProcess.currentBootId()), /already used/);
     });
@@ -475,7 +507,9 @@ if (process.argv[2] === '--fixture-only') {
         const pendingBytes = readFileSync(journal);
 
         const config = { ota: options, developerSkillRoot, socketDirectory: root, timeoutMs: 2000,
-            skillsServicePort: 8779, systemManagerPort: 8585 };
+            skillsServicePort: 8779, systemManagerPort: 8585, registryFenceRoot: '/fixture/fenced' };
+        t.mock.method(fence, 'prepare', () => '/fixture/fenced/system-manager.json');
+        t.mock.method(fence, 'hold', () => () => {});
         await assert.rejects(service.armMaintenance(boot, 'f'.repeat(32)), /exact pending/);
         await service.armMaintenance(boot, launch.launchId);
         await assert.rejects(service.cancelMaintenance('f'.repeat(32)), /does not match/);
@@ -495,6 +529,7 @@ if (process.argv[2] === '--fixture-only') {
         assert.deepEqual(await waitingRecovery.beforeNativeStart(config), {
             maintenanceApplied: true, aliasRemoved: true, bootId: currentBoot,
             launchId: launch.launchId, sequenceFloor: JSON.parse(packets[0].metadata).sequence,
+            nativeConfig: '/fixture/fenced/system-manager.json',
         });
         assert.throws(() => readFileSync(join(alias, 'package.json')), { code: 'ENOENT' });
         assert.equal(readFileSync(other, 'utf8'), 'keep');

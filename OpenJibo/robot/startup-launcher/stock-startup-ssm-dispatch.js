@@ -5,6 +5,7 @@ var path = require('path');
 var registration = require('./stock-startup-registration.js');
 var skillLaunch = require('./stock-startup-skill-launch.js');
 var stockProcess = require('./stock-startup-process.js');
+var registryFence = require('./stock-startup-registry-fence.js');
 var skillName = 'openjibo-startup';
 
 function request(port, method, route, body, remaining, status) {
@@ -150,7 +151,9 @@ function verifyRestoredRegistration(config, cancellation) {
     var port = config.systemManagerPort;
     var remaining = deadline(port, config.timeoutMs);
     var boot = stockProcess.currentBootId();
-    function checkAlias() {
+    var assertFenced = registryFence.hold(config);
+    function checkFence() {
+        assertFenced();
         if (cancellation.cancelled || stockProcess.currentBootId() !== boot) {
             throw new Error('Stock Startup rollback is no longer active.');
         }
@@ -162,8 +165,8 @@ function verifyRestoredRegistration(config, cancellation) {
         if (startupRecords(record).length || record.skills.some(function (skill) { return skill && skill.running === true; })) {
             throw new Error('Stock Startup rollback is waiting for registration cleanup in a quiesced service.');
         }
-        checkAlias();
-        return checkAlias;
+        checkFence();
+        return checkFence;
     });
 }
 

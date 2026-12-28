@@ -6,6 +6,7 @@ var stockProcess = require('./stock-startup-process.js');
 var stockOta = require('./stock-startup-ota.js');
 var dispatch = require('./stock-startup-ssm-dispatch.js');
 var registration = require('./stock-startup-registration.js');
+var registryFence = require('./stock-startup-registry-fence.js');
 var path = require('path');
 
 function hasRegistration(config) {
@@ -58,8 +59,13 @@ function start(config) {
 // must pass through the same entry point.
 function beforeNativeStart(config) {
     if (!hasRegistration(config)) throw new Error('Stock Startup maintenance requires registration verification.');
+    var nativeConfig = config.registryFenceRoot ? registryFence.prepare(config) : null;
     return stockOta.open(config.ota).beforeStartupAdmission(stockProcess.currentBootId(), function (directory) {
+        if (!nativeConfig) throw new Error('Prepare the fenced registry before retiring the Startup alias.');
         return registration.retireBeforeAdmission(config.developerSkillRoot, directory);
+    }).then(function (receipt) {
+        if (nativeConfig) receipt.nativeConfig = nativeConfig;
+        return receipt;
     });
 }
 

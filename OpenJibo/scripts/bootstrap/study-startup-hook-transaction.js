@@ -17,6 +17,7 @@ var hooks = [
     'ssm-startup-health-observer.js', 'ssm-startup-owner-socket.js', 'ssm-startup-waiting-rollback-ipc.js',
     'stock-startup-attended.js',
     'stock-startup-ota.js', 'stock-startup-process.js', 'stock-startup-registration.js',
+    'stock-startup-registry-fence.js',
     'stock-startup-renderer-preload.js', 'stock-startup-skill-hook.js', 'stock-startup-skill-launch.js',
     'stock-startup-ssm-dispatch.js', 'stock-startup-study-runner.js', 'stock-startup-supervisor.js',
     'stock-startup-waiting-hook.js', 'stock-startup-waiting-recovery.js', 'waiting-recovery-config.js'
