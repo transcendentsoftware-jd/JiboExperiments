@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { runInNewContext } from 'node:vm';
 import { prepareAdmission, prepareAdmissionFile } from '../../scripts/bootstrap/prepare-stock-startup-admission.mjs';
+import { prepareRegistryConfig } from '../../scripts/bootstrap/prepare-stock-startup-registry-config.mjs';
 import { prepareWaiting } from '../../scripts/bootstrap/prepare-stock-startup-skill-host.mjs';
 import attended from '../../robot/startup-launcher/stock-startup-attended.js';
 import ota from '../../robot/startup-launcher/stock-startup-ota.js';
@@ -50,6 +51,20 @@ test('the admission preparer pins input, inserts the gate before startup, and re
     if (process.platform === 'linux') execFileSync('sh', ['-n', output]);
     await assert.rejects(prepareAdmissionFile(input, output, hash), { code: 'EEXIST' });
     assert.equal(readFileSync(output, 'utf8'), candidate);
+});
+
+test('the detached config preparer redirects both discovery sets without changing other settings', () => {
+    const input = { WebCore: { serverPort: 8585 }, SystemManager: {
+        registryPort: 8181, skill: { path: { jibo: ['/stock/jibo'], devs: ['/stock/dev'] } },
+    } };
+    assert.deepEqual(JSON.parse(prepareRegistryConfig(JSON.stringify(input), '/lab/fenced')), {
+        WebCore: { serverPort: 8585 }, SystemManager: {
+            registryPort: 8181, skill: { path: { jibo: ['/lab/fenced/jibo'], devs: ['/lab/fenced/developer'] } },
+        },
+    });
+    assert.throws(() => prepareRegistryConfig(JSON.stringify(input), '/lab/../fenced'), /normalized maintenance root/);
+    input.SystemManager.skill.path.extra = ['/stock/unchecked'];
+    assert.throws(() => prepareRegistryConfig(JSON.stringify(input), '/lab/fenced'), /both discovery paths/);
 });
 
 test('the generated waiting entry starts an opted-in operator endpoint before stock readiness', () => {

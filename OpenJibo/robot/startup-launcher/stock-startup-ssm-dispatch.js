@@ -162,7 +162,7 @@ function verifyRestoredRegistration(config, cancellation) {
         }
     }
     return list(port, remaining).then(function (record) {
-        if (startupRecords(record).length || record.skills.some(function (skill) { return skill && skill.running === true; })) {
+        if (startupRecords(record).length || record.skills.some(function (skill) { return !skill || skill.running !== false; })) {
             throw new Error('Stock Startup rollback is waiting for registration cleanup in a quiesced service.');
         }
         checkFence();

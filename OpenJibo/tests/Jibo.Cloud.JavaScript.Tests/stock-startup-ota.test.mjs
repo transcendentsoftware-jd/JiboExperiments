@@ -468,6 +468,8 @@ if (process.argv[2] === '--fixture-only') {
         assert.equal(registration.remove(developerSkillRoot, launch.loadedDirectory), true);
         skills = [{ ...original, path: '/fixture/replacement' }];
         assert.equal((await controller.recover()).state, 'rollback-pending');
+        skills = [{ name: 'independent-skill' }];
+        assert.equal((await controller.recover()).state, 'rollback-pending');
         skills = [];
         hideDuringList = true;
         assert.equal((await controller.recover()).state, 'rollback-pending');
@@ -486,7 +488,7 @@ if (process.argv[2] === '--fixture-only') {
         assert.equal(outcome.rollbackEvidence.rendererExitVerified, true);
         assert.equal(outcome.rollbackEvidence.rendererExitVerifiedBeforeCleanupTerminate, false);
         assert.equal(outcome.rollbackEvidence.waitingScreenRecheckedAfterExitProof, true);
-        assert.deepEqual(calls, Array(9).fill('GET /skill/list'));
+        assert.deepEqual(calls, Array(10).fill('GET /skill/list'));
         assert.throws(() => readFileSync(join(alias, 'package.json')), { code: 'ENOENT' });
         assert.throws(() => service.begin(packets[0], stockProcess.currentBootId()), /already used/);
     });

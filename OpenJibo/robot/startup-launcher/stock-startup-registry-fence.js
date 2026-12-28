@@ -36,14 +36,12 @@ function mountIdentity(mountInfo, root) {
 
 function verifyTree(root, device) {
     var directories = [root];
-    var entries = 0;
     while (directories.length) {
         var directory = directories.pop();
         fs.readdirSync(directory).forEach(function (name) {
-            entries++;
             var file = path.join(directory, name);
             var info = fs.lstatSync(file);
-            requireFence(entries <= 100000 && info.dev === device &&
+            requireFence(info.dev === device &&
                 (info.isDirectory() || info.isFile() && info.nlink === 1));
             if (info.isDirectory()) directories.push(file);
         });
@@ -98,11 +96,17 @@ function ownsListener(pid, socket) {
     });
 }
 
-function readsConfig(args, filename) {
-    // Linux reports an interpreter prefix when binfmt loads the ARM process.
-    var index = args.indexOf('/usr/local/bin/jibo-system-manager');
-    return (index === 0 || index === 1) && args[index + 1] === '-c' &&
-        args[index + 2] === filename && args[index + 3] === '--daemon' && args.length === index + 4;
+function readsConfig(pid, args, filename, fixtureEmulator) {
+    var managerPath = '/usr/local/bin/jibo-system-manager';
+    var index = args.length - 4;
+    if (args[index] !== managerPath || args[index + 1] !== '-c' ||
+        args[index + 2] !== filename || args[index + 3] !== '--daemon') return false;
+    var executable = fs.readlinkSync('/proc/' + pid + '/exe');
+    if (index === 0) return executable === managerPath;
+    // The offline ARM fixture uses binfmt preserve-argv0. Require the exact
+    // explicitly configured emulator and the duplicated native argv0.
+    return index === 2 && args[1] === managerPath && typeof fixtureEmulator === 'string' &&
+        path.isAbsolute(fixtureEmulator) && executable === fixtureEmulator;
 }
 
 function runningManager(config, filename) {
@@ -112,7 +116,7 @@ function runningManager(config, filename) {
         try {
             var args = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0');
             if (args[args.length - 1] === '') args.pop();
-            return readsConfig(args, filename) && ownsListener(pid, socket);
+            return readsConfig(pid, args, filename, config.registryFenceFixtureEmulator) && ownsListener(pid, socket);
         } catch (error) {
             if (error.code === 'ENOENT' || error.code === 'ESRCH' || error.code === 'EACCES') return false;
             throw error;

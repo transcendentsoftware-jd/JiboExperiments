@@ -79,7 +79,7 @@ try {
             if (action === 'cleanup') {
                 var entry = '/etc/init.d/S78jibo-system-manager';
                 var info = fs.lstatSync(entry);
-                check(info.isFile() && info.size <= 65536 &&
+                check(info.isFile() && info.uid === 0 && (info.mode & 64) !== 0 && info.size <= 65536 &&
                     crypto.createHash('sha256').update(fs.readFileSync(entry)).digest('hex') ===
                         'aa5a7f9a6bb15edc4d41d72d76b2614cf3ddc26b568b817799bfa7a0fd5332e8',
                     'Restore and verify the stock S78 entry before removing the Startup hooks.');

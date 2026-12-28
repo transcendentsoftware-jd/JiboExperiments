@@ -4,6 +4,36 @@ This path targets the reviewed study firmware with SSM 3.8.3. It does not yet
 cover the separate 1.9.2 profile. Use a disposable detached lab. No installer
 in this change replaces the stock boot script on a device.
 
+## Prepare an isolated discovery view
+
+The maintenance gate requires a read-only tmpfs with both discovery roots
+inside it. Create a private seed containing the reviewed maintenance skill
+directories `jibo/` and `developer/`. Keep unrelated skills in the seed
+where needed for the trial. This profile is for recovery and verification.
+Normal skill operation uses the original discovery paths after maintenance.
+
+Generate `system-manager.json` in the seed from the detached stock config.
+Use the path that the stock manager will see inside the detached root.
+
+```sh
+node scripts/bootstrap/prepare-stock-startup-registry-config.mjs \
+  "$DETACHED_MANAGER_JSON" /lab/maintenance-registry "$SEED/system-manager.json"
+```
+
+Set `registryFenceRoot` to `/lab/maintenance-registry` in the detached
+waiting-recovery configuration. Start the detached pre-start gate and
+waiting owner in the same controlled mount and network context. The
+[sealing wrapper](../scripts/bootstrap/seal-detached-startup-registry.sh)
+copies the seed to a private tmpfs, mounts it read-only under the detached
+root, and detaches the writable staging path before running the lab command.
+Keep the lab network loopback-only. The wrapper requires the mount point to
+exist beneath the detached root.
+
+The supervisor verifies the kernel mount, both discovery roots, and the
+configuration and identity of the native process serving the skill list.
+It repeats the fence check before committing rollback. Missing or changed
+fence evidence leaves the journal pending.
+
 ## Qualify the boot entry
 
 1. Hash the detached stock `S78jibo-system-manager` and prepare a new candidate.
