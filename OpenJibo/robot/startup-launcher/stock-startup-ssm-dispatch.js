@@ -162,8 +162,8 @@ function verifyRestoredRegistration(config, cancellation) {
         }
     }
     return list(port, remaining).then(function (record) {
-        if (startupRecords(record).length || record.skills.some(function (skill) { return !skill || skill.running !== false; })) {
-            throw new Error('Stock Startup rollback is waiting for registration cleanup in a quiesced service.');
+        if (!record || !Array.isArray(record.skills) || record.skills.length !== 0) {
+            throw new Error('Stock Startup rollback requires an empty maintenance registry.');
         }
         checkFence();
         return checkFence;

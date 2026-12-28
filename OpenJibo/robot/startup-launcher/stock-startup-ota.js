@@ -455,15 +455,15 @@ function open(options) {
         requireMatch(state.phase === 'rollback' && matches(state.launch, launch) &&
             matches(state.launch, exit) && matches(state.launch, waiting) &&
             exit.systemBootId === systemBootId && waiting.systemBootId === systemBootId &&
-            waiting.waitingScreenVisible === true && typeof waiting.isCurrent === 'function');
+            waiting.waitingScreenVisible === true && typeof waiting.isCurrent === 'function' &&
+            typeof reports.verifyRegistration === 'function');
         var previousBootEnded = state.launch.bootId !== systemBootId;
         requireMatch(state.renderer ? exit.exitObserved === true &&
             exit.pid === state.renderer.pid && exit.startTicks === state.renderer.startTicks :
-            previousBootEnded && exit.previousBootEnded === true && typeof reports.verifyRegistration === 'function');
+            previousBootEnded && exit.previousBootEnded === true);
         verifyBaseline();
         return Promise.resolve(waiting.isCurrent()).then(function (current) {
             requireMatch(current === true);
-            if (!reports.verifyRegistration) return;
             return Promise.resolve(reports.verifyRegistration()).then(function (checkAlias) {
                 requireMatch(typeof checkAlias === 'function');
                 return Promise.resolve(waiting.isCurrent()).then(function (stillCurrent) {
@@ -491,9 +491,7 @@ function open(options) {
         requireMatch(state.phase === 'rollback' && matches(state.launch, launch) &&
             proof && proof.evidence.sequence === state.floor);
         verifyBaseline();
-        if (proof.checkAlias) {
-            try { proof.checkAlias(); } catch (_) { return rollbackState(state); }
-        }
+        try { proof.checkAlias(); } catch (_) { return rollbackState(state); }
         state.phase = 'baseline';
         state.launch = null;
         state.renderer = null;

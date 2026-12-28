@@ -136,15 +136,21 @@ test('binds an unsigned lab ZIP to committed source bytes and rejects changed by
             cpSync(join(sourceRoot, name), destination);
         }
     }
+    // The fixture initializes and commits a separate repository even when the
+    // caller passes Git worktree paths through the environment.
+    const fixtureEnv = { ...process.env };
+    const localGitVariables = execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' });
+    for (const name of localGitVariables.trim().split(/\s+/)) delete fixtureEnv[name];
     const git = (...args) => execFileSync('git', ['-C', root, '-c', 'core.autocrlf=false', ...args],
-        { encoding: 'utf8' }).trim();
+        { encoding: 'utf8', env: fixtureEnv }).trim();
     git('init', '--quiet');
     git('add', '--', ...files);
     git('-c', 'user.name=Startup fixture', '-c', 'user.email=fixture@example.invalid',
         '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Pin synthetic Startup build inputs');
     const revision = git('rev-parse', 'HEAD');
     const bundle = join(root, 'lab.zip');
-    const cli = (...args) => spawnSync(python, ['-B', join(root, builder), ...args], { encoding: 'utf8' });
+    const cli = (...args) => spawnSync(python, ['-B', join(root, builder), ...args],
+        { encoding: 'utf8', env: fixtureEnv });
     assert.equal(cli(bundle).status, 0);
     const original = readFileSync(bundle);
     writeFileSync(join(root, skill, 'startup.js'), 'dirty working-tree input');

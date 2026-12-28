@@ -108,18 +108,21 @@ if (process.argv[2] === '--fixture-only') {
     const rollback = ({ invalidatedLaunch: launch, renderer: child }, _, systemBootId = launch.bootId) => ({
         exit: { ...launch, ...child, systemBootId, exitObserved: true },
         waiting: { ...launch, systemBootId, waitingScreenVisible: true, isCurrent: () => Promise.resolve(true) },
+        verifyRegistration: () => () => {},
     });
     const linux = { skip: process.platform !== 'linux' };
 
     test('registry fence needs a single read-only tmpfs without writable aliases or nested mounts', () => {
         const root = '/run/maintenance registry';
         const ro = String.raw`12 1 0:13 / /run/maintenance\040registry ro,nosuid - tmpfs tmpfs rw`;
-        assert.equal(fence.mountIdentity(ro, root), '12:0:13');
-        assert.throws(() => fence.mountIdentity(ro.replace(' ro,', ' rw,'), root), /not fenced/);
-        assert.throws(() => fence.mountIdentity(ro + '\n13 1 0:13 / /writable rw - tmpfs tmpfs rw', root), /not fenced/);
+        assert.equal(fence.mountIdentity(ro, root, 13), '12:0:13');
+        assert.equal(fence.mountIdentity(ro.replace('0:13', '0:269'), root, 1048589), '12:0:269');
+        assert.throws(() => fence.mountIdentity(ro, root, 14), /not fenced/);
+        assert.throws(() => fence.mountIdentity(ro.replace(' ro,', ' rw,'), root, 13), /not fenced/);
+        assert.throws(() => fence.mountIdentity(ro + '\n13 1 0:13 / /writable rw - tmpfs tmpfs rw', root, 13), /not fenced/);
         assert.throws(() => fence.mountIdentity(ro + '\n' +
-            String.raw`13 12 0:14 / /run/maintenance\040registry/jibo ro - tmpfs tmpfs rw`, root), /not fenced/);
-        assert.throws(() => fence.mountIdentity(ro.replace(' - tmpfs', ' - ext4'), root), /not fenced/);
+            String.raw`13 12 0:14 / /run/maintenance\040registry/jibo ro - tmpfs tmpfs rw`, root, 13), /not fenced/);
+        assert.throws(() => fence.mountIdentity(ro.replace(' - tmpfs', ' - ext4'), root, 13), /not fenced/);
     });
 
     test('a second supervisor cannot mutate the journal and a killed writer releases the lock', linux, async (t) => {
@@ -468,7 +471,7 @@ if (process.argv[2] === '--fixture-only') {
         assert.equal(registration.remove(developerSkillRoot, launch.loadedDirectory), true);
         skills = [{ ...original, path: '/fixture/replacement' }];
         assert.equal((await controller.recover()).state, 'rollback-pending');
-        skills = [{ name: 'independent-skill' }];
+        skills = [{ name: 'independent-skill', running: false }];
         assert.equal((await controller.recover()).state, 'rollback-pending');
         skills = [];
         hideDuringList = true;
@@ -620,6 +623,11 @@ if (process.argv[2] === '--fixture-only') {
         assert.equal(service.selection().state, 'rollback-pending');
 
         await service.armMaintenance(laterBoot, launch.launchId);
+        const missingRegistration = await service.recover(laterBoot, (...args) => {
+            const { exit, waiting } = rollback(...args);
+            return { exit, waiting };
+        }, 1000);
+        assert.equal(missingRegistration.state, 'rollback-pending');
         assert.equal((await service.recover(laterBoot, rollback, 1000)).state, 'baseline-restored');
         assert.equal((await service.beforeStartupAdmission(laterBoot, () => assert.fail('stale cleanup ran'))).maintenanceApplied,
             false);
@@ -780,7 +788,8 @@ if (process.argv[2] === '--fixture-only') {
             assert.deepEqual(await exited, [0, null]);
             waiting.visible = true;
             waiting.emit('show');
-            return { exit: await exitReceipt, waiting: await waitingReceipt };
+            return { exit: await exitReceipt, waiting: await waitingReceipt,
+                verifyRegistration: () => () => {} };
         }, 2500);
         assert.equal(result.state, 'baseline-restored');
         assert.deepEqual(result.rollbackEvidence, {
@@ -899,6 +908,7 @@ if (process.argv[2] === '--fixture-only') {
                         assert.deepEqual(await exited, [0, null]);
                         waiting.visible = true;
                         waiting.emit('show');
+                        return () => () => {};
                     },
                 };
                 const controller = supervisor.open(options, hooks, healthy ? 2000 : 300);
