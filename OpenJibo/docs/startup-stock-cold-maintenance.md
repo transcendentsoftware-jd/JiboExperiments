@@ -107,6 +107,17 @@ Leave this setting absent for native execution on hardware.
      response and arm maintenance after the writer operation has finished.
 
    Treat an absent response as unresolved and reconcile again before arming.
+
+   If activation stopped before `launch-proof` was available, wait until the
+   writer has finished and the trial reports `rollback-pending`. Before arming
+   or rebooting, read the owner's private `ota-state.json` under the configured
+   OTA root. Confirm `phase` is `rollback` and `floor` matches the signed
+   sequence. Save `launch.bootId` and `launch.launchId` in the private trial
+   evidence. Use `launch.launchId` to arm maintenance. Read the current boot
+   ID independently for the arm command. The original `launch.bootId` is the
+   value for the receipt verifier's manual-ID form, together with
+   `launch.launchId` and the independently read recovery boot ID from step 4.
+   If the pending journal or either launch ID is missing, stop before arming.
 3. Exercise a cold start through the candidate. The gate refuses cleanup on
    the original or arming boot and after native admission for the current boot.
    Verify the receipt records the exact retired launch and that the original
