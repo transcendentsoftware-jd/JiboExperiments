@@ -22,6 +22,7 @@ var hooks = [
     'stock-startup-ssm-dispatch.js', 'stock-startup-study-runner.js', 'stock-startup-supervisor.js',
     'stock-startup-waiting-hook.js', 'stock-startup-waiting-recovery.js', 'waiting-recovery-config.js'
 ];
+var legacyHooks = hooks.filter(function (name) { return name !== 'stock-startup-registry-fence.js'; });
 
 function requireMatch(ok, reason) { if (!ok) throw new Error(reason); }
 function sha(bytes) { return crypto.createHash('sha256').update(bytes).digest('hex'); }
@@ -146,7 +147,10 @@ function transact(action, lib, state, bundle, manifestPin) {
         }
         requireMatch(plan && plan.lib === lib && (entry.info.mode & 63) === 0, 'Expected the private recovery journal for this SSM library.');
         closedSet(plan.manifest.entries, names);
-        closedSet(plan.manifest.hooks, hooks);
+        var recordedHooks = action !== 'install' && plan.manifest.hooks &&
+            !Object.prototype.hasOwnProperty.call(plan.manifest.hooks, 'stock-startup-registry-fence.js') ?
+            legacyHooks : hooks;
+        closedSet(plan.manifest.hooks, recordedHooks);
         var current = {};
         names.forEach(function (name) {
             var live = read(path.join(lib, name));
@@ -161,7 +165,7 @@ function transact(action, lib, state, bundle, manifestPin) {
         function hookFiles(dir) {
             directory(dir, true);
             return fs.readdirSync(dir).map(function (name) {
-                requireMatch(hooks.indexOf(name) !== -1 && read(path.join(dir, name)).digest === plan.manifest.hooks[name],
+                requireMatch(recordedHooks.indexOf(name) !== -1 && read(path.join(dir, name)).digest === plan.manifest.hooks[name],
                     'Unexpected hook file: ' + name);
                 return name;
             });

@@ -18,7 +18,7 @@ function decodeMountPath(value) {
     });
 }
 
-function mountIdentity(mountInfo, root) {
+function mountIdentity(mountInfo, root, rootDevice) {
     var mounts = mountInfo.trim().split('\n').map(function (line) {
         var halves = line.split(' - ');
         var fields = halves[0].split(' ');
@@ -30,6 +30,12 @@ function mountIdentity(mountInfo, root) {
     requireFence(matches.length === 1);
     var record = matches[0];
     requireFence(record.type === 'tmpfs' && record.subtree === '/' && record.options.indexOf('ro') !== -1);
+    var device = /^([0-9]+):([0-9]+)$/.exec(record.device);
+    requireFence(device && Number(device[1]) === 0 && Number(device[2]) <= 1048575);
+    var minor = Number(device[2]);
+    // A Linux tmpfs uses an anonymous device with major zero. Bind the mount
+    // record to the directory that path lookup currently reaches.
+    requireFence(rootDevice === minor % 256 + Math.floor(minor / 256) * 1048576);
     requireFence(!mounts.some(function (mount) {
         return mount.path.indexOf(root + '/') === 0 ||
             (mount.device === record.device && mount.options.indexOf('ro') === -1);
@@ -37,28 +43,14 @@ function mountIdentity(mountInfo, root) {
     return record.id + ':' + record.device;
 }
 
-function verifyTree(root, device) {
-    var directories = [root];
-    while (directories.length) {
-        var directory = directories.pop();
-        fs.readdirSync(directory).forEach(function (name) {
-            var file = path.join(directory, name);
-            var info = fs.lstatSync(file);
-            requireFence(info.dev === device &&
-                (info.isDirectory() || info.isFile() && info.nlink === 1));
-            if (info.isDirectory()) directories.push(file);
-        });
-    }
-}
-
-function nativeConfig(config, inspectTree) {
+function nativeConfig(config) {
     var root = config.registryFenceRoot;
     requireFence(typeof root === 'string' && path.isAbsolute(root) && root !== '/' &&
         path.resolve(root) === root && fs.realpathSync(root) === root);
-    var mount = mountIdentity(fs.readFileSync('/proc/self/mountinfo', 'utf8'), root);
     var rootInfo = fs.lstatSync(root);
     requireFence(rootInfo.isDirectory() && rootInfo.uid === process.getuid() && (rootInfo.mode & 18) === 0);
-    if (inspectTree) verifyTree(root, rootInfo.dev);
+    var mount = mountIdentity(fs.readFileSync('/proc/self/mountinfo', 'utf8'), root, rootInfo.dev);
+    requireFence(fs.readdirSync(root).sort().join(',') === 'developer,jibo,system-manager.json');
 
     var filename = path.join(root, 'system-manager.json');
     var info = fs.lstatSync(filename);
@@ -70,8 +62,9 @@ function nativeConfig(config, inspectTree) {
         Object.keys(paths).sort().join(',') === 'devs,jibo');
     ['devs', 'jibo'].forEach(function (key) {
         var expected = path.join(root, key === 'devs' ? 'developer' : 'jibo');
+        var directory = fs.lstatSync(expected);
         requireFence(Array.isArray(paths[key]) && paths[key].length === 1 && paths[key][0] === expected &&
-            fs.lstatSync(expected).isDirectory());
+            directory.isDirectory() && directory.dev === rootInfo.dev && fs.readdirSync(expected).length === 0);
     });
     return { filename: filename, identity: mount + ':' + rootInfo.ino + ':' +
         crypto.createHash('sha256').update(bytes).digest('hex') };
@@ -169,12 +162,12 @@ function pinManager(config, filename, pid) {
 }
 
 function hold(config) {
-    var frozen = nativeConfig(config, true);
+    var frozen = nativeConfig(config);
     var implementation = nativeImplementation(config, true);
     var pid = identifyManager(config, frozen.filename);
     var manager = pinManager(config, frozen.filename, pid);
     return function () {
-        var current = nativeConfig(config, false);
+        var current = nativeConfig(config);
         var currentManager = pinManager(config, current.filename, pid);
         requireFence(current.identity === frozen.identity && nativeImplementation(config, false) === implementation &&
             currentManager.bootId === manager.bootId && currentManager.pid === manager.pid &&
@@ -185,7 +178,7 @@ function hold(config) {
 module.exports = {
     prepare: function (config) {
         nativeImplementation(config, true);
-        return nativeConfig(config, true).filename;
+        return nativeConfig(config).filename;
     },
     hold: hold,
     mountIdentity: mountIdentity

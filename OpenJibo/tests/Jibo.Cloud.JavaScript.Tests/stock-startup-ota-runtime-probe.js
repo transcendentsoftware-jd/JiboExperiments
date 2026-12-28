@@ -59,7 +59,8 @@ function restored(pending, cancellation, systemBootId) {
     return {
         exit: Object.assign({}, launch, pending.renderer, { systemBootId: systemBootId, exitObserved: true }),
         waiting: Object.assign({}, launch, { systemBootId: systemBootId,
-            waitingScreenVisible: true, isCurrent: current })
+            waitingScreenVisible: true, isCurrent: current }),
+        verifyRegistration: function () { return function () {}; }
     };
 }
 

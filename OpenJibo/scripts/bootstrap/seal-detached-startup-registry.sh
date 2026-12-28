@@ -27,7 +27,6 @@ fi
 
 exec unshare --mount --propagation private sh -c '
     set -eu
-    umask 077
     seed=$1
     target=$2
     shift 2

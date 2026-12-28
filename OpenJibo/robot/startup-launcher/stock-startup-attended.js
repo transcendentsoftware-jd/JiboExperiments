@@ -122,7 +122,6 @@ function start(config) {
             requireMatch(before.phase === 'baseline' && before.sequenceFloor === review.expectedFloor,
                 'Study baseline or sequence floor differs from the approved starting state.');
             input = packet(config);
-            startupReceipt = undefined;
         } else {
             requireMatch(command === 'rollback', 'Unknown study command.');
         }

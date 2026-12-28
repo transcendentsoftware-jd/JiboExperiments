@@ -7,10 +7,10 @@ in this change replaces the stock boot script on a device.
 ## Prepare an isolated discovery view
 
 The maintenance gate requires a read-only tmpfs with both discovery roots
-inside it. Create a private seed containing the reviewed maintenance skill
-directories `jibo/` and `developer/`. Keep unrelated skills in the seed
-where needed for the trial. This profile is for recovery and verification.
-Normal skill operation uses the original discovery paths after maintenance.
+inside it. Create a private seed with empty `jibo/` and `developer/`
+directories. The maintenance registry must contain no skills. Keep unrelated
+skills in the original discovery directories so they remain available when
+normal operation resumes.
 
 Generate `system-manager.json` in the seed from the detached stock config.
 Use the path that the stock manager will see inside the detached root.

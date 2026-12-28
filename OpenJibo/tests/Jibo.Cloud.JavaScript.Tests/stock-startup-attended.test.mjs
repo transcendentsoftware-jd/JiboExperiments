@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -32,6 +33,63 @@ function createWaiting(indexPath) {
 }
 ready();
 `;
+
+test('legacy hook journals can restore and clean up with the recorded hashes', {
+    skip: process.platform !== 'linux',
+}, t => {
+    const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'oj-legacy-hooks-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const lib = join(dir, 'lib');
+    const state = join(dir, 'state');
+    const bundle = join(dir, 'bundle');
+    const installed = join(lib, 'openjibo-startup-ota');
+    for (const folder of [lib, state, bundle, installed]) mkdirSync(folder, { mode: 0o700 });
+    const write = (file, value) => writeFileSync(file, value, { mode: 0o600 });
+    const digest = value => createHash('sha256').update(value).digest('hex');
+    const stock = {
+        'skills-main-process.js': { bytes: Buffer.from('stock skill entry').toString('base64'), uid: process.getuid(),
+            gid: process.getgid(), mode: 0o600 },
+        'main-process.js': { bytes: Buffer.from('stock waiting entry').toString('base64'), uid: process.getuid(),
+            gid: process.getgid(), mode: 0o600 },
+    };
+    const script = readFileSync(new URL('../../scripts/bootstrap/study-startup-hook-transaction.js', import.meta.url), 'utf8')
+        .replace('758343d9f4d44cf67e18557cce0c945c7fdd88b80360e263dfcde5ac8e7cb8fc',
+            digest(Buffer.from(stock['skills-main-process.js'].bytes, 'base64')))
+        .replace('5dcad186368b4034ae18d7a1276a3170dc721dccb4e7eb914d22c7df15305888',
+            digest(Buffer.from(stock['main-process.js'].bytes, 'base64')));
+    const module = { exports: {} };
+    runInNewContext(script, { module, require: createRequire(import.meta.url), Buffer, process });
+    const { transact, names, hooks } = module.exports;
+    const manifest = { entries: {}, hooks: {} };
+    for (const name of names) {
+        const candidate = 'candidate ' + name;
+        write(join(lib, name), candidate);
+        manifest.entries[name] = digest(candidate);
+    }
+    for (const name of hooks) {
+        if (name === 'stock-startup-registry-fence.js') continue;
+        write(join(installed, name), name);
+        manifest.hooks[name] = digest(name);
+    }
+    const manifestText = JSON.stringify(manifest);
+    const manifestPin = digest(manifestText);
+    write(join(bundle, 'manifest.json'), manifestText);
+    const journal = join(state, 'hook-transaction.json');
+    write(journal, JSON.stringify({ lib, manifest, manifestPin, stock, restoredBoot: null }));
+    assert.throws(() => transact('install', lib, state, bundle, manifestPin), /Unexpected manifest fields/);
+    assert.equal(transact('status', lib, state).hooksPresent, true);
+    assert.equal(transact('restore', lib, state).originalEntriesRestored, true);
+    assert.throws(() => transact('cleanup', lib, state), /observe a later boot/);
+    const restored = JSON.parse(readFileSync(journal, 'utf8'));
+    write(journal, JSON.stringify({ ...restored, restoredBoot: '11111111-1111-4111-8111-111111111111' }));
+    const retained = join(installed, 'stock-startup-ota.js');
+    write(retained, 'changed');
+    assert.throws(() => transact('cleanup', lib, state), /Unexpected hook file/);
+    assert.equal(existsSync(retained), true);
+    write(retained, 'stock-startup-ota.js');
+    assert.equal(transact('cleanup', lib, state).hooksRemoved, true);
+    assert.equal(existsSync(installed), false);
+});
 
 test('the admission preparer pins input, inserts the gate before startup, and refuses overwrite', async (t) => {
     const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'oj-admission-'));
@@ -169,11 +227,13 @@ test('the local operator entry verifies the packet, serializes commands, and inv
     };
     const startupEvidence = { ...rollbackEvidence, sequence: 1, launchId: '2'.repeat(32),
         launchBootId: '11111111-1111-4111-8111-111111111111', rendererExitVerifiedBeforeCleanupTerminate: false };
+    let refuseLaunch = true;
     waitingHook.awaitInitialWaiting = async () => () => true;
     waitingRecovery.open = options => {
         assert.equal(options, config);
         return { async run(packet, onTrial) {
             assert.deepEqual(packet, source);
+            if (refuseLaunch) throw new Error('Fenced maintenance refuses new trials');
             calls.push('run');
             active();
             await hold;
@@ -204,6 +264,9 @@ test('the local operator entry verifies the packet, serializes commands, and inv
     await assert.rejects(command('run'), error => /approval pin does not match/.test(error.stdout));
     assert.deepEqual(calls, ['rollback']);
     write(approval, source.metadata);
+    await assert.rejects(command('run'), error => /Fenced maintenance refuses new trials/.test(error.stdout));
+    assert.deepEqual(JSON.parse(await command('rollback')).result.rollbackEvidence, startupEvidence);
+    refuseLaunch = false;
     const live = promisify(execFile)(process.execPath, [cli, config.attended.controlDirectory, 'run']);
     const liveCue = new Promise((resolve, reject) => {
         let output = '';

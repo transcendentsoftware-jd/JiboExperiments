@@ -59,8 +59,9 @@ pending rollback with the alias present is the expected negative control.
    only after every ordinary native start passes through the same gate.
    Check same-boot refusal, the exact alias retired before admission, native
    registry without Startup, the stock waiting screen, and rejection of the
-   already-used sequence. Keep an unrelated registration in the fixture and
-   verify that it survives.
+   already-used sequence. Keep an unrelated skill in the normal discovery
+   root, verify it is absent during maintenance, and verify the original
+   skill reappears after normal discovery resumes.
 4. Preserve the pre-crash launch ID and sequence, the gate receipt, the
    post-boot rollback JSONL, and a visual record of the waiting screen.
    Save the single gate JSON object from the boot log and the single attended
