@@ -177,6 +177,7 @@ if (process.argv[2] === '--fixture-only') {
         };
         let switchManagerDuringLookup = false;
         let changeMountDuringHash = false;
+        let dropListenerDuringHash = false;
         const fs = {
             realpathSync: path => path, statSync: path => get(status, path),
             lstatSync: path => get(status, path), readdirSync: path => get(directories, path).slice(),
@@ -190,6 +191,9 @@ if (process.argv[2] === '--fixture-only') {
                 return get(links, path);
             },
             readFileSync(path, encoding) {
+                if (dropListenerDuringHash && path === library) {
+                    bytes.set('/proc/net/tcp', '');
+                }
                 if (changeMountDuringHash && path === library) {
                     bytes.set('/proc/self/mountinfo', readonly.replace(' ro,', ' rw,'));
                 }
@@ -238,6 +242,16 @@ if (process.argv[2] === '--fixture-only') {
         changeMountDuringHash = false;
         bytes.set('/proc/self/mountinfo', readonly);
         assert.doesNotThrow(finalCheck);
+        const originalListener = bytes.get('/proc/net/tcp');
+        dropListenerDuringHash = true;
+        assert.throws(finalCheck, /not fenced/);
+        dropListenerDuringHash = false;
+        bytes.set('/proc/net/tcp', originalListener.replace('401', '402'));
+        links.set('/proc/42/fd/4', 'socket:[402]');
+        assert.throws(finalCheck, /not fenced/);
+        assert.doesNotThrow(() => hold(config));
+        bytes.set('/proc/net/tcp', originalListener);
+        links.set('/proc/42/fd/4', 'socket:[401]');
         const emulator = '/fixture/qemu-arm';
         const guestMapping = '\n2000-3000 r-xp 00000000 08:01 18 ' + manager;
         const emulated = { ...config, registryFenceFixtureEmulator: { path: emulator, sha256: digest('emulator') } };
@@ -411,8 +425,13 @@ if (process.argv[2] === '--fixture-only') {
             restore: () => assert.fail('trial must confirm in the fixture'),
         }, 1000);
         const stockRecord = { name: 'openjibo-startup', path: confirmed.directory, version: '0.3.1', running: false };
+        const developerSkillRoot = join(root, 'developer');
+        mkdirSync(developerSkillRoot);
+        const alias = registration.location(developerSkillRoot);
+        symlinkSync(confirmed.directory, alias);
         const cases = [
             { records: [{ ...stockRecord, path: stockRecord.path + '/' }], launch: true },
+            { records: [{ ...stockRecord, path: alias }], launch: true, developerSkillRoot },
             { records: [stockRecord], rejected: true },
             { records: [stockRecord], dropped: true },
             { records: [{ ...stockRecord, path: join(root, 'other') }] },
@@ -450,7 +469,7 @@ if (process.argv[2] === '--fixture-only') {
                 });
                 waitingHook.registerWaitingWindow(() => window, url);
                 const starting = waitingRecovery.start({ socketDirectory: root, timeoutMs: 1000,
-                    ota: options, skillsServicePort: server.address().port });
+                    ota: options, skillsServicePort: server.address().port, developerSkillRoot: scenario.developerSkillRoot });
                 await new Promise(setImmediate);
                 assert.deepEqual(calls, []);
                 waitingHook.showInitialWaitingWindow(window);
@@ -764,9 +783,11 @@ if (process.argv[2] === '--fixture-only') {
         await once(server, 'listening');
         t.after(() => new Promise(resolve => server.close(resolve)));
         const port = server.address().port;
-        assert.throws(() => waitingRecovery.open({ ...config, systemManagerPort: undefined }), /both service ports/);
+        const confirmedOnly = { ...config, systemManagerPort: undefined };
+        await assert.rejects(waitingRecovery.open(confirmedOnly).run(packets[1]), /registration is unavailable/);
+        assert.throws(() => waitingRecovery.beforeNativeStart(confirmedOnly), /maintenance requires registration/);
         assert.throws(() => waitingRecovery.beforeNativeStart({ ...config, skillsServicePort: undefined }),
-            /both service ports/);
+            /valid service ports/);
         const recovering = waitingRecovery.start({ ...config, skillsServicePort: 1, systemManagerPort: port });
         await new Promise(setImmediate);
         const url = 'file:///fixture/waiting/index.html';
