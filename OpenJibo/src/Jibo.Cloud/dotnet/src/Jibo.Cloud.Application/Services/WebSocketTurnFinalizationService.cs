@@ -1236,6 +1236,7 @@ public sealed class WebSocketTurnFinalizationService(
         session.TurnState.IncompletePegasusDeferralCount = 0;
         session.TurnState.DeferredPegasusClauseTranscript = null;
         session.TurnState.DeferredPegasusBackgroundTranscript = null;
+        session.TurnState.DeferredNascarRiddleProbe = null;
         session.TurnState.BufferedAudioFrames.Clear();
         session.TurnState.FinalizeAttemptCount = 0;
         session.TurnState.AutoFinalizeBlockedUntilUtc = null;
@@ -1272,6 +1273,7 @@ public sealed class WebSocketTurnFinalizationService(
         turnState.IncompletePegasusDeferralCount = 0;
         turnState.DeferredPegasusClauseTranscript = null;
         turnState.DeferredPegasusBackgroundTranscript = null;
+        turnState.DeferredNascarRiddleProbe = null;
         turnState.ListenSosTimeout = null;
         turnState.ListenMaxSpeechTimeout = null;
         turnState.BufferedAudioChunkCount = 0;
@@ -3651,6 +3653,7 @@ public sealed class WebSocketTurnFinalizationService(
              PegasusQuipRoutes.FindUnfinishedClause(NormalizeLaunchCommand(previous), previous) is
                  { HasSecondCommandWords: false } dangling && dangling.Request == clause.Request))
         {
+            turnState.DeferredNascarRiddleProbe = null;
             reason = "pegasus_clause_incomplete";
             return true;
         }
@@ -3662,13 +3665,22 @@ public sealed class WebSocketTurnFinalizationService(
         // STT can finish after the capture deadline even though the rest of the
         // command arrived before it. Retry the newer buffer without extending capture.
         if (bufferedAudioGrew && turnState.IncompletePegasusDeferralCount < 3 &&
-            IsHotphraseOggProbeCandidate(turnState) &&
-            (unfinishedClause is not null || awaitingBeatboxRecovery ||
-             PegasusQuipRoutes.FindCompoundRequest(continuedBackgroundRequest ?? normalized, sourceTranscript) is { Length: 2 } &&
-             !HasOnlyComfortNoiseSinceProbe(turn, turnState)))
+            IsHotphraseOggProbeCandidate(turnState))
         {
-            reason = "pegasus_request_incomplete";
-            return true;
+            if (unfinishedClause is not null || awaitingBeatboxRecovery)
+            {
+                turnState.DeferredNascarRiddleProbe = null;
+                reason = "pegasus_request_incomplete";
+                return true;
+            }
+
+            var compound = PegasusQuipRoutes.FindCompoundRequest(continuedBackgroundRequest ?? normalized, sourceTranscript);
+            if (compound is { Length: 2 } && !HasOnlyComfortNoiseSinceProbe(turn, turnState) &&
+                !HasConfirmedPausedNascarRiddle(turn, turnState, normalized, compound))
+            {
+                reason = "pegasus_request_incomplete";
+                return true;
+            }
         }
 
         if (turnState.IncompletePegasusDeferralCount < 2 && turnAge < hardAge &&
@@ -3704,6 +3716,35 @@ public sealed class WebSocketTurnFinalizationService(
 
         reason = "clock_command_incomplete";
         return true;
+    }
+
+    private static bool HasConfirmedPausedNascarRiddle(
+        TurnContext turn, WebSocketTurnState state, string transcript, PegasusQuipRoutes.CompoundClause[] compound)
+    {
+        if (compound is not [{ Intent: "robot_plans_for_nascar" }, { Intent: "robot_tell_riddle" }] ||
+            state.DeferredPegasusClauseTranscript is not { } partial ||
+            !PegasusQuipRoutes.MatchesClippedClauseContinuation(NormalizeLaunchCommand(partial), transcript) ||
+            !turn.Attributes.TryGetValue("bufferedAudioFrames", out var frames) || frames is not byte[][] probedFrames ||
+            HasReceivedOggEndOfStream(state))
+        {
+            state.DeferredNascarRiddleProbe = null;
+            return false;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var audioPages = BufferedAudioPageClassifier.CountAudioBearingPages(probedFrames);
+        var previous = state.DeferredNascarRiddleProbe;
+        if (previous is null || previous.Value.Transcript != transcript)
+        {
+            state.DeferredNascarRiddleProbe = (transcript, audioPages, now);
+            return false;
+        }
+
+        // Require the complete pair again after more audio and a continuation window.
+        // A large unprobed backlog or an explicit end page still takes the normal retry.
+        return now - previous.Value.ObservedUtc >= PegasusClauseWait &&
+               audioPages - previous.Value.AudioPages >= 2 &&
+               state.BufferedAudioFrames.Count - probedFrames.Length is >= 1 and <= 2;
     }
 
     private static bool HasOnlyComfortNoiseSinceProbe(TurnContext turn, WebSocketTurnState turnState)

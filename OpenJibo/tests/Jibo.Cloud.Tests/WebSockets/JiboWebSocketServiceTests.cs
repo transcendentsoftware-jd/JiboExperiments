@@ -9640,6 +9640,84 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Theory]
+    [InlineData(false, 2, true, 3)]
+    [InlineData(true, 2, true, 3)]
+    [InlineData(false, 3, true, 4)]
+    [InlineData(false, 2, false, 4)]
+    public async Task BufferedHotphraseOggAudio_PausedNascarConfirmsRiddleBeforeSkippingRepeatProbe(
+        bool extraCommandInConfirmation, int appendedPages, bool confirmationWindowElapsed, int expectedProbes)
+    {
+        const string partial = "what are your plans for nascar and tell me";
+        const string full = partial + " a riddle";
+        const string withExtraCommand = full + " and tell me your cloud version";
+        var stt = new QueuedBufferedAudioSttStrategy(partial, full,
+            extraCommandInConfirmation ? withExtraCommand : full, withExtraCommand);
+        var store = new InMemoryCloudStateStore();
+        var service = CreateService(store, sttStrategies: [stt]);
+        const string token = "hub-paused-nascar-confirmation";
+        WebSocketMessageEnvelope Envelope(string? text = null, byte[]? binary = null) => new()
+        {
+            HostName = "neo-hub.jibo.com",
+            Path = "/listen",
+            Kind = "neo-hub-listen",
+            Token = token,
+            Text = text,
+            Binary = binary
+        };
+
+        await service.HandleMessageAsync(Envelope(
+            """{"type":"LISTEN","transID":"nascar-confirmation","data":{"hotphrase":true,"rules":["launch"]}}"""));
+        await service.HandleMessageAsync(Envelope(
+            """{"type":"CONTEXT","transID":"nascar-confirmation","data":{}}"""));
+        foreach (var frame in new[]
+                 {
+                     BuildOggFrame(0x02, "OpusHead"), BuildOggFrame(0x00, "OpusTags"),
+                     BuildOggFrame(0x00), BuildOggFrame(0x00), BuildOggFrame(0x00),
+                     BuildOggFrame(0x00)
+                 })
+            Assert.Empty(await service.HandleMessageAsync(Envelope(binary: frame)));
+
+        var session = Assert.IsType<CloudSession>(store.FindSessionByToken(token));
+        session.TurnState.FirstAudioReceivedUtc = DateTimeOffset.UtcNow.AddMilliseconds(-3100);
+        var probes = 0;
+        stt.BeforeTranscriptAsync = async probe =>
+        {
+            probes = probe;
+            var pages = probe switch { 3 => appendedPages, 4 => 0, _ => 2 };
+            for (var i = 0; i < pages; i++)
+                Assert.Empty(await service.HandleMessageAsync(Envelope(binary: BuildOggFrame(0x00))));
+        };
+
+        Assert.Empty(await service.HandleIdleAsync(session, Envelope()));
+        Assert.Equal(partial, session.TurnState.DeferredPegasusClauseTranscript);
+        Assert.Null(session.LastIntent);
+        session.TurnState.AutoFinalizeBlockedUntilUtc = DateTimeOffset.UtcNow.AddMilliseconds(-1);
+        session.TurnState.LastAutoFinalizeAttemptUtc = DateTimeOffset.UtcNow.AddMilliseconds(-350);
+        Assert.Empty(await service.HandleIdleAsync(session, Envelope()));
+        Assert.Null(session.LastIntent);
+        Assert.True(session.TurnState.DeferredNascarRiddleProbe.HasValue);
+        var confirmation = session.TurnState.DeferredNascarRiddleProbe.Value;
+        if (confirmationWindowElapsed)
+            session.TurnState.DeferredNascarRiddleProbe =
+                (confirmation.Transcript, confirmation.AudioPages, DateTimeOffset.UtcNow.AddSeconds(-1));
+
+        session.TurnState.LastAutoFinalizeAttemptUtc = DateTimeOffset.UtcNow.AddMilliseconds(-350);
+        var replies = await service.HandleIdleAsync(session, Envelope());
+        if (expectedProbes == 4)
+        {
+            Assert.Empty(replies);
+            session.TurnState.LastAutoFinalizeAttemptUtc = DateTimeOffset.UtcNow.AddMilliseconds(-350);
+            replies = await service.HandleIdleAsync(session, Envelope());
+        }
+
+        Assert.Equal(expectedProbes, probes);
+        var skill = Assert.Single(replies, reply => ReadReplyType(reply) == "SKILL_ACTION");
+        Assert.Contains("Compoundrobotplansfornascar", skill.Text);
+        Assert.Contains("Compoundrobottellriddle", skill.Text);
+        Assert.Equal(extraCommandInConfirmation || expectedProbes == 4 ? withExtraCommand : full, session.LastTranscript);
+    }
+
+    [Theory]
     [InlineData("what are your plans for nascar and tell me",
         "what are your plans for nascar and tell me a riddle")]
     [InlineData("tell me the weather today then tell me the weather tomorrow",
