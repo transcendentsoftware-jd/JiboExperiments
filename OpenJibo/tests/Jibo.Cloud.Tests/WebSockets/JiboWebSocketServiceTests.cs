@@ -9640,20 +9640,32 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Theory]
+    [InlineData("what are you doing for nascar and tell me a riddle and tell me")]
+    [InlineData("what are you doing for nascar and tell me a riddle and what’s your glitter")]
+    [InlineData("play ping pong and tell me a riddle my mortal kombat")]
+    public void CompoundRecovery_DoesNotDiscardExplicitFollowUpsOrExpandToOtherPairs(string transcript)
+    {
+        Assert.NotEqual(2, PegasusQuipRoutes.FindCompoundRequest(transcript, transcript)?.Length);
+    }
+    [Theory]
     [InlineData("what are your plans for nascar and tell me", false, 2, true, 3)]
     [InlineData("what are your plans for nascar and tell me", true, 2, true, 3)]
     [InlineData("what are your plans for nascar and tell me", false, 3, true, 4)]
     [InlineData("what are your plans for nascar and tell me", false, 2, false, 4)]
     [InlineData("what's your plans for nascar and tell me a", false, 2, true, 3)]
     [InlineData("what's your plans for nascar and tell me a", true, 2, true, 3)]
+    [InlineData("what are you doing for nascar and tell me a", false, 2, true, 3,
+        " what's your glitter", " my mortal kombat")]
+    [InlineData("what are you doing for nascar and tell me a", true, 2, true, 3,
+        " my mortal kombat")]
     public async Task BufferedHotphraseOggAudio_PausedNascarConfirmsRiddleBeforeSkippingRepeatProbe(
         string partial, bool extraCommandInConfirmation, int appendedPages, bool confirmationWindowElapsed,
-        int expectedProbes)
+        int expectedProbes, string firstCompleteSuffix = "", string confirmationSuffix = "")
     {
         var full = partial.EndsWith(" a", StringComparison.Ordinal) ? partial + " riddle" : partial + " a riddle";
         var withExtraCommand = full + " and tell me your cloud version";
-        var stt = new QueuedBufferedAudioSttStrategy(partial, full,
-            extraCommandInConfirmation ? withExtraCommand : full, withExtraCommand);
+        var confirmed = extraCommandInConfirmation ? withExtraCommand : full + confirmationSuffix;
+        var stt = new QueuedBufferedAudioSttStrategy(partial, full + firstCompleteSuffix, confirmed, withExtraCommand);
         var store = new InMemoryCloudStateStore();
         var service = CreateService(store, sttStrategies: [stt]);
         const string token = "hub-paused-nascar-confirmation";
@@ -9716,7 +9728,9 @@ public sealed class JiboWebSocketServiceTests
         var skill = Assert.Single(replies, reply => ReadReplyType(reply) == "SKILL_ACTION");
         Assert.Contains("Compoundrobotplansfornascar", skill.Text);
         Assert.Contains("Compoundrobottellriddle", skill.Text);
-        Assert.Equal(extraCommandInConfirmation || expectedProbes == 4 ? withExtraCommand : full, session.LastTranscript);
+        if (extraCommandInConfirmation || expectedProbes == 4)
+            Assert.Contains("Compoundcloudversion", skill.Text);
+        Assert.Equal(expectedProbes == 4 ? withExtraCommand : confirmed, session.LastTranscript);
     }
 
     [Theory]

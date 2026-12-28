@@ -15970,11 +15970,15 @@ public static class PegasusQuipRoutes
         }
     }
 
-    internal static CompoundClause[]? FindCompoundRequest(string phrase, string sourceTranscript, bool hasPendingPizzaFact = false)
-    {
-        if (sourceTranscript.IndexOfAny(['"', '“', '”']) >= 0) return null;
+    internal static CompoundClause[]? FindCompoundRequest(string phrase, string sourceTranscript, bool hasPendingPizzaFact = false) =>
+        FindCompoundRequest(phrase, sourceTranscript, out _, hasPendingPizzaFact);
 
+    internal static CompoundClause[]? FindCompoundRequest(
+        string phrase, string sourceTranscript, out string matchedPhrase, bool hasPendingPizzaFact = false)
+    {
         phrase = NormalizeSpokenPhrase(phrase);
+        matchedPhrase = phrase;
+        if (sourceTranscript.IndexOfAny(['"', '“', '”']) >= 0) return null;
         if (SpokenIntents.Contains(phrase)) return null;
         if (FindExactCompoundRequest(phrase, hasPendingPizzaFact) is { } exact) return exact;
 
@@ -15982,13 +15986,40 @@ public static class PegasusQuipRoutes
         for (var trailingWords = 1; trailingWords <= MaxTrailingSpeechWords && boundary > 0; trailingWords++)
         {
             var tail = phrase[(boundary + 1)..];
-            if ((IsTrailingConversation(tail) || IsTrailingRecognitionNoise(tail)) &&
-                FindExactCompoundRequest(phrase[..boundary], hasPendingPizzaFact) is { } recovered)
+            var knownNoise = IsTrailingConversation(tail) || IsTrailingRecognitionNoise(tail);
+            var prefix = phrase[..boundary];
+            var possibleNascarNoise = !knownNoise && trailingWords <= 3 &&
+                                      prefix.Contains(" nascar", StringComparison.Ordinal) && IsNascarRiddleTailNoise(tail);
+            if ((knownNoise || possibleNascarNoise) &&
+                FindExactCompoundRequest(prefix, hasPendingPizzaFact) is { } recovered &&
+                (knownNoise || IsNascarRiddlePair(recovered)))
+            {
+                matchedPhrase = prefix;
                 return recovered;
+            }
             boundary = phrase.LastIndexOf(' ', boundary - 1);
         }
 
         return null;
+    }
+
+    internal static bool IsNascarRiddlePair(CompoundClause[] clauses) =>
+        clauses is [{ Intent: "robot_plans_for_nascar" }, { Intent: "robot_tell_riddle" }];
+
+    private static bool IsNascarRiddleTailNoise(string tail)
+    {
+        // This recognition error appeared after the full riddle request on Royal.
+        if (tail == "what's your glitter") return true;
+
+        // Preserve explicit conjunctions and short standalone or unfinished commands.
+        var firstWordEnd = tail.IndexOf(' ');
+        var firstWord = firstWordEnd < 0 ? tail : tail[..firstWordEnd];
+        return firstWord is not ("and" or "then" or "in" or "but" or "or" or
+                   "what" or "what's" or "who" or "who's" or "where" or "when" or "why" or "how" or
+                   "do" or "does" or "did" or "can" or "could" or "would" or "will" or "is" or "are" or
+                   "tell" or "show" or "give" or "play" or "stop" or "set" or "open" or "start" or "turn" or "switch") &&
+               !SpokenIntents.Contains(tail) && !IncompleteRequests.Contains(tail) &&
+               ResolveDynamicClause(tail) is null;
     }
 
     internal static CompoundClause[]? FindCompoundRequestAfterLeadingChatter(

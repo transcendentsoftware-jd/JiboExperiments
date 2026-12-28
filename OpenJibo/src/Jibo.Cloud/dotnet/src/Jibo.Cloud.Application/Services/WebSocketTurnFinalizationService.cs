@@ -3674,9 +3674,10 @@ public sealed class WebSocketTurnFinalizationService(
                 return true;
             }
 
-            var compound = PegasusQuipRoutes.FindCompoundRequest(continuedBackgroundRequest ?? normalized, sourceTranscript);
+            var compound = PegasusQuipRoutes.FindCompoundRequest(
+                continuedBackgroundRequest ?? normalized, sourceTranscript, out var matchedPhrase);
             if (compound is { Length: 2 } && !HasOnlyComfortNoiseSinceProbe(turn, turnState) &&
-                !HasConfirmedPausedNascarRiddle(turn, turnState, normalized, compound))
+                !HasConfirmedPausedNascarRiddle(turn, turnState, matchedPhrase, compound))
             {
                 reason = "pegasus_request_incomplete";
                 return true;
@@ -3721,7 +3722,7 @@ public sealed class WebSocketTurnFinalizationService(
     private static bool HasConfirmedPausedNascarRiddle(
         TurnContext turn, WebSocketTurnState state, string transcript, PegasusQuipRoutes.CompoundClause[] compound)
     {
-        if (compound is not [{ Intent: "robot_plans_for_nascar" }, { Intent: "robot_tell_riddle" }] ||
+        if (!PegasusQuipRoutes.IsNascarRiddlePair(compound) ||
             state.DeferredPegasusClauseTranscript is not { } partial ||
             !PegasusQuipRoutes.MatchesClippedClauseContinuation(NormalizeLaunchCommand(partial), transcript) ||
             !turn.Attributes.TryGetValue("bufferedAudioFrames", out var frames) || frames is not byte[][] probedFrames ||
