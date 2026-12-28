@@ -46,8 +46,13 @@ The supervisor verifies the kernel mount, both discovery roots, and the
 configuration and identity of the native process serving the skill list.
 It also verifies that the supervisor and native process lack mount privileges
 and cannot gain them on exec.
-It repeats the fence check before committing rollback. Missing or changed
-fence evidence leaves the journal pending.
+It rehashes the native files when it acquires the fence and just before
+committing rollback. Missing, changed, or expired evidence leaves the journal
+pending. In a detached binfmt fixture only, set
+`registryFenceFixtureEmulator` to an object with the absolute emulator
+`path` and its approved `sha256`. The fence hashes the running emulator
+and requires the approved manager executable to be mapped as its guest.
+Leave this setting absent for native execution on hardware.
 
 ## Qualify the boot entry
 

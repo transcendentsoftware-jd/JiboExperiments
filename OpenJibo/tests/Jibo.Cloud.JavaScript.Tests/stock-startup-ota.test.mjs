@@ -209,6 +209,8 @@ if (process.argv[2] === '--fixture-only') {
         assert.doesNotThrow(finalCheck);
         for (const [map, key, replacement] of [
             [status, '/proc/42/exe', { ...managerInfo, dev: 2050 }],
+            [bytes, manager, 'MANAGER'],
+            [bytes, library, 'LIBRARY'],
             [bytes, '/proc/42/maps', libraryMapping.replace('08:01', '08:02')],
             [links, '/proc/42/fd/4', 'socket:[402]'],
             [links, '/proc/42/ns/mnt', 'mnt:[3]'],
@@ -225,6 +227,25 @@ if (process.argv[2] === '--fixture-only') {
             map.set(key, original);
         }
         assert.doesNotThrow(finalCheck);
+        const emulator = '/fixture/qemu-arm';
+        const guestMapping = '\n2000-3000 r-xp 00000000 08:01 18 ' + manager;
+        const emulated = { ...config, registryFenceFixtureEmulator: { path: emulator, sha256: digest('emulator') } };
+        bytes.set('/proc/42/cmdline', [emulator, manager, manager, '-c', filename, '--daemon', ''].join('\0'));
+        bytes.set('/proc/42/exe', 'emulator');
+        links.set('/proc/42/exe', emulator);
+        status.set('/proc/42/exe', file(20, 'emulator'));
+        assert.throws(() => hold(config), /not fenced/);
+        assert.throws(() => hold(emulated), /not fenced/);
+        bytes.set('/proc/42/maps', libraryMapping + guestMapping);
+        const recheckEmulated = hold(emulated);
+        assert.doesNotThrow(recheckEmulated);
+        bytes.set('/proc/42/exe', 'EMULATOR');
+        assert.throws(() => hold(emulated), /not fenced/);
+        assert.throws(recheckEmulated, /not fenced/);
+        bytes.set('/proc/42/cmdline', [manager, '-c', filename, '--daemon', ''].join('\0'));
+        links.set('/proc/42/exe', manager);
+        status.set('/proc/42/exe', managerInfo);
+        bytes.set('/proc/42/maps', libraryMapping);
         switchManagerDuringLookup = true;
         assert.throws(() => hold(config), /not fenced/);
     });
@@ -549,6 +570,7 @@ if (process.argv[2] === '--fixture-only') {
         let hideDuringList = false;
         let loseFenceDuringList = false;
         let loseFenceBeforeCommit = false;
+        let expireBeforeCommit = false;
         let hideBeforeCommit = false;
         let fenceHeld = true;
         const url = 'file:///fixture/stock-waiting/index.html';
@@ -598,6 +620,9 @@ if (process.argv[2] === '--fixture-only') {
                     visible = false;
                     window.emit('hide');
                 }
+                if (expireBeforeCommit && checks > 1) {
+                    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 550);
+                }
             };
         });
         // The original can disappear while SSM still holds its old running record.
@@ -634,12 +659,15 @@ if (process.argv[2] === '--fixture-only') {
         assert.equal((await controller.recover()).state, 'rollback-pending');
         hideBeforeCommit = false;
         visible = true;
+        expireBeforeCommit = true;
+        assert.equal((await controller.recover()).state, 'rollback-pending');
+        expireBeforeCommit = false;
         const outcome = await controller.recover();
         assert.equal(outcome.state, 'baseline-restored');
         assert.equal(outcome.rollbackEvidence.rendererExitVerified, true);
         assert.equal(outcome.rollbackEvidence.rendererExitVerifiedBeforeCleanupTerminate, false);
         assert.equal(outcome.rollbackEvidence.waitingScreenRecheckedAfterExitProof, true);
-        assert.deepEqual(calls, Array(11).fill('GET /skill/list'));
+        assert.deepEqual(calls, Array(12).fill('GET /skill/list'));
         assert.throws(() => readFileSync(join(alias, 'package.json')), { code: 'ENOENT' });
         assert.throws(() => service.begin(packets[0], stockProcess.currentBootId()), /already used/);
     });
@@ -904,6 +932,15 @@ if (process.argv[2] === '--fixture-only') {
             const reports = rollback(...args);
             return { ...reports, waiting: { ...reports.waiting, isCurrent: () => false } };
         }, 500)).state, 'rollback-pending');
+        let ranFinalCheck = false;
+        assert.equal((await reopened.recover(nextBoot, (...args) => ({
+            ...rollback(...args),
+            verifyRegistration: () => () => {
+                ranFinalCheck = true;
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+            },
+        }), 250)).state, 'rollback-pending');
+        assert.equal(ranFinalCheck, true);
         assert.equal((await reopened.recover(nextBoot, rollback, 500)).state, 'baseline-restored');
         assert.throws(() => reopened.begin(packets[0], boot), /already used/);
     });
