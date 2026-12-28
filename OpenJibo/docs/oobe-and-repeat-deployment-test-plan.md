@@ -54,7 +54,10 @@ layouts/features stop that profile's admission; do not guess GPT labels or mount
 | REPEAT-01 | A same-target deployment repeat | Identity/ownership and calibration preserved, no unintended key rotation or duplicate enrollment; already-matching configuration treated explicitly |
 | OTA-01 | A separate attended Startup OTA trial | Match the SSM profile and signed offer to A's recorded baseline. Require both display observations within one launch before confirming. |
 | OTA-02 | A separate attended OTA recovery trial | Verify the old renderer exited, the original waiting screen returned, and the pinned baseline is selected. Record low-storage recovery and a newer-offer retry as separate results. |
-| OTA-03 | Detached firmware 1.9.2, SSM 14.2.9 | A fresh signed trial through the rollback supervisor restores the waiting screen after a controlled Startup crash and produces a receipt bound to that launch |
+| OTA-02A | Detached study firmware, SSM 3.8.3 | Verify the cold-boot maintenance gate refuses a same-boot start, retires only the exact trial alias before native admission, and restores the stock waiting screen while preserving the spent sequence |
+| OTA-03A | Detached firmware 1.9.2, stock ARM Node 6.9.2 and SSM 14.2.9 | Run the shared guard probe and owner-channel preflight. Record the stock boot-entry hash, every known service start path, and which process owns launch admission |
+| OTA-03B | Detached firmware 1.9.2, profile-matched cold-boot candidate | Verify same-boot refusal, exact-alias retirement before native admission, the native registry, stock waiting screen, retired sequence, and hook teardown |
+| OTA-03 | Detached firmware 1.9.2, SSM 14.2.9, instance-bound same-boot recovery | After launch-specific termination and serialized registry cleanup are available, verify the waiting screen after a controlled crash and capture a fresh receipt for the same launch and boot |
 | REGRESSION-01 | Existing robot | Current voice/socket/game behavior compared with its original baseline; track Word of the Day final blue-ring/no-input sound separately |
 | OOBE-04 | B independent first deployment | Repeat the admitted first-deployment procedure from B's own baseline; verify the result without importing A's identity/recovery material |
 | MULTI-01 | A/B/existing across selected instances | Issued-token client isolation, concurrent sockets, ownership boundaries and credential separation; tokenless one-client mode cannot qualify this case |
@@ -281,17 +284,43 @@ with the test server's loopback port. Verify that the transcript came from
 local Whisper and record the FFmpeg profile. Keep the test server isolated
 from both robots. Hosted ARM64 runner results are a separate record.
 
-### OTA-03 · Firmware 1.9.2 signed crash recovery
+### OTA-02A - Study firmware cold-boot rollback
 
-This case is open. Follow the [signed crash-trial checklist](https://github.com/transcendentsoftware-jd/JiboExperiments/pull/356)
-on the detached SSM 14.2.9 image with a fresh lab-only signed offer. Verify the
-installer and the SSM-to-skill-user permission boundary first. Record the
-confirmed launch and boot before forcing the candidate renderer to exit. Let
-the rollback supervisor restore the stock waiting screen in that same boot.
-Verify the fresh receipt against the pre-crash identifiers, keep desktop
-evidence of the screen returning after the crash, and confirm cleanup restored
-the original SSM files and registration. Manual screen recovery leaves the case
-open.
+The candidate in [Startup rollback PR #409](https://github.com/transcendentsoftware-jd/JiboExperiments/pull/409)
+passed the detached SSM 3.8.3 rehearsal. The reviewed S78 gate rejected
+same-boot maintenance before native admission. With a synthetic previous
+boot, it retired the owned alias before System Manager started. The native
+registry had no Startup entry, and stock SSM verified the current waiting
+screen. The used sequence stayed retired. The study Jibo's installed boot
+entry and independent recovery path still require attended qualification.
+
+Keep the gate receipt, native registry snapshot and stock waiting-screen
+receipt with the same private attempt record. Record whether recovery used
+a pinned renderer exit or a new boot after an unpinned launch. Also verify
+restoration of the stock entry and removal of the hooks.
+
+### OTA-03A, OTA-03B and OTA-03 - Firmware 1.9.2
+
+Start OTA-03A in a disposable 1.9.2 lab using the
+[pinned handoff](https://github.com/transcendentsoftware-jd/JiboExperiments/blob/77c9833e1cfd2eba31abcd7c9c18bbd2704f3aa9/OpenJibo/docs/startup-1.9.2-maintenance-handoff.md).
+Record the probed ARM runtime and retain the owner preflight result,
+boot-entry hash and known native start paths. Keep the stock files, raw log
+and owner identifiers private.
+
+Keep OTA-03B open until a reviewed 1.9.2 startup entry covers ordinary boot
+and service restart. On that candidate, verify that same-boot refusal
+preserves the trial alias and a cold start retires only that alias before
+the native service starts. Verify the waiting screen and registry under the
+1.9.2 owner split. Restore and verify the stock boot entry before removing
+the hook directory.
+
+Keep OTA-03 on hold until the supervisor can target the exact launch and
+exclude a new launch during registration cleanup. Then use a fresh
+lab-only signed offer, record the confirmed launch and boot before
+triggering the crash, and verify the same-boot receipt and the display
+return. Retain the [earlier signed crash-trial checklist](https://github.com/transcendentsoftware-jd/JiboExperiments/pull/356)
+with the historical results. Cold-boot recovery can close OTA-03B once it
+passes on 1.9.2. OTA-03 requires its own same-boot receipt.
 
 ### OTA-01 and OTA-02 · Startup confirmation and rollback
 
@@ -308,9 +337,10 @@ Retain the exact source revision and record the following results separately.
 - Stock Electron reports `stock-armv7-electron`, a separate pinned renderer,
   `initDone`, and both waiting-window transitions.
 - Detached native System Manager verifies discovery and launch of the exact
-  staged path, then removes that registration on rollback. Retain the
-  independent renderer-exit and registry receipts alongside the display
-  receipt. A launch or terminate acknowledgment is only transport evidence.
+  staged path. In the cold-boot trial, the pre-start gate retires that alias
+  before native admission. Retain the renderer or previous-boot proof and
+  registry results alongside the display receipt. Record same-boot traces
+  separately with their original revision and scope.
 - The signed ARMv7 round trip verifies confirmation and rollback of the same
   offer through native System Manager with fixture renderer events. Record
   signature refusal, process exit, registry and baseline hash restoration,
