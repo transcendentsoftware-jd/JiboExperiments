@@ -79,9 +79,13 @@ Leave this setting absent for native execution on hardware.
    native start command. The daemon does not inherit the lock descriptor.
    Bypassing the gated boot entry invalidates the maintenance guarantee.
 
-2. Use the existing attended supervisor to request rollback on the exact
-   trial. Preserve the launch ID and confirm the journal is pending. As the
-   trusted study owner, arm the maintenance request for that launch using
+2. Preserve the exact launch ID while the attended trial is active. If you
+   need launch proof, capture it from a second terminal under the same
+   attended owner during the observation hold. Wait for the attended
+   `run` command to finish its automatic rollback attempt and release
+   the writer lock. Continue only if it reports `rollback-pending`.
+   If it already restored the baseline, save the result and skip cold
+   maintenance. As the trusted study owner, arm the pending launch using
    `armMaintenance(currentBootId, launchId)`, or the prepared device helper's
    `arm-maintenance` action in the detached environment. The matching
    `cancel-maintenance` action removes a pending request and leaves

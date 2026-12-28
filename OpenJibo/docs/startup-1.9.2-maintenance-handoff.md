@@ -93,18 +93,24 @@ recovery path in a disposable detached lab before running a signed trial.
    spawning a second manager. With an entry held by interrupted alias
    retirement, verify that cancellation and ordinary admission both refuse and
    preserve the held entry and maintenance record until reconciliation.
-4. While the signed candidate is confirmed on its original boot, save the
-   attended launch proof before requesting rollback or rebooting. Use a
-   fresh private receipt directory and the same attended owner terminal.
+4. While the candidate is confirmed on its original boot, save the launch
+   proof from a second terminal under the same attended owner. Capture it
+   during the observation hold while the first terminal is still running
+   the trial. Use a private receipt directory and a new path for every
+   attempt. Keep the first valid proof.
 
    ```sh
    (umask 077
+    set -o noclobber
     ELECTRON_RUN_AS_NODE=1 "$electron" "$attended_module" "$control_directory" launch-proof \
       > "$pre_crash_receipt")
    ```
 
-   Request rollback and arm maintenance for the exact recorded launch. Verify
-   the gate refuses maintenance admission on the original or arming boot and
+   Wait for the trial command in the first terminal to finish its automatic
+   rollback attempt and release the writer lock. If the result is
+   `rollback-pending`, arm maintenance for the exact recorded launch.
+   If it reports `baseline-restored`, preserve the result and skip cold
+   maintenance. Verify the gate refuses maintenance admission on the original or arming boot and
    that the exact alias is retired before native discovery on the recovery
    boot. After the cold start, save the single gate JSON object from the boot log
    and the single attended `rollback` response in separate private files.
