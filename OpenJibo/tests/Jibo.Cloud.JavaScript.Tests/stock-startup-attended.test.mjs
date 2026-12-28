@@ -274,6 +274,40 @@ test('the local operator entry verifies the packet, serializes commands, and inv
     write(receipt, transcript.replace('"observationMs":8', '"observationMs":0'));
     assert.throws(() => verify(rollbackEvidence.launchId), error => error.status === 1 &&
         /Invalid observation window duration/.test(error.stderr));
+
+    const recoveryBootId = '5b1242ef-2a6e-4ba3-9a92-92fabe7e3151';
+    const gatePath = join(dir, 'gate.json');
+    const gate = { maintenanceApplied: true, aliasRemoved: true, bootId: recoveryBootId,
+        launchId: launchProof.launchId, sequenceFloor: metadata.sequence,
+        nativeConfig: '/private/discovery/system-manager.json' };
+    const evidence = { ...rollbackEvidence, recoveryBootId,
+        rendererExitVerifiedBeforeCleanupTerminate: false };
+    const verifyColdBoot = (bootId = recoveryBootId) => verifyWith(
+        '--pre-crash-receipt', preCrashReceipt,
+        '--cold-maintenance-gate', gatePath, '--recovery-boot-id', bootId);
+    write(gatePath, JSON.stringify(gate));
+    write(receipt, JSON.stringify({ result: { ...completed, rollbackEvidence: evidence } }));
+    assert.deepEqual(JSON.parse(verifyColdBoot()), {
+        coldBootReceiptsMatch: true, sequence: metadata.sequence,
+        waitingScreenRecheckedAfterExitProof: true, rendererExitVerified: true,
+    });
+    assert.throws(() => verifyColdBoot(launchProof.bootId), error => error.status === 1 &&
+        /Expected an independently recorded new boot ID/.test(error.stderr));
+    write(gatePath, JSON.stringify({ ...gate, aliasRemoved: false }));
+    assert.throws(verifyColdBoot, error => error.status === 1 && /Missing maintenance gate/.test(error.stderr));
+    write(gatePath, JSON.stringify({ ...gate, sequenceFloor: metadata.sequence + 1 }));
+    assert.throws(verifyColdBoot, error => error.status === 1 && /does not match the recorded trial/.test(error.stderr));
+    write(gatePath, JSON.stringify(gate));
+    const unpinned = { ...evidence, rendererExitVerified: false, previousBootEnded: true };
+    write(receipt, JSON.stringify({ result: { ...completed, rollbackEvidence: unpinned } }));
+    assert.equal(JSON.parse(verifyColdBoot()).rendererExitVerified, false);
+    write(receipt, JSON.stringify({ result: { ...completed,
+        rollbackEvidence: { ...unpinned, previousBootEnded: false } } }));
+    assert.throws(verifyColdBoot, error => error.status === 1 && /Missing cold-boot exit/.test(error.stderr));
+    write(receipt, JSON.stringify({ result: { ...completed,
+        rollbackEvidence: { ...evidence, waitingScreenRecheckedAfterExitProof: false } } }));
+    assert.throws(verifyColdBoot, error => error.status === 1 && /Missing cold-boot exit/.test(error.stderr));
+
     await assert.rejects(command('run'), error => /sequence floor/.test(error.stdout));
     await assert.rejects(command('launch-proof'), error => /No confirmed Startup launch/.test(error.stdout));
     change({ phase: 'rollback', floor: metadata.sequence, launch: { fixture: true } });

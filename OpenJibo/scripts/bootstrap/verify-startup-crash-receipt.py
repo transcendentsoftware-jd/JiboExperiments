@@ -72,6 +72,43 @@ def read_receipt(path, limit, description):
     return text
 
 
+def verify_cold_boot(gate, rollback, sequence, boot_id, launch_id, recovery_boot_id):
+    require(type(sequence) is int and sequence > 0, "Invalid signed sequence")
+    require(type(boot_id) is str and BOOT_ID.fullmatch(boot_id), "Invalid pre-crash boot ID")
+    require(type(launch_id) is str and LAUNCH_ID.fullmatch(launch_id), "Invalid pre-crash launch ID")
+    require(type(recovery_boot_id) is str and BOOT_ID.fullmatch(recovery_boot_id) and
+            recovery_boot_id != boot_id, "Expected an independently recorded new boot ID")
+    require(type(gate) is dict and gate.get("maintenanceApplied") is True and
+            gate.get("aliasRemoved") is True and isinstance(gate.get("nativeConfig"), str) and
+            gate["nativeConfig"].startswith("/"),
+            "Missing maintenance gate receipt for the retired Startup alias")
+    require(gate.get("bootId") == recovery_boot_id and gate.get("launchId") == launch_id and
+            type(gate.get("sequenceFloor")) is int and gate["sequenceFloor"] == sequence,
+            "Maintenance gate does not match the recorded trial")
+
+    require(type(rollback) is dict and set(rollback) == {"result"}, "Expected one rollback response")
+    result = rollback["result"]
+    require(type(result) is dict and result.get("state") == "baseline-restored",
+            "Rollback did not restore the baseline")
+    journal = result.get("journal")
+    require(type(journal) is dict and journal.get("phase") == "baseline" and
+            type(journal.get("sequenceFloor")) is int and journal["sequenceFloor"] == sequence,
+            "Baseline journal did not retain the trial sequence")
+    evidence = result.get("rollbackEvidence")
+    require(type(evidence) is dict and evidence.get("launchBootId") == boot_id and
+            evidence.get("recoveryBootId") == recovery_boot_id and evidence.get("launchId") == launch_id and
+            type(evidence.get("sequence")) is int and evidence["sequence"] == sequence,
+            "Rollback evidence does not match the recorded trial")
+    require(evidence.get("waitingScreenRecheckedAfterExitProof") is True and
+            evidence.get("rendererExitVerifiedBeforeCleanupTerminate") is False and
+            (evidence.get("rendererExitVerified") is True or
+             evidence.get("rendererExitVerified") is False and evidence.get("previousBootEnded") is True),
+            "Missing cold-boot exit and waiting-screen proof")
+    return {"coldBootReceiptsMatch": True, "sequence": sequence,
+            "waitingScreenRecheckedAfterExitProof": True,
+            "rendererExitVerified": evidence["rendererExitVerified"]}
+
+
 def read_pre_crash(path, sequence):
     record = json.loads(read_receipt(path, 1024, "Pre-crash receipt"), object_pairs_hook=unique_object)
     require(type(record) is dict and set(record) == {"result"}, "Expected a pre-crash launch-proof response")
@@ -90,7 +127,11 @@ def main():
     parser.add_argument("--pre-crash-receipt", type=Path)
     parser.add_argument("--boot-id")
     parser.add_argument("--launch-id")
+    parser.add_argument("--cold-maintenance-gate", type=Path, help="Single JSON gate receipt from the new boot")
+    parser.add_argument("--recovery-boot-id", help="New boot ID independently read from the detached system")
     args = parser.parse_args()
+    if (args.cold_maintenance_gate is None) != (args.recovery_boot_id is None):
+        parser.error("Supply both the cold maintenance gate receipt and the recovery boot ID.")
     if args.pre_crash_receipt:
         if args.boot_id is not None or args.launch_id is not None:
             parser.error("Supply the pre-crash receipt or both manual identifiers.")
@@ -102,7 +143,13 @@ def main():
         else:
             boot_id, launch_id = args.boot_id, args.launch_id
         text = read_receipt(args.receipt, 8192, "Attended receipt")
-        result = verify(text.splitlines(), args.sequence, boot_id, launch_id)
+        if args.cold_maintenance_gate:
+            gate = json.loads(read_receipt(args.cold_maintenance_gate, 4096, "Maintenance gate receipt"),
+                              object_pairs_hook=unique_object)
+            rollback = json.loads(text, object_pairs_hook=unique_object)
+            result = verify_cold_boot(gate, rollback, args.sequence, boot_id, launch_id, args.recovery_boot_id)
+        else:
+            result = verify(text.splitlines(), args.sequence, boot_id, launch_id)
     except (json.JSONDecodeError, UnicodeError, RecursionError):
         parser.exit(1, "Receipt refused. Invalid receipt JSON.\n")
     except OSError:

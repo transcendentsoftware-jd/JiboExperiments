@@ -63,6 +63,19 @@ pending rollback with the alias present is the expected negative control.
    verify that it survives.
 4. Preserve the pre-crash launch ID and sequence, the gate receipt, the
    post-boot rollback JSONL, and a visual record of the waiting screen.
+   Save the single gate JSON object from the boot log and the single attended
+   `rollback` response in separate private files. Record the new boot ID
+   independently from `/proc/sys/kernel/random/boot_id` in the detached guest.
+
+   ```sh
+   python3 -B OpenJibo/scripts/bootstrap/verify-startup-crash-receipt.py "$rollback_receipt" \
+     --sequence "$signed_sequence" --pre-crash-receipt "$pre_crash_receipt" \
+     --cold-maintenance-gate "$gate_receipt" --recovery-boot-id "$recovery_boot_id"
+   ```
+
+   A matching set reports `coldBootReceiptsMatch: true` and keeps the boot
+   IDs, launch ID, and configuration path local. Keep the visual observation,
+   used-sequence refusal, and unrelated-registration check with that result.
    Restore the original boot entry before removing its hook files. Share
    only a status summary. If a gate is missing, report it and keep the trial
    pending. The [historical same-boot verifier](startup-1.9.2-crash-receipt.md)

@@ -23,6 +23,7 @@ on:
       - 'OpenJibo/scripts/bootstrap/check-owner-channel-preflight.cjs'
       - 'OpenJibo/scripts/bootstrap/study-startup-device.js'
       - 'OpenJibo/scripts/bootstrap/qualify-stock-startup-ota.sh'
+      - 'OpenJibo/scripts/bootstrap/verify-startup-crash-receipt.py'
       - 'OpenJibo/tests/Jibo.Cloud.JavaScript.Tests/*startup*.mjs'
       - 'OpenJibo/tests/Jibo.Cloud.JavaScript.Tests/openjibo-ssm.fixture.mjs'
       - 'OpenJibo/tests/Jibo.Cloud.JavaScript.Tests/stock-startup-ota-runtime-probe.js'
