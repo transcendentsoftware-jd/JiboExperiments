@@ -134,10 +134,27 @@ Leave this setting absent for native execution on hardware.
    the pending journal. If the old process was never pinned, recovery
    requires a different boot and the same native registry and waiting-screen
    checks. Its receipt records `previousBootEnded: true` and
-   `rendererExitVerified: false`. Save the attended `rollback` response after boot. If
-   startup already verified recovery, the same process returns the cached
-   receipt for the current boot and sequence. Confirm the used sequence is
-   still rejected.
+   `rendererExitVerified: false`. On the recovery boot, read
+   `/proc/sys/kernel/random/boot_id` inside the guest and preserve that value,
+   the gate receipt, and one attended `rollback` response before restarting
+   the service or rebooting. If startup already verified recovery, the same
+   process returns the cached receipt for the current boot and sequence.
+
+   For the interrupted-before-pin case, run this from the repository root.
+   `launch_boot_id` and `launch_id` are the values saved from the pending
+   journal in step 2. `recovery_boot_id` is the independent value from this
+   boot. Keep the receipt files and IDs private.
+
+   ```sh
+   python3 -B OpenJibo/scripts/bootstrap/verify-startup-crash-receipt.py "$rollback_receipt" \
+     --sequence "$signed_sequence" --boot-id "$launch_boot_id" --launch-id "$launch_id" \
+     --cold-maintenance-gate "$gate_receipt" --recovery-boot-id "$recovery_boot_id"
+   ```
+
+   The `--pre-crash-receipt` option requires a confirmed `launch-proof`
+   response and verified renderer exit. The manual-ID command above verifies
+   interrupted-launch recovery from the new boot's evidence. Confirm the
+   used sequence is still rejected.
 
 5. Restore and verify the original stock S78 file before removing the Startup
    hook directory. The study cleanup command refuses to remove hooks while
