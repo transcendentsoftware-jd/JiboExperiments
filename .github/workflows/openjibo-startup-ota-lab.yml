@@ -22,6 +22,9 @@ on:
       - 'OpenJibo/tests/Jibo.Cloud.JavaScript.Tests/openjibo-ssm.fixture.mjs'
       - 'OpenJibo/tests/Jibo.Cloud.JavaScript.Tests/stock-startup-ota-runtime-probe.js'
       - 'OpenJibo/tests/Jibo.Cloud.JavaScript.Tests/stock-startup-electron-probe.js'
+      - 'OpenJibo/scripts/bootstrap/capture-study-startup-ota.py'
+      - 'OpenJibo/scripts/bootstrap/study-startup-ota-preflight.sh'
+      - 'OpenJibo/scripts/bootstrap/test_study_ota_preflight.py'
   pull_request:
     branches: [main]
     paths: *lab-paths
@@ -68,6 +71,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Startup lab source verification failed.' }
       - name: Check redistribution review binding and refusal cases
         run: python -I -B scripts/bootstrap/test_startup_ota_redistribution.py
+      - name: Check the read-only study preflight
+        if: runner.os == 'Linux'
+        run: python -I -B scripts/bootstrap/test_study_ota_preflight.py -v
       - name: Exercise signature verification, detached install, and recovery
         run: >-
           node --test

@@ -4,7 +4,6 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -14,7 +13,6 @@ HERE = Path(__file__).resolve().parent
 COLLECTOR = runpy.run_path(str(HERE / "capture-study-startup-ota.py"))
 
 
-@unittest.skipUnless(shutil.which("sh") and shutil.which("node"), "Requires sh and Node.js")
 class StudyPreflightTests(unittest.TestCase):
     def test_optional_native_inventory_keeps_receipt_strict_and_private(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -39,8 +37,8 @@ class StudyPreflightTests(unittest.TestCase):
 
             def collect(*arguments):
                 output = subprocess.check_output(
-                    ["sh", str(HERE / "study-startup-ota-preflight.sh"), *arguments,
-                     "--fixture", folder],
+                    ["sh", "-s", "--", *arguments, "--fixture", folder],
+                    input=(HERE / "study-startup-ota-preflight.sh").read_bytes().replace(b"\r\n", b"\n"),
                     timeout=10,
                 )
                 self.assertNotIn(b"private-fixture-value", output)
