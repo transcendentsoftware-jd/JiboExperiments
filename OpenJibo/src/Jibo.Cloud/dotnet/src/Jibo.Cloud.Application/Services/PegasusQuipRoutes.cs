@@ -2741,7 +2741,7 @@ public static class PegasusQuipRoutes
             ["what are your plans for baseball opening day", "do you have any plans for opening day of major league baseball"],
             "doesJiboHavePlansForEvent", "Event", "MLBOpeningDay", PreserveAnimation: true),
         new("robot_plans_for_nascar", "RI_JBO_PlansForNASCAR",
-            ["what are your plans for nascar", "what are your plans for the nascar season",
+            ["what are your plans for nascar", "what's your plans for nascar", "what are your plans for the nascar season",
              "what are you doing for nascar"],
             "doesJiboHavePlansForEvent", "Event", "NASCAR", PreserveAnimation: true),
         new("robot_plans_for_nba_playoffs", "RI_JBO_PlansForNBAPlayoffs",

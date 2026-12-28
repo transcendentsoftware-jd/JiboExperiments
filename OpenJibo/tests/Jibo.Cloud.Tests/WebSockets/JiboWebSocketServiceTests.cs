@@ -9640,16 +9640,18 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Theory]
-    [InlineData(false, 2, true, 3)]
-    [InlineData(true, 2, true, 3)]
-    [InlineData(false, 3, true, 4)]
-    [InlineData(false, 2, false, 4)]
+    [InlineData("what are your plans for nascar and tell me", false, 2, true, 3)]
+    [InlineData("what are your plans for nascar and tell me", true, 2, true, 3)]
+    [InlineData("what are your plans for nascar and tell me", false, 3, true, 4)]
+    [InlineData("what are your plans for nascar and tell me", false, 2, false, 4)]
+    [InlineData("what's your plans for nascar and tell me a", false, 2, true, 3)]
+    [InlineData("what's your plans for nascar and tell me a", true, 2, true, 3)]
     public async Task BufferedHotphraseOggAudio_PausedNascarConfirmsRiddleBeforeSkippingRepeatProbe(
-        bool extraCommandInConfirmation, int appendedPages, bool confirmationWindowElapsed, int expectedProbes)
+        string partial, bool extraCommandInConfirmation, int appendedPages, bool confirmationWindowElapsed,
+        int expectedProbes)
     {
-        const string partial = "what are your plans for nascar and tell me";
-        const string full = partial + " a riddle";
-        const string withExtraCommand = full + " and tell me your cloud version";
+        var full = partial.EndsWith(" a", StringComparison.Ordinal) ? partial + " riddle" : partial + " a riddle";
+        var withExtraCommand = full + " and tell me your cloud version";
         var stt = new QueuedBufferedAudioSttStrategy(partial, full,
             extraCommandInConfirmation ? withExtraCommand : full, withExtraCommand);
         var store = new InMemoryCloudStateStore();
