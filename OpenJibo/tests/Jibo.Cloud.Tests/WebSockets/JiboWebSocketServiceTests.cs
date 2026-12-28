@@ -6524,6 +6524,63 @@ public sealed class JiboWebSocketServiceTests
     private static System.Xml.Linq.XElement ReadEsml(JsonElement child) => System.Xml.Linq.XElement.Parse(
         child.GetProperty("config").GetProperty("play").GetProperty("esml").GetString()!);
 
+    [Theory]
+    [InlineData("Hey Jibo, play ping pong pay attention", "robot_play_ping_pong")]
+    [InlineData("Hey Jibo, play ping pong, pay attention", null)]
+    [InlineData("Hey Jibo", "hello")]
+    [InlineData("Hey Jibo, play ping pong pay attention", "hello", true)]
+    public async Task ClientAsr_WakePhraseBeforeNoisyPingPongKeepsGreetingsAndExplicitSeparators(
+        string transcript, string? expectedIntent, bool withBufferedAudio = false)
+    {
+        const string token = "hub-client-asr-wake-ping-pong";
+        const string transId = "wake-ping-pong";
+        if (withBufferedAudio)
+        {
+            await _service.HandleMessageAsync(new WebSocketMessageEnvelope
+            {
+                HostName = "neo-hub.jibo.com",
+                Path = "/listen",
+                Kind = "neo-hub-listen",
+                Token = token,
+                Text = """{"type":"LISTEN","transID":"wake-ping-pong","data":{"hotphrase":true,"rules":["launch"]}}"""
+            });
+            await _service.HandleMessageAsync(new WebSocketMessageEnvelope
+            {
+                HostName = "neo-hub.jibo.com",
+                Path = "/listen",
+                Kind = "neo-hub-listen",
+                Token = token,
+                Binary = BuildOggFrame(0x02, "OpusHead")
+            });
+            Assert.True(_store.FindSessionByToken(token)?.TurnState.BufferedAudioBytes > 0);
+        }
+
+        var replies = await _service.HandleMessageAsync(new WebSocketMessageEnvelope
+        {
+            HostName = "neo-hub.jibo.com",
+            Path = "/listen",
+            Kind = "neo-hub-listen",
+            Token = token,
+            Text = JsonSerializer.Serialize(new
+            {
+                type = "CLIENT_ASR",
+                transID = transId,
+                data = new { text = transcript, rules = new[] { "launch" } }
+            })
+        });
+
+        var listen = Assert.Single(replies, reply => ReadReplyType(reply) == "LISTEN");
+        using var payload = JsonDocument.Parse(listen.Text!);
+        var intent = payload.RootElement.GetProperty("data").GetProperty("nlu").GetProperty("intent").GetString();
+        if (expectedIntent is not null) Assert.Equal(expectedIntent, intent);
+        else Assert.NotEqual("robot_play_ping_pong", intent);
+        var skill = Assert.Single(replies, reply => ReadReplyType(reply) == "SKILL_ACTION");
+        if (expectedIntent == "robot_play_ping_pong")
+            Assert.Contains("RA_JBO_PlayPingPong_AN_01", skill.Text!);
+        else
+            Assert.DoesNotContain("RA_JBO_PlayPingPong", skill.Text!);
+    }
+
     private static async Task<XElement> AssertCatalogRiddleAsync(XElement playback)
     {
         var pause = Assert.Single(playback.Descendants("break"), node => (string?)node.Attribute("size") == "1.0");

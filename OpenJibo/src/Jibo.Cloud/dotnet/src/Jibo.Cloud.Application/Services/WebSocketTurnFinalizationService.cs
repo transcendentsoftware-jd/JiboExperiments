@@ -1448,10 +1448,25 @@ public sealed class WebSocketTurnFinalizationService(
                     IsFollowUpEligible = finalizedTurn.IsFollowUpEligible,
                     Attributes = finalizedTurn.Attributes
                 };
-            else if (string.Equals(messageType, "CLIENT_ASR", StringComparison.OrdinalIgnoreCase) &&
-                     !string.Equals(usableTranscript, finalizedTurn.NormalizedTranscript ?? finalizedTurn.RawTranscript,
-                         StringComparison.Ordinal))
-                finalizedTurn = WithSanitizedTranscript(finalizedTurn, usableTranscript);
+            else if (string.Equals(messageType, "CLIENT_ASR", StringComparison.OrdinalIgnoreCase))
+            {
+                var hasDirectLaunchText = !string.IsNullOrWhiteSpace(turn.RawTranscript) &&
+                    ReadProbedAudioBytes(turn, turnState) == 0 &&
+                    ReadRules(finalizedTurn, "listenRules").Concat(ReadRules(finalizedTurn, "clientRules"))
+                        .Any(IsLaunchRule);
+                var command = hasDirectLaunchText
+                    ? TranscriptTextNormalizer.StripLeadingWakePhrase(usableTranscript)
+                    : usableTranscript;
+                if (command.Length > 0 && command != usableTranscript)
+                {
+                    // Keep the original punctuation for compound and disfluency checks.
+                    finalizedTurn = WithSanitizedTranscript(finalizedTurn, command, preserveRawTranscript: true);
+                }
+                else if (usableTranscript != (finalizedTurn.NormalizedTranscript ?? finalizedTurn.RawTranscript))
+                {
+                    finalizedTurn = WithSanitizedTranscript(finalizedTurn, usableTranscript);
+                }
+            }
 
             if (ShouldIgnoreLateHotphraseTurn(session, finalizedTurn))
             {
@@ -4354,7 +4369,8 @@ public sealed class WebSocketTurnFinalizationService(
         };
     }
 
-    private static TurnContext WithSanitizedTranscript(TurnContext turn, string transcript)
+    private static TurnContext WithSanitizedTranscript(
+        TurnContext turn, string transcript, bool preserveRawTranscript = false)
     {
         return new TurnContext
         {
@@ -4364,7 +4380,7 @@ public sealed class WebSocketTurnFinalizationService(
             InputMode = turn.InputMode,
             SourceKind = turn.SourceKind,
             WakePhrase = turn.WakePhrase,
-            RawTranscript = transcript,
+            RawTranscript = preserveRawTranscript ? turn.RawTranscript : transcript,
             NormalizedTranscript = transcript,
             DeviceId = turn.DeviceId,
             HostName = turn.HostName,
