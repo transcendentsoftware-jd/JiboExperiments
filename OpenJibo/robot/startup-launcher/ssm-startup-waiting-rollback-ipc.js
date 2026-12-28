@@ -57,7 +57,11 @@ function bindOwner(channel, options, protocol, observe) {
     }
 
     function replyCurrent(request) {
-        reply(request, request.phase, { current: !!report && report.isCurrent() === true });
+        reply(request, request.phase, { current: isCurrent() });
+    }
+
+    function isCurrent() {
+        return !stopped && !!report && report.isCurrent() === true;
     }
 
     function stop() {
@@ -117,6 +121,7 @@ function bindOwner(channel, options, protocol, observe) {
     channel.on('message', receive);
     channel.on('disconnect', stop);
     deadline = setTimeout(stop, options.timeoutMs);
+    stop.isCurrent = isCurrent;
     return stop;
 }
 
@@ -191,7 +196,7 @@ module.exports = {
     observeStartupWaitingOwner: function (channel) {
         return observeOwner(channel, rollbackProtocol, function (expected) {
             return { bootId: expected.bootId, launchId: expected.launchId, systemBootId: expected.systemBootId,
-                waitingScreenVisible: true };
+                waitingScreenVisible: true, isCurrentNow: channel.checkWaitingNow };
         });
     },
     bindStartupSkillOwner: function (channel, options) {

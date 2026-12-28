@@ -3,11 +3,13 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import robot from '../../robot/startup-launcher/stock-startup-ota.js';
 import stockProcess from '../../robot/startup-launcher/stock-startup-process.js';
 import observer from '../../robot/startup-launcher/ssm-startup-health-observer.js';
@@ -107,7 +109,8 @@ if (process.argv[2] === '--fixture-only') {
     });
     const rollback = ({ invalidatedLaunch: launch, renderer: child }, _, systemBootId = launch.bootId) => ({
         exit: { ...launch, ...child, systemBootId, exitObserved: true },
-        waiting: { ...launch, systemBootId, waitingScreenVisible: true, isCurrent: () => Promise.resolve(true) },
+        waiting: { ...launch, systemBootId, waitingScreenVisible: true,
+            isCurrent: () => Promise.resolve(true), isCurrentNow: () => true },
         verifyRegistration: () => () => {},
     });
     const linux = { skip: process.platform !== 'linux' };
@@ -123,6 +126,101 @@ if (process.argv[2] === '--fixture-only') {
         assert.throws(() => fence.mountIdentity(ro + '\n' +
             String.raw`13 12 0:14 / /run/maintenance\040registry/jibo ro - tmpfs tmpfs rw`, root, 13), /not fenced/);
         assert.throws(() => fence.mountIdentity(ro.replace(' - tmpfs', ' - ext4'), root, 13), /not fenced/);
+    });
+
+    test('registry fence binds the listener, running executable and mapped library at acquisition and commit', linux, () => {
+        const root = '/lab/fenced';
+        const filename = root + '/system-manager.json';
+        const manager = '/usr/local/bin/jibo-system-manager';
+        const library = '/usr/local/lib/libJiboSystemManager.so';
+        const digest = text => sha256(Buffer.from(text));
+        const read = createRequire(import.meta.url);
+        const module = { exports: {} };
+        const file = (ino, content) => ({
+            ino, dev: 2049, ctime: 1, size: content.length, nlink: 1, isFile: () => true,
+        });
+        const configBytes = JSON.stringify({ WebCore: { serverPort: 8585 },
+            SystemManager: { skill: { path: { devs: [root + '/developer'], jibo: [root + '/jibo'] } } } });
+        const managerInfo = file(18, 'manager');
+        const rootInfo = { dev: 13, ino: 2, uid: 0, mode: 0o700, isDirectory: () => true };
+        const status = new Map([
+            ['/', rootInfo], ['/proc/42/root', rootInfo], [root, rootInfo],
+            [root + '/jibo', rootInfo], [root + '/developer', rootInfo],
+            [filename, { ...file(4, configBytes), dev: 13 }], [manager, managerInfo],
+            [library, file(19, 'library')], ['/proc/42/exe', managerInfo],
+        ]);
+        const libraryMapping = '1000-2000 r-xp 00000000 08:01 19 ' + library;
+        const readonly = '12 1 0:13 / ' + root + ' ro,nosuid - tmpfs tmpfs rw\n';
+        const bytes = new Map([
+            ['/proc/self/mountinfo', readonly], [filename, configBytes],
+            [manager, 'manager'], [library, 'library'], ['/proc/42/maps', libraryMapping],
+            ['/proc/42/cmdline', [manager, '-c', filename, '--daemon', ''].join('\0')],
+            ['/proc/net/tcp', '0: 0100007F:2189 00000000:0000 0A 0 0 0 0 0 401\n'],
+        ]);
+        const links = new Map([
+            ['/proc/42/exe', manager], ['/proc/42/fd/4', 'socket:[401]'],
+            ['/proc/self/ns/mnt', 'mnt:[1]'], ['/proc/42/ns/mnt', 'mnt:[1]'],
+            ['/proc/self/ns/net', 'net:[2]'], ['/proc/42/ns/net', 'net:[2]'],
+        ]);
+        const directories = new Map([
+            ['/', []], ['/proc', ['42']], ['/proc/42/fd', ['4']],
+            [root, ['system-manager.json', 'jibo', 'developer']],
+            [root + '/jibo', []], [root + '/developer', []],
+        ]);
+        const get = (map, name) => {
+            assert.ok(map.has(name), 'Unexpected fixture path ' + name);
+            return map.get(name);
+        };
+        let switchManagerDuringLookup = false;
+        const fs = {
+            realpathSync: path => path, statSync: path => get(status, path),
+            lstatSync: path => get(status, path), readdirSync: path => get(directories, path).slice(),
+            openSync: path => path, fstatSync: fd => get(status, fd), closeSync() {},
+            readlinkSync(path) {
+                if (switchManagerDuringLookup && path === '/proc/42/exe') {
+                    const replacement = { ...managerInfo, dev: 2050 };
+                    status.set(manager, replacement);
+                    status.set(path, replacement);
+                }
+                return get(links, path);
+            },
+            readFileSync: (path, encoding) =>
+                encoding ? get(bytes, path) : Buffer.from(get(bytes, path)),
+        };
+        runInNewContext(readFileSync(new URL('../../robot/startup-launcher/stock-startup-registry-fence.js',
+            import.meta.url), 'utf8'), {
+            module, process: { getuid: () => 0 },
+            require(name) {
+                if (name === 'fs') return fs;
+                if (name === './stock-startup-process.js') {
+                    return { currentBootId: () => boot, pin: (_, pid) => ({ bootId: boot, pid, startTicks: '1' }) };
+                }
+                return read(name);
+            },
+        });
+        const { hold } = module.exports;
+        const config = { registryFenceRoot: root, systemManagerPort: 8585,
+            registryFenceNativeHashes: { manager: digest('manager'), library: digest('library') } };
+        const finalCheck = hold(config);
+        assert.doesNotThrow(finalCheck);
+        for (const [map, key, replacement] of [
+            [status, '/proc/42/exe', { ...managerInfo, dev: 2050 }],
+            [bytes, '/proc/42/maps', libraryMapping.replace('08:01', '08:02')],
+            [links, '/proc/42/fd/4', 'socket:[402]'],
+            [links, '/proc/42/ns/mnt', 'mnt:[3]'],
+            [status, root, { ...rootInfo, dev: 14 }],
+            [directories, root + '/developer', ['late-skill']],
+            [bytes, '/proc/self/mountinfo', readonly.replace(' ro,', ' rw,')],
+        ]) {
+            const original = map.get(key);
+            map.set(key, replacement);
+            assert.throws(() => hold(config), /not fenced/);
+            assert.throws(finalCheck, /not fenced/);
+            map.set(key, original);
+        }
+        assert.doesNotThrow(finalCheck);
+        switchManagerDuringLookup = true;
+        assert.throws(() => hold(config), /not fenced/);
     });
 
     test('a second supervisor cannot mutate the journal and a killed writer releases the lock', linux, async (t) => {
@@ -410,6 +508,7 @@ if (process.argv[2] === '--fixture-only') {
         let hideDuringList = false;
         let loseFenceDuringList = false;
         let loseFenceBeforeCommit = false;
+        let hideBeforeCommit = false;
         let fenceHeld = true;
         const url = 'file:///fixture/stock-waiting/index.html';
         const window = Object.assign(new EventEmitter(), {
@@ -454,6 +553,10 @@ if (process.argv[2] === '--fixture-only') {
             return () => {
                 checks++;
                 assert.equal(fenceHeld && !(loseFenceBeforeCommit && checks > 1), true);
+                if (hideBeforeCommit && checks > 1) {
+                    visible = false;
+                    window.emit('hide');
+                }
             };
         });
         // The original can disappear while SSM still holds its old running record.
@@ -486,12 +589,16 @@ if (process.argv[2] === '--fixture-only') {
         loseFenceBeforeCommit = true;
         assert.equal((await controller.recover()).state, 'rollback-pending');
         loseFenceBeforeCommit = false;
+        hideBeforeCommit = true;
+        assert.equal((await controller.recover()).state, 'rollback-pending');
+        hideBeforeCommit = false;
+        visible = true;
         const outcome = await controller.recover();
         assert.equal(outcome.state, 'baseline-restored');
         assert.equal(outcome.rollbackEvidence.rendererExitVerified, true);
         assert.equal(outcome.rollbackEvidence.rendererExitVerifiedBeforeCleanupTerminate, false);
         assert.equal(outcome.rollbackEvidence.waitingScreenRecheckedAfterExitProof, true);
-        assert.deepEqual(calls, Array(10).fill('GET /skill/list'));
+        assert.deepEqual(calls, Array(11).fill('GET /skill/list'));
         assert.throws(() => readFileSync(join(alias, 'package.json')), { code: 'ENOENT' });
         assert.throws(() => service.begin(packets[0], stockProcess.currentBootId()), /already used/);
     });
@@ -515,7 +622,8 @@ if (process.argv[2] === '--fixture-only') {
             skillsServicePort: 8779, systemManagerPort: 8585, registryFenceRoot: '/fixture/fenced' };
         t.mock.method(fence, 'prepare', () => '/fixture/fenced/system-manager.json');
         t.mock.method(fence, 'hold', () => () => {});
-        await assert.rejects(waitingRecovery.open(config).run(packets[1]), /Exit fenced maintenance/);
+        assert.equal(service.inMaintenanceBoot(currentBoot), false);
+        await assert.rejects(waitingRecovery.open(config).run(packets[1]), /Restore and verify the baseline/);
         await assert.rejects(service.armMaintenance(boot, 'f'.repeat(32)), /exact pending/);
         await service.armMaintenance(boot, launch.launchId);
         await assert.rejects(service.cancelMaintenance('f'.repeat(32)), /does not match/);
@@ -540,7 +648,10 @@ if (process.argv[2] === '--fixture-only') {
         assert.throws(() => readFileSync(join(alias, 'package.json')), { code: 'ENOENT' });
         assert.equal(readFileSync(other, 'utf8'), 'keep');
         assert.deepEqual(readFileSync(journal), pendingBytes);
-        assert.equal((await waitingRecovery.beforeNativeStart(config)).maintenanceApplied, false);
+        assert.deepEqual(await waitingRecovery.beforeNativeStart(config), {
+            maintenanceApplied: false, bootId: currentBoot, nativeConfig: '/fixture/fenced/system-manager.json',
+        });
+        await assert.rejects(waitingRecovery.open(config).run(packets[1]), /Exit fenced maintenance/);
 
         const requests = [];
         const server = createServer((request, response) => {
@@ -574,7 +685,15 @@ if (process.argv[2] === '--fixture-only') {
         assert.equal(restored.rollbackEvidence.previousBootEnded, true);
         assert.equal(shown, 1);
         assert.deepEqual(requests, ['GET /skill/list']);
-        assert.throws(() => service.begin(packets[0], currentBoot), /already used/);
+        assert.throws(() => service.begin(packets[0], currentBoot), /Exit fenced maintenance/);
+        assert.equal(service.inMaintenanceBoot(currentBoot), true);
+        const nextBoot = '33333333-3333-4333-8333-333333333333';
+        t.mock.method(stockProcess, 'currentBootId', () => nextBoot);
+        assert.deepEqual(await waitingRecovery.beforeNativeStart(config), {
+            maintenanceApplied: false, bootId: nextBoot,
+        });
+        assert.equal(service.inMaintenanceBoot(nextBoot), false);
+        assert.throws(() => service.begin(packets[0], nextBoot), /already used/);
     });
 
     test('pre-start maintenance holds the OTA lock and never runs after same-boot admission', linux, async (t) => {
@@ -788,7 +907,8 @@ if (process.argv[2] === '--fixture-only') {
             assert.deepEqual(await exited, [0, null]);
             waiting.visible = true;
             waiting.emit('show');
-            return { exit: await exitReceipt, waiting: await waitingReceipt,
+            const observed = await waitingReceipt;
+            return { exit: await exitReceipt, waiting: { ...observed, isCurrentNow: observed.isCurrent },
                 verifyRegistration: () => () => {} };
         }, 2500);
         assert.equal(result.state, 'baseline-restored');
@@ -896,9 +1016,11 @@ if (process.argv[2] === '--fixture-only') {
                         return skillChannel.client;
                     },
                     armRestoreWaiting(expected) {
-                        sub.after(owner.bindStartupWaitingOwner(restoreChannel.server, {
+                        const binding = owner.bindStartupWaitingOwner(restoreChannel.server, {
                             expected, getWaitingWindow: () => waiting, waitingDocumentUrl: waitingDoc, timeoutMs: 3000,
-                        }));
+                        });
+                        sub.after(binding);
+                        restoreChannel.client.checkWaitingNow = binding.isCurrent;
                         return restoreChannel.client;
                     },
                     async restore() {

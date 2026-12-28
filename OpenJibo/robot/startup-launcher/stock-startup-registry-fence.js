@@ -18,6 +18,16 @@ function decodeMountPath(value) {
     });
 }
 
+function linuxDevice(major, minor) {
+    requireFence(Number.isInteger(major) && major >= 0 && major <= 4095 &&
+        Number.isInteger(minor) && minor >= 0 && minor <= 1048575);
+    return major * 256 + minor % 256 + Math.floor(minor / 256) * 1048576;
+}
+
+function sameInode(first, second) {
+    return first.dev === second.dev && first.ino === second.ino;
+}
+
 function mountIdentity(mountInfo, root, rootDevice) {
     var mounts = mountInfo.trim().split('\n').map(function (line) {
         var halves = line.split(' - ');
@@ -31,11 +41,10 @@ function mountIdentity(mountInfo, root, rootDevice) {
     var record = matches[0];
     requireFence(record.type === 'tmpfs' && record.subtree === '/' && record.options.indexOf('ro') !== -1);
     var device = /^([0-9]+):([0-9]+)$/.exec(record.device);
-    requireFence(device && Number(device[1]) === 0 && Number(device[2]) <= 1048575);
-    var minor = Number(device[2]);
+    requireFence(device && Number(device[1]) === 0);
     // A Linux tmpfs uses an anonymous device with major zero. Bind the mount
     // record to the directory that path lookup currently reaches.
-    requireFence(rootDevice === minor % 256 + Math.floor(minor / 256) * 1048576);
+    requireFence(rootDevice === linuxDevice(0, Number(device[2])));
     requireFence(!mounts.some(function (mount) {
         return mount.path.indexOf(root + '/') === 0 ||
             (mount.device === record.device && mount.options.indexOf('ro') === -1);
@@ -100,45 +109,63 @@ function nativeImplementation(config, inspectBytes) {
         var info = fs.statSync(filename);
         requireFence(info.isFile());
         if (inspectBytes) {
-            requireFence(crypto.createHash('sha256').update(fs.readFileSync(filename)).digest('hex') === expected);
+            var fd = fs.openSync(filename, 'r');
+            try {
+                requireFence(sameInode(info, fs.fstatSync(fd)));
+                var hash = crypto.createHash('sha256').update(fs.readFileSync(fd)).digest('hex');
+                var current = fs.statSync(filename);
+                requireFence(hash === expected && sameInode(info, current) &&
+                    Number(info.ctime) === Number(current.ctime));
+            } finally {
+                fs.closeSync(fd);
+            }
         }
-        return [info.dev, info.ino, info.size, Number(info.ctime)].join(':');
+        return info;
     }
-    return [fingerprint(managerPath, approved.manager), fingerprint(implementationPath, approved.library)].join('/');
+    var manager = fingerprint(managerPath, approved.manager);
+    var library = fingerprint(implementationPath, approved.library);
+    var identity = [manager, library].map(function (info) {
+        return [info.dev, info.ino, info.size, Number(info.ctime)].join(':');
+    }).join('/');
+    return { manager: manager, library: library, identity: identity };
 }
 
-function hasNativeLibrary(pid) {
-    var info = fs.statSync(implementationPath);
+function hasNativeLibrary(pid, info) {
     return fs.readFileSync('/proc/' + pid + '/maps', 'utf8').split('\n').some(function (mapping) {
         var fields = mapping.trim().split(/\s+/);
-        return fields[4] === String(info.ino) && fields.slice(5).join(' ') === implementationPath;
+        if (fields[4] !== String(info.ino) || fields.slice(5).join(' ') !== implementationPath) return false;
+        var device = /^([0-9a-f]+):([0-9a-f]+)$/.exec(fields[3]);
+        return device && linuxDevice(parseInt(device[1], 16), parseInt(device[2], 16)) === info.dev;
     });
 }
 
-function readsConfig(pid, args, filename, fixtureEmulator) {
+function readsConfig(pid, args, filename, fixtureEmulator, approvedManager) {
     var index = args.length - 4;
     if (args[index] !== managerPath || args[index + 1] !== '-c' ||
         args[index + 2] !== filename || args[index + 3] !== '--daemon') return false;
-    var executable = fs.readlinkSync('/proc/' + pid + '/exe');
-    if (index === 0) return executable === managerPath;
+    var executableLink = '/proc/' + pid + '/exe';
+    var executable = fs.readlinkSync(executableLink);
+    if (index === 0) return executable === managerPath &&
+        sameInode(fs.statSync(executableLink), approvedManager);
     // The offline ARM fixture uses binfmt preserve-argv0. Require the exact
     // explicitly configured emulator and the duplicated native argv0.
     return index === 2 && args[1] === managerPath && typeof fixtureEmulator === 'string' &&
         path.isAbsolute(fixtureEmulator) && executable === fixtureEmulator;
 }
 
-function processUsesConfig(pid, filename, fixtureEmulator) {
+function processUsesConfig(pid, filename, fixtureEmulator, approvedManager) {
     var args = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0');
     if (args[args.length - 1] === '') args.pop();
-    return readsConfig(pid, args, filename, fixtureEmulator);
+    return readsConfig(pid, args, filename, fixtureEmulator, approvedManager);
 }
 
-function identifyManager(config, filename) {
+function identifyManager(config, filename, approvedManager) {
     var socket = listener(config.systemManagerPort);
     var matches = fs.readdirSync('/proc').filter(function (pid) {
         if (!/^[1-9]\d*$/.test(pid)) return false;
         try {
-            return processUsesConfig(pid, filename, config.registryFenceFixtureEmulator) && ownsListener(pid, socket);
+            return processUsesConfig(pid, filename, config.registryFenceFixtureEmulator, approvedManager) &&
+                ownsListener(pid, socket);
         } catch (error) {
             if (error.code === 'ENOENT' || error.code === 'ESRCH' || error.code === 'EACCES') return false;
             throw error;
@@ -148,15 +175,15 @@ function identifyManager(config, filename) {
     return Number(matches[0]);
 }
 
-function pinManager(config, filename, pid) {
+function pinManager(config, filename, pid, implementation) {
     var managerRoot = fs.statSync('/proc/' + pid + '/root');
     var ourRoot = fs.statSync('/');
     var boot = stock.currentBootId();
     var before = stock.pin({ bootId: boot }, pid);
     requireFence(sameNamespace(pid, 'mnt') && sameNamespace(pid, 'net') &&
         managerRoot.dev === ourRoot.dev && managerRoot.ino === ourRoot.ino &&
-        processUsesConfig(pid, filename, config.registryFenceFixtureEmulator) &&
-        ownsListener(pid, listener(config.systemManagerPort)) && hasNativeLibrary(pid));
+        processUsesConfig(pid, filename, config.registryFenceFixtureEmulator, implementation.manager) &&
+        ownsListener(pid, listener(config.systemManagerPort)) && hasNativeLibrary(pid, implementation.library));
     requireFence(stock.pin({ bootId: boot }, pid).startTicks === before.startTicks);
     return before;
 }
@@ -164,12 +191,13 @@ function pinManager(config, filename, pid) {
 function hold(config) {
     var frozen = nativeConfig(config);
     var implementation = nativeImplementation(config, true);
-    var pid = identifyManager(config, frozen.filename);
-    var manager = pinManager(config, frozen.filename, pid);
+    var pid = identifyManager(config, frozen.filename, implementation.manager);
+    var manager = pinManager(config, frozen.filename, pid, implementation);
+    requireFence(nativeImplementation(config, false).identity === implementation.identity);
     return function () {
         var current = nativeConfig(config);
-        var currentManager = pinManager(config, current.filename, pid);
-        requireFence(current.identity === frozen.identity && nativeImplementation(config, false) === implementation &&
+        var currentManager = pinManager(config, current.filename, pid, implementation);
+        requireFence(current.identity === frozen.identity && nativeImplementation(config, false).identity === implementation.identity &&
             currentManager.bootId === manager.bootId && currentManager.pid === manager.pid &&
             currentManager.startTicks === manager.startTicks);
     };

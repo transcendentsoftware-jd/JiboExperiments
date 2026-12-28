@@ -23,7 +23,6 @@ on:
       - 'OpenJibo/scripts/bootstrap/check-owner-channel-preflight.cjs'
       - 'OpenJibo/scripts/bootstrap/study-startup-device.js'
       - 'OpenJibo/scripts/bootstrap/qualify-stock-startup-ota.sh'
-      - 'OpenJibo/scripts/bootstrap/seal-detached-startup-registry.sh'
       - 'OpenJibo/scripts/bootstrap/study-startup-hook-transaction.js'
       - 'OpenJibo/tests/Jibo.Cloud.JavaScript.Tests/*startup*.mjs'
       - 'OpenJibo/tests/Jibo.Cloud.JavaScript.Tests/openjibo-ssm.fixture.mjs'

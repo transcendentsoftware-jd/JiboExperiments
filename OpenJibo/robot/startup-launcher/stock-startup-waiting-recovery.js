@@ -28,18 +28,20 @@ function open(config) {
         return function () { return dispatch.verifyRestoredRegistration(config, cancellation); };
     };
     var controller = supervisor.open(config.ota, adapter, config.timeoutMs);
-    if (!registrationConfigured || config.registryFenceRoot) controller.run = function () {
-        return Promise.reject(new Error(config.registryFenceRoot ?
-            'Exit fenced maintenance before starting a new Startup trial.' :
-            'Stock Startup trial registration is unavailable.'));
+    if (!registrationConfigured) controller.run = function () {
+        return Promise.reject(new Error('Stock Startup trial registration is unavailable.'));
     };
     return controller;
+}
+
+function inMaintenance(config) {
+    return stockOta.open(config.ota).inMaintenanceBoot(stockProcess.currentBootId());
 }
 
 // Called by the trusted waiting process before its ready handler runs.
 function start(config) {
     return open(config).recover(function (selection) {
-        if (selection.state !== 'confirmed' || config.skillsServicePort === undefined || config.registryFenceRoot) return selection;
+        if (selection.state !== 'confirmed' || config.skillsServicePort === undefined || inMaintenance(config)) return selection;
         return waitingHook.awaitInitialWaiting(config.timeoutMs).then(function (isCurrent) {
             var alias = config.developerSkillRoot && registration.location(config.developerSkillRoot);
             return dispatch.launchConfirmed(config.skillsServicePort, selection, config.timeoutMs, function (listedPath) {
@@ -61,12 +63,14 @@ function start(config) {
 // must pass through the same entry point.
 function beforeNativeStart(config) {
     if (!hasRegistration(config)) throw new Error('Stock Startup maintenance requires registration verification.');
-    var nativeConfig = config.registryFenceRoot ? registryFence.prepare(config) : null;
-    return stockOta.open(config.ota).beforeStartupAdmission(stockProcess.currentBootId(), function (directory) {
-        if (!nativeConfig) throw new Error('Prepare the fenced registry before retiring the Startup alias.');
+    var service = stockOta.open(config.ota);
+    var boot = stockProcess.currentBootId();
+    var nativeConfig;
+    return service.beforeStartupAdmission(boot, function (directory) {
+        nativeConfig = registryFence.prepare(config);
         return registration.retireBeforeAdmission(config.developerSkillRoot, directory);
     }).then(function (receipt) {
-        if (nativeConfig) receipt.nativeConfig = nativeConfig;
+        if (service.inMaintenanceBoot(boot)) receipt.nativeConfig = nativeConfig || registryFence.prepare(config);
         return receipt;
     });
 }

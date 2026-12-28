@@ -99,6 +99,7 @@ function createWaitingAdapter(directory, timeoutMs) {
     function arm(expected, cancellation, visible, bind, afterReboot) {
         var active = registration;
         var listener;
+        var checkWaitingNow;
         var signal = cancellation.signal;
         var hold;
         var allowPreviouslyShown = false;
@@ -140,9 +141,10 @@ function createWaitingAdapter(directory, timeoutMs) {
         }).then(function (localChannel) {
             try {
                 verifyWindow();
-                bind(localChannel, { expected: expected, timeoutMs: timeoutMs,
+                var binding = bind(localChannel, { expected: expected, timeoutMs: timeoutMs,
                     getWaitingWindow: currentWindow, waitingDocumentUrl: active.documentUrl,
                     allowInitiallyVisible: allowInitiallyVisible, allowPreviouslyShown: allowPreviouslyShown });
+                if (!visible) checkWaitingNow = binding.isCurrent;
             } catch (error) {
                 localChannel.close();
                 throw error;
@@ -151,6 +153,9 @@ function createWaitingAdapter(directory, timeoutMs) {
         }).then(function (peer) {
             if (!peer || !peer.connected || signal.aborted) throw new Error('Stock waiting observer connection expired.');
             peer.once('disconnect', close);
+            if (checkWaitingNow) peer.checkWaitingNow = function () {
+                return !signal.aborted && peer.connected && checkWaitingNow();
+            };
             if (hold) hold.release();
             return peer;
         }).catch(function (error) {

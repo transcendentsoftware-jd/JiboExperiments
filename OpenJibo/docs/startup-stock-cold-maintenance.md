@@ -12,6 +12,11 @@ directories. The maintenance registry must contain no skills. Keep unrelated
 skills in the original discovery directories so they remain available when
 normal operation resumes.
 
+The boot gate selects the maintenance discovery view only for a boot that
+applied an armed maintenance request. That choice survives a same-boot native
+service restart. The next boot uses ordinary discovery unless it applies a new
+maintenance request.
+
 Generate `system-manager.json` in the seed from the detached stock config.
 Use the path that the stock manager will see inside the detached root.
 
