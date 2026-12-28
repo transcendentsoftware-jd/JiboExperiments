@@ -146,26 +146,24 @@ function createTrialLauncher(config) {
 
 // Stock endpoints do not offer instance-bound termination or exclusive
 // registration cleanup. Only verify recovery performed outside this adapter.
-function verifyRestoredRegistration(config, cancellation, exit) {
-    // Native System Manager owns registration and serves the list while
-    // the separate SSM HTTP endpoint can still be starting.
+function verifyRestoredRegistration(config, cancellation) {
     var port = config.systemManagerPort;
     var remaining = deadline(port, config.timeoutMs);
     var boot = stockProcess.currentBootId();
-
-    return exit.then(function (observed) {
-        if (!observed || observed.exitObserved !== true || cancellation.cancelled) {
-            throw new Error('Stock Startup rollback is waiting for the original renderer to exit.');
-        }
-        return list(port, remaining);
-    }).then(function (record) {
+    function checkAlias() {
         if (cancellation.cancelled || stockProcess.currentBootId() !== boot) {
             throw new Error('Stock Startup rollback is no longer active.');
         }
-        if (startupRecords(record).length || record.skills.some(function (skill) { return skill && skill.running === true; }) ||
-            !registration.isAbsent(config.developerSkillRoot)) {
+        if (!registration.isAbsent(config.developerSkillRoot)) {
+            throw new Error('Stock Startup rollback is waiting for the owned alias to be retired.');
+        }
+    }
+    return list(port, remaining).then(function (record) {
+        if (startupRecords(record).length || record.skills.some(function (skill) { return skill && skill.running === true; })) {
             throw new Error('Stock Startup rollback is waiting for registration cleanup in a quiesced service.');
         }
+        checkAlias();
+        return checkAlias;
     });
 }
 

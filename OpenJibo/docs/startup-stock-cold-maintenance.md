@@ -36,10 +36,17 @@ in this change replaces the stock boot script on a device.
 4. Observe the stock waiting screen after the new start and verify the
    registry has no Startup entry. The recovery supervisor verifies the
    original renderer exit and the current waiting document before clearing
-   the pending journal. Save the attended `rollback` response after boot. If
+   the pending journal. If the old process was never pinned, recovery
+   requires a different boot and the same native registry and waiting-screen
+   checks. Its receipt records `previousBootEnded: true` and
+   `rendererExitVerified: false`. Save the attended `rollback` response after boot. If
    startup already verified recovery, the same process returns the cached
    receipt for the current boot and sequence. Confirm the used sequence is
    still rejected.
+
+5. Restore and verify the original stock S78 file before removing the Startup
+   hook directory. The study cleanup command refuses to remove hooks while
+   the S78 entry differs from the pinned stock script.
 
 The Linux regression exercises the gate, independent native registry and
 waiting owner, including an interruption between alias retirement and

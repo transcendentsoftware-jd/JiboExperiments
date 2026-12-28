@@ -459,13 +459,12 @@ if (process.argv[2] === '--fixture-only') {
         assert.throws(() => service.begin(packets[0], stockProcess.currentBootId()), /already used/);
     });
 
-    test('attended cold boot retires the exact Startup alias before admission and then verifies rollback', linux, async (t) => {
+    test('attended cold boot recovers an unpinned launch before resuming admission', linux, async (t) => {
         const { root, service, options, packets } = state(t);
         const developerSkillRoot = scratch();
         t.after(() => rmSync(developerSkillRoot, { recursive: true, force: true }));
         const currentBoot = stockProcess.currentBootId();
         const launch = service.begin(packets[0], boot);
-        service.pinRenderer(launch, renderer(launch));
         // Publish against the former boot through the fixture, before invalidating the launch.
         const alias = registration.location(developerSkillRoot);
         symlinkSync(launch.loadedDirectory, alias);
@@ -475,7 +474,8 @@ if (process.argv[2] === '--fixture-only') {
         const journal = join(root, 'ota-state.json');
         const pendingBytes = readFileSync(journal);
 
-        const config = { ota: options, developerSkillRoot, socketDirectory: root, timeoutMs: 2000 };
+        const config = { ota: options, developerSkillRoot, socketDirectory: root, timeoutMs: 2000,
+            skillsServicePort: 8779, systemManagerPort: 8585 };
         await assert.rejects(service.armMaintenance(boot, 'f'.repeat(32)), /exact pending/);
         await service.armMaintenance(boot, launch.launchId);
         await assert.rejects(service.cancelMaintenance('f'.repeat(32)), /does not match/);
@@ -510,6 +510,9 @@ if (process.argv[2] === '--fixture-only') {
         await once(server, 'listening');
         t.after(() => new Promise(resolve => server.close(resolve)));
         const port = server.address().port;
+        assert.throws(() => waitingRecovery.open({ ...config, systemManagerPort: undefined }), /both service ports/);
+        assert.throws(() => waitingRecovery.beforeNativeStart({ ...config, skillsServicePort: undefined }),
+            /both service ports/);
         const recovering = waitingRecovery.start({ ...config, skillsServicePort: 1, systemManagerPort: port });
         await new Promise(setImmediate);
         const url = 'file:///fixture/waiting/index.html';
@@ -524,7 +527,10 @@ if (process.argv[2] === '--fixture-only') {
         waitingHook.registerWaitingWindow(() => window, url);
         waitingHook.showInitialWaitingWindow(window);
         assert.equal(shown, 0);
-        assert.equal((await recovering).state, 'baseline-restored');
+        const restored = await recovering;
+        assert.equal(restored.state, 'baseline-restored');
+        assert.equal(restored.rollbackEvidence.rendererExitVerified, false);
+        assert.equal(restored.rollbackEvidence.previousBootEnded, true);
         assert.equal(shown, 1);
         assert.deepEqual(requests, ['GET /skill/list']);
         assert.throws(() => service.begin(packets[0], currentBoot), /already used/);
@@ -574,6 +580,12 @@ if (process.argv[2] === '--fixture-only') {
         assert.equal(receipt.maintenanceApplied, true);
         assert.equal(receipt.aliasRemoved, false);
         assert.equal(service.selection().state, 'rollback-pending');
+
+        await service.armMaintenance(laterBoot, launch.launchId);
+        assert.equal((await service.recover(laterBoot, rollback, 1000)).state, 'baseline-restored');
+        assert.equal((await service.beforeStartupAdmission(laterBoot, () => assert.fail('stale cleanup ran'))).maintenanceApplied,
+            false);
+        assert.equal(JSON.parse(readFileSync(admitted)).request, null);
     });
 
     test('refuses tampering, wrong device, stale offer and replaced key without selecting a trial', linux, (t) => {

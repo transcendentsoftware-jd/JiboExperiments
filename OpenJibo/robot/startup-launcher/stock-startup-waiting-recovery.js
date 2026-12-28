@@ -8,12 +8,25 @@ var dispatch = require('./stock-startup-ssm-dispatch.js');
 var registration = require('./stock-startup-registration.js');
 var path = require('path');
 
+function hasRegistration(config) {
+    if (config.developerSkillRoot === undefined && config.systemManagerPort === undefined) return false;
+    function validPort(port) { return Number.isInteger(port) && port > 0 && port <= 65535; }
+    if (!config.developerSkillRoot || !validPort(config.systemManagerPort) || !validPort(config.skillsServicePort)) {
+        throw new Error('Stock Startup registration requires the developer directory and both service ports.');
+    }
+    registration.location(config.developerSkillRoot);
+    return true;
+}
+
 function open(config) {
     var adapter = waitingHook.createWaitingAdapter(config.socketDirectory, config.timeoutMs);
-    var registrationConfigured = config.developerSkillRoot && config.systemManagerPort && config.skillsServicePort;
+    var registrationConfigured = hasRegistration(config);
     if (registrationConfigured) adapter.startSkillPaused = dispatch.createTrialLauncher(config);
-    adapter.restore = function (pending, cancellation, exit) {
-        if (registrationConfigured) return dispatch.verifyRestoredRegistration(config, cancellation, exit);
+    adapter.restore = function (pending, cancellation) {
+        if (registrationConfigured) return function () {
+            return dispatch.verifyRestoredRegistration(config, cancellation);
+        };
+        if (!pending.renderer) throw new Error('Unpinned Startup recovery requires registration verification.');
         if (pending.invalidatedLaunch.bootId === stockProcess.currentBootId()) {
             throw new Error('Stock Startup same-boot recovery requires the configured registration adapter.');
         }
@@ -52,7 +65,7 @@ function start(config) {
 // runner calls it before starting the stock System Manager; ordinary starts
 // must pass through the same entry point.
 function beforeNativeStart(config) {
-    registration.location(config.developerSkillRoot);
+    if (!hasRegistration(config)) throw new Error('Stock Startup maintenance requires registration verification.');
     return stockOta.open(config.ota).beforeStartupAdmission(stockProcess.currentBootId(), function (directory) {
         return registration.retireBeforeAdmission(config.developerSkillRoot, directory);
     });

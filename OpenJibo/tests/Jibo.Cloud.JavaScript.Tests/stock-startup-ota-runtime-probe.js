@@ -295,7 +295,7 @@ function checkStoppedRendererRecovery() {
         assert.strictEqual(fs.existsSync(alias), false);
         assert.deepStrictEqual(requests, ['GET /skill/list', 'GET /skill/list']);
         server.close();
-    }, function (error) {
+    }).catch(function (error) {
         if (server.listening) server.close();
         throw error;
     });
@@ -312,7 +312,8 @@ function checkColdMaintenance() {
     fs.symlinkSync(launch.loadedDirectory, alias);
     assert.strictEqual(service.selection().state, 'rollback-pending');
     return service.armMaintenance(boot, launch.launchId).then(function () {
-        return waitingRecovery.beforeNativeStart({ ota: options, developerSkillRoot: developerRoot });
+        return waitingRecovery.beforeNativeStart({ ota: options, developerSkillRoot: developerRoot,
+            skillsServicePort: 8779, systemManagerPort: 8585 });
     }).then(function (receipt) {
         assert.strictEqual(receipt.maintenanceApplied, true);
         assert.strictEqual(receipt.aliasRemoved, true);

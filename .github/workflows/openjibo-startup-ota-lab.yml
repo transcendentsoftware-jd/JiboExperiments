@@ -18,6 +18,7 @@ on:
       - 'OpenJibo/scripts/bootstrap/prepare-stock-startup-ota.mjs'
       - 'OpenJibo/scripts/bootstrap/prepare-stock-startup-skill-host.mjs'
       - 'OpenJibo/scripts/bootstrap/prepare-stock-startup-admission.mjs'
+      - 'OpenJibo/scripts/bootstrap/check-owner-channel-preflight.cjs'
       - 'OpenJibo/scripts/bootstrap/study-startup-device.js'
       - 'OpenJibo/scripts/bootstrap/qualify-stock-startup-ota.sh'
       - 'OpenJibo/tests/Jibo.Cloud.JavaScript.Tests/*startup*.mjs'

@@ -275,7 +275,7 @@ function open(options) {
         requireMatch(token(systemBootId, bootIdPattern, 36) && token(launchId, id, 32));
         return withWriter(function () {
             var state = readState();
-            requireMatch(state.phase === 'rollback' && state.renderer && state.launch.launchId === launchId,
+            requireMatch(state.phase === 'rollback' && state.launch.launchId === launchId,
                 'Expected the exact pending Startup rollback.');
             verifyBaseline();
             var admission = readAdmission();
@@ -311,9 +311,14 @@ function open(options) {
             if (admission.request) {
                 var request = admission.request;
                 var state = readState();
+                if (state.phase === 'baseline' && state.floor >= request.sequence) {
+                    verifyBaseline();
+                    admission.request = null;
+                    return releaseAdmission();
+                }
                 requireMatch(admission.admittedBootId !== systemBootId && request.armedBootId !== systemBootId,
                     'Startup maintenance requires a new boot before launch admission.');
-                requireMatch(state.phase === 'rollback' && state.renderer && state.launch.bootId !== systemBootId &&
+                requireMatch(state.phase === 'rollback' && state.launch.bootId !== systemBootId &&
                     state.launch.launchId === request.launchId && state.floor === request.sequence,
                     'The pending Startup launch no longer matches the maintenance request.');
                 verifyBaseline();
@@ -447,37 +452,53 @@ function open(options) {
         var exit = reports.exit;
         var waiting = reports.waiting;
         var state = readState();
-        requireMatch(state.phase === 'rollback' && state.renderer && matches(state.launch, launch) &&
+        requireMatch(state.phase === 'rollback' && matches(state.launch, launch) &&
             matches(state.launch, exit) && matches(state.launch, waiting) &&
             exit.systemBootId === systemBootId && waiting.systemBootId === systemBootId &&
-            exit.pid === state.renderer.pid && exit.startTicks === state.renderer.startTicks &&
-            exit.exitObserved === true && waiting.waitingScreenVisible === true &&
-            typeof waiting.isCurrent === 'function');
+            waiting.waitingScreenVisible === true && typeof waiting.isCurrent === 'function');
+        var previousBootEnded = state.launch.bootId !== systemBootId;
+        requireMatch(state.renderer ? exit.exitObserved === true &&
+            exit.pid === state.renderer.pid && exit.startTicks === state.renderer.startTicks :
+            previousBootEnded && exit.previousBootEnded === true && typeof reports.verifyRegistration === 'function');
         verifyBaseline();
         return Promise.resolve(waiting.isCurrent()).then(function (current) {
             requireMatch(current === true);
-            return {
+            if (!reports.verifyRegistration) return;
+            return Promise.resolve(reports.verifyRegistration()).then(function (checkAlias) {
+                requireMatch(typeof checkAlias === 'function');
+                return Promise.resolve(waiting.isCurrent()).then(function (stillCurrent) {
+                    requireMatch(stillCurrent === true);
+                    return checkAlias;
+                });
+            });
+        }).then(function (checkAlias) {
+            var evidence = {
                 sequence: state.floor,
                 launchId: launch.launchId,
                 launchBootId: launch.bootId,
                 recoveryBootId: systemBootId,
-                rendererExitVerified: true,
+                rendererExitVerified: !!state.renderer,
                 rendererExitVerifiedBeforeCleanupTerminate: launch.bootId === systemBootId &&
                     reports.rendererExitVerifiedBeforeCleanupTerminate === true,
                 waitingScreenRecheckedAfterExitProof: true
             };
+            if (!state.renderer) evidence.previousBootEnded = true;
+            return { checkAlias: checkAlias, evidence: evidence };
         });
     }
-    function finishRollback(launch, evidence) {
+    function finishRollback(launch, proof) {
         var state = readState();
         requireMatch(state.phase === 'rollback' && matches(state.launch, launch) &&
-            evidence && evidence.sequence === state.floor);
+            proof && proof.evidence.sequence === state.floor);
         verifyBaseline();
+        if (proof.checkAlias) {
+            try { proof.checkAlias(); } catch (_) { return rollbackState(state); }
+        }
         state.phase = 'baseline';
         state.launch = null;
         state.renderer = null;
         save(state);
-        return { state: 'baseline-restored', directory: baseline, rollbackEvidence: evidence };
+        return { state: 'baseline-restored', directory: baseline, rollbackEvidence: proof.evidence };
     }
     function recover(systemBootId, adapter, timeoutMs, rollbackConfirmedLaunch) {
         requireMatch(typeof adapter === 'function' && Number.isSafeInteger(timeoutMs) &&
@@ -492,8 +513,8 @@ function open(options) {
                     return checkRollback(pending.invalidatedLaunch, systemBootId, reports);
                 }
             });
-        }, cancellation, timeoutMs).then(function (evidence) {
-            try { return finishRollback(pending.invalidatedLaunch, evidence); }
+        }, cancellation, timeoutMs).then(function (proof) {
+            try { return finishRollback(pending.invalidatedLaunch, proof); }
             finally { cancellation.cancel(); }
         }, function () { return pending; });
     }

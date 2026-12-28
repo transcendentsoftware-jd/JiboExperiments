@@ -62,7 +62,8 @@ pending rollback with the alias present is the expected negative control.
    already-used sequence. Keep an unrelated registration in the fixture and
    verify that it survives.
 4. Preserve the pre-crash launch ID and sequence, the gate receipt, the
-   post-boot rollback JSONL, and a visual record of the waiting screen. Share
+   post-boot rollback JSONL, and a visual record of the waiting screen.
+   Restore the original boot entry before removing its hook files. Share
    only a status summary. If a gate is missing, report it and keep the trial
    pending. The [historical same-boot verifier](startup-1.9.2-crash-receipt.md)
    applies to retained receipts with the earlier contract.

@@ -66,7 +66,12 @@ function observeExit(pending, cancellation, systemBootId) {
     var launch = pending.invalidatedLaunch;
     var renderer = pending.renderer;
     // This function consumes the persisted pin from the OTA adapter.
-    if (!renderer || !/^[0-9]{1,20}$/.test(renderer.startTicks)) return Promise.resolve(null);
+    if (!renderer) {
+        return Promise.resolve(!cancellation.cancelled && currentBootId() === systemBootId &&
+            launch.bootId !== systemBootId ? { bootId: launch.bootId, launchId: launch.launchId,
+                systemBootId: systemBootId, previousBootEnded: true } : null);
+    }
+    if (!/^[0-9]{1,20}$/.test(renderer.startTicks)) return Promise.resolve(null);
     return new Promise(function (resolve, reject) {
         function poll() {
             try {

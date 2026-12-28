@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { runInNewContext } from 'node:vm';
+import { prepareAdmission, prepareAdmissionFile } from '../../scripts/bootstrap/prepare-stock-startup-admission.mjs';
 import { prepareWaiting } from '../../scripts/bootstrap/prepare-stock-startup-skill-host.mjs';
 import attended from '../../robot/startup-launcher/stock-startup-attended.js';
 import ota from '../../robot/startup-launcher/stock-startup-ota.js';
@@ -30,6 +31,26 @@ function createWaiting(indexPath) {
 }
 ready();
 `;
+
+test('the admission preparer pins input, inserts the gate before startup, and refuses overwrite', async (t) => {
+    const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'oj-admission-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const input = join(dir, 'stock');
+    const output = join(dir, 'candidate');
+    const launch = '    $BIN_DIR/$PROCESS -c $CFG_DIR/$PROCESS.json --daemon';
+    const stock = '#!/bin/sh\nstart() {\n    check_mode\n' + launch + '\n}\n';
+    writeFileSync(input, stock);
+    const hash = createHash('sha256').update(stock).digest('hex');
+    assert.throws(() => prepareAdmission(stock.replace(launch, '')), /unique stock start/);
+    assert.throws(() => prepareAdmission(stock + launch), /unique stock start/);
+    await assert.rejects(prepareAdmissionFile(input, output), /SHA-256/);
+    await prepareAdmissionFile(input, output, hash);
+    const candidate = readFileSync(output, 'utf8');
+    assert.match(candidate, /check_mode[\s\S]+if check_running[\s\S]+beforeNativeStart[\s\S]+\$BIN_DIR\/\$PROCESS/);
+    if (process.platform === 'linux') execFileSync('sh', ['-n', output]);
+    await assert.rejects(prepareAdmissionFile(input, output, hash), { code: 'EEXIST' });
+    assert.equal(readFileSync(output, 'utf8'), candidate);
+});
 
 test('the generated waiting entry starts an opted-in operator endpoint before stock readiness', () => {
     const events = [];
@@ -197,7 +218,7 @@ test('the local operator entry verifies the packet, serializes commands, and inv
     assert.equal(completed.state, 'baseline-restored');
     assert.deepEqual(completed.rollbackEvidence, rollbackEvidence);
     assert.equal(completed.directory, undefined);
-    assert.deepEqual(JSON.parse(await command('rollback')).result, { state: 'baseline' });
+    assert.deepEqual(JSON.parse(await command('rollback')).result, completed);
     const receipt = join(dir, 'receipt.jsonl');
     write(receipt, transcript);
     const preCrashReceipt = join(dir, 'pre-crash.json');

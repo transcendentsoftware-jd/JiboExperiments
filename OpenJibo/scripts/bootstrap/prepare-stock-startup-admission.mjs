@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 
 const stockSha256 = 'aa5a7f9a6bb15edc4d41d72d76b2614cf3ddc26b568b817799bfa7a0fd5332e8';
 const launch = '    $BIN_DIR/$PROCESS -c $CFG_DIR/$PROCESS.json --daemon';
@@ -17,20 +18,29 @@ const gate = [
         'process.stderr.write(error.message + "\\n", function () { process.exit(1); }); });' + "' || exit 1",
 ].join('\n');
 
-try {
-    const [input, output, ...extra] = process.argv.slice(2);
-    if (!input || !output || extra.length) {
-        throw new Error('Usage: node prepare-stock-startup-admission.mjs DETACHED_STOCK_S78 NEW_PRIVATE_CANDIDATE');
-    }
+export function prepareAdmission(source) {
+    if (source.split(launch).length !== 2) throw new Error('Could not locate the unique stock start command.');
+    return source.replace(launch, gate + '\n' + launch);
+}
+
+export async function prepareAdmissionFile(input, output, expectedSha256 = stockSha256) {
     const bytes = await readFile(input);
-    if (createHash('sha256').update(bytes).digest('hex') !== stockSha256) {
+    if (createHash('sha256').update(bytes).digest('hex') !== expectedSha256) {
         throw new Error('Stock S78 SHA-256 does not match the reviewed study firmware.');
     }
-    const text = bytes.toString('utf8');
-    if (text.split(launch).length !== 2) throw new Error('Could not locate the unique stock start command.');
-    await writeFile(output, text.replace(launch, gate + '\n' + launch), { flag: 'wx', mode: 0o700 });
-    console.log('Prepared the detached System Manager pre-start gate.');
-} catch (error) {
-    console.error(error.message);
-    process.exitCode = 1;
+    await writeFile(output, prepareAdmission(bytes.toString('utf8')), { flag: 'wx', mode: 0o700 });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    try {
+        const [input, output, ...extra] = process.argv.slice(2);
+        if (!input || !output || extra.length) {
+            throw new Error('Usage: node prepare-stock-startup-admission.mjs DETACHED_STOCK_S78 NEW_PRIVATE_CANDIDATE');
+        }
+        await prepareAdmissionFile(input, output);
+        console.log('Prepared the detached System Manager pre-start gate.');
+    } catch (error) {
+        console.error(error.message);
+        process.exitCode = 1;
+    }
 }

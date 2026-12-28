@@ -34,7 +34,7 @@ function open(options, ssm, timeoutMs) {
     }
 
     function restore(pending, cancellation, systemBootId) {
-        if (!pending.renderer) return null;
+        if (!pending.renderer && pending.invalidatedLaunch.bootId === systemBootId) return null;
         var expected = Object.freeze(Object.assign({}, pending.invalidatedLaunch, { systemBootId: systemBootId }));
         return Promise.resolve(ssm.armRestoreWaiting(expected, cancellation)).then(function (channel) {
             requireActive(cancellation);
@@ -44,7 +44,8 @@ function open(options, ssm, timeoutMs) {
         }).then(function (reports) {
             return {
                 exit: reports[0],
-                waiting: reports[1]
+                waiting: reports[1],
+                verifyRegistration: reports[2]
             };
         });
     }
