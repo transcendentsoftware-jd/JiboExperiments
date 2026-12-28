@@ -413,6 +413,14 @@ Authentication and transport time can widen the bracket. Use a trusted UTC
 reference and retain the comparison before an offer is admitted. The
 preflight never acquires the lock, starts a skill, or changes the robot.
 
+For native System Manager maintenance research, run the same collector with
+`--native-inventory`. It adds hashes of the stock S78 entry, native manager,
+and loaded-library candidate on disk, plus metadata for the expected native
+discovery config and mount tooling. Keep this receipt private. The collector
+does not execute the mount tools or establish that the running manager uses
+those files. Match the receipt to the exact firmware in a detached rehearsal
+before qualifying a maintenance boot.
+
 Keep raw process and window evidence private. Keep the detached results with
 the source revision and record the study-unit display, reconnect and physical
 storage results separately. The Welcome touchscreen dropdown remains
