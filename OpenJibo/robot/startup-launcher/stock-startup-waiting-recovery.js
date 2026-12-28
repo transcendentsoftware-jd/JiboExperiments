@@ -28,8 +28,10 @@ function open(config) {
         return function () { return dispatch.verifyRestoredRegistration(config, cancellation); };
     };
     var controller = supervisor.open(config.ota, adapter, config.timeoutMs);
-    if (!registrationConfigured) controller.run = function () {
-        return Promise.reject(new Error('Stock Startup trial registration is unavailable.'));
+    if (!registrationConfigured || config.registryFenceRoot) controller.run = function () {
+        return Promise.reject(new Error(config.registryFenceRoot ?
+            'Exit fenced maintenance before starting a new Startup trial.' :
+            'Stock Startup trial registration is unavailable.'));
     };
     return controller;
 }
@@ -37,7 +39,7 @@ function open(config) {
 // Called by the trusted waiting process before its ready handler runs.
 function start(config) {
     return open(config).recover(function (selection) {
-        if (selection.state !== 'confirmed' || config.skillsServicePort === undefined) return selection;
+        if (selection.state !== 'confirmed' || config.skillsServicePort === undefined || config.registryFenceRoot) return selection;
         return waitingHook.awaitInitialWaiting(config.timeoutMs).then(function (isCurrent) {
             var alias = config.developerSkillRoot && registration.location(config.developerSkillRoot);
             return dispatch.launchConfirmed(config.skillsServicePort, selection, config.timeoutMs, function (listedPath) {

@@ -512,6 +512,7 @@ if (process.argv[2] === '--fixture-only') {
             skillsServicePort: 8779, systemManagerPort: 8585, registryFenceRoot: '/fixture/fenced' };
         t.mock.method(fence, 'prepare', () => '/fixture/fenced/system-manager.json');
         t.mock.method(fence, 'hold', () => () => {});
+        await assert.rejects(waitingRecovery.open(config).run(packets[1]), /Exit fenced maintenance/);
         await assert.rejects(service.armMaintenance(boot, 'f'.repeat(32)), /exact pending/);
         await service.armMaintenance(boot, launch.launchId);
         await assert.rejects(service.cancelMaintenance('f'.repeat(32)), /does not match/);
