@@ -124,6 +124,14 @@ recovery path in a disposable detached lab before running a signed trial.
    stays consumed. Keep an unrelated skill in normal discovery so you can
    confirm it is absent during maintenance.
 
+   Use the command below when you saved a confirmed `launch-proof` receipt.
+   If activation stopped before renderer pinning, use the
+   [manual-ID command in step 4 of the cold-maintenance guide](startup-stock-cold-maintenance.md#qualify-the-boot-entry)
+   with the launch IDs from the private pending journal and the independently
+   read recovery boot ID. Keep that result with the interrupted-launch
+   evidence. The signed crash trial still needs independent renderer-exit
+   evidence.
+
    ```sh
    python3 -B OpenJibo/scripts/bootstrap/verify-startup-crash-receipt.py "$rollback_receipt" \
      --sequence "$signed_sequence" --pre-crash-receipt "$pre_crash_receipt" \
