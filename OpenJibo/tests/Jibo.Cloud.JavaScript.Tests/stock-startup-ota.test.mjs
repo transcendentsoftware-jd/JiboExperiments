@@ -236,6 +236,15 @@ if (process.argv[2] === '--fixture-only') {
             map.set(key, original);
         }
         assert.doesNotThrow(finalCheck);
+        const legacyStatus = limited.split('\n')
+            .filter(line => !line.startsWith('NoNewPrivs:') && !line.startsWith('CapAmb:')).join('\n');
+        bytes.set('/proc/self/status', legacyStatus);
+        assert.throws(() => module.exports.prepare(config), /not fenced/);
+        bytes.set('/proc/self/status', limited);
+        bytes.set('/proc/42/status', legacyStatus);
+        assert.throws(() => hold(config), /not fenced/);
+        assert.throws(finalCheck, /not fenced/);
+        bytes.set('/proc/42/status', limited);
         changeMountDuringHash = true;
         assert.throws(finalCheck, /not fenced/);
         assert.throws(() => hold(config), /not fenced/);
