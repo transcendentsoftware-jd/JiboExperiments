@@ -3,10 +3,22 @@
 set -eu
 root=
 scope=study-observation
+native=false
+if [ "${1-}" = --native-inventory ]; then
+    native=true
+    shift
+fi
 if [ "$#" -ne 0 ]; then
     [ "$#" -eq 2 ] && [ "$1" = --fixture ] && [ -d "$2" ] || exit 2
     root=$2
     scope=fixture
+fi
+
+mount_tools=false
+if [ "$native" = true ] && [ "$scope" = study-observation ] &&
+    command -v unshare >/dev/null && command -v mount >/dev/null &&
+    command -v umount >/dev/null && command -v mountpoint >/dev/null; then
+    mount_tools=true
 fi
 
 # The retained image uses Node 4.1.2 and BusyBox without a stat applet.
@@ -16,6 +28,7 @@ var flags = require("constants");
 var sha256 = require("crypto").createHash;
 var root = require("path").resolve(process.argv[1] || "/");
 var scope = process.argv[2];
+var native = process.argv[3] === "true";
 
 function at(path) { return root === "/" ? path : root + path; }
 function read(path, maximum) {
@@ -60,6 +73,26 @@ function registrationSlot() {
         return error.code === "ENOENT" ? "absent" : "unverified";
     }
 }
+function nativeConfig() {
+    var file = inspect("/usr/local/etc/jibo-system-manager.json", 1048576);
+    try {
+        var config = JSON.parse(file.bytes.toString("utf8"));
+        var paths = config.SystemManager.skill.path;
+        var port = config.WebCore.serverPort;
+        return Object.keys(paths).sort().join(",") === "devs,jibo" &&
+            Array.isArray(paths.devs) && Array.isArray(paths.jibo) &&
+            typeof port === "number" && Math.floor(port) === port && port > 0 && port <= 65535;
+    } catch (_) {
+        return false;
+    }
+}
+function mountNamespaceVisible() {
+    try {
+        return /^mnt:\[[0-9]+\]$/.test(fs.readlinkSync(at("/proc/self/ns/mnt")));
+    } catch (_) {
+        return false;
+    }
+}
 function bootId() { return fs.readFileSync(at("/proc/sys/kernel/random/boot_id"), "utf8").trim(); }
 if (!(flags.O_NOFOLLOW > 0 && flags.O_NONBLOCK > 0)) throw new Error("Missing read-only file flags");
 var boot = bootId();
@@ -81,6 +114,16 @@ var fields = {
     deviceUtcEpoch: Math.floor(Date.now() / 1000),
     writesPerformed: false
 };
+if (native) {
+    var init = inspect("/etc/init.d/S78jibo-system-manager", 65536);
+    fields.nativeBootEntrySha256 = digest(init);
+    fields.nativeBootEntryExecutable = !!init && init.executable;
+    fields.nativeManagerSha256 = digest(inspect("/usr/local/bin/jibo-system-manager", 16777216));
+    fields.nativeManagerLibrarySha256 = digest(inspect("/usr/local/lib/libJiboSystemManager.so", 16777216));
+    fields.nativeDiscoveryConfigShapeRecognized = nativeConfig();
+    fields.mountNamespaceVisible = mountNamespaceVisible();
+    fields.mountToolsInPath = process.argv[4] === "true";
+}
 if (bootId() !== boot) throw new Error("Study boot changed during observation");
 Object.keys(fields).forEach(function (key) { console.log(key + "=" + fields[key]); });
-' "$root" "$scope"
+' "$root" "$scope" "$native" "$mount_tools"
