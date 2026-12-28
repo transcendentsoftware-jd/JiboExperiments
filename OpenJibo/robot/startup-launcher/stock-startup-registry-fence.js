@@ -28,6 +28,15 @@ function sameInode(first, second) {
     return first.dev === second.dev && first.ino === second.ino;
 }
 
+function requireNoMountPrivilege(pid) {
+    var status = fs.readFileSync('/proc/' + pid + '/status', 'utf8');
+    requireFence(/^NoNewPrivs:[ \t]+1$/m.test(status));
+    ['CapInh', 'CapPrm', 'CapEff', 'CapBnd', 'CapAmb'].forEach(function (name) {
+        var bits = new RegExp('^' + name + ':[ \\t]+([0-9a-fA-F]{8,16})$', 'm').exec(status);
+        requireFence(bits && (parseInt(bits[1].slice(-8), 16) & (1 << 21)) === 0);
+    });
+}
+
 function mountIdentity(mountInfo, root, rootDevice) {
     var mounts = mountInfo.trim().split('\n').map(function (line) {
         var halves = line.split(' - ');
@@ -53,6 +62,7 @@ function mountIdentity(mountInfo, root, rootDevice) {
 }
 
 function nativeConfig(config) {
+    requireNoMountPrivilege('self');
     var root = config.registryFenceRoot;
     requireFence(typeof root === 'string' && path.isAbsolute(root) && root !== '/' &&
         path.resolve(root) === root && fs.realpathSync(root) === root);
@@ -176,6 +186,7 @@ function identifyManager(config, filename, approvedManager) {
 }
 
 function pinManager(config, filename, pid, implementation) {
+    requireNoMountPrivilege(pid);
     var managerRoot = fs.statSync('/proc/' + pid + '/root');
     var ourRoot = fs.statSync('/');
     var boot = stock.currentBootId();

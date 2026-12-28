@@ -69,10 +69,19 @@ function beforeNativeStart(config) {
     return service.beforeStartupAdmission(boot, function (directory) {
         nativeConfig = registryFence.prepare(config);
         return registration.retireBeforeAdmission(config.developerSkillRoot, directory);
+    }, function () {
+        registration.assertRetirementComplete(config.developerSkillRoot);
     }).then(function (receipt) {
         if (service.inMaintenanceBoot(boot)) receipt.nativeConfig = nativeConfig || registryFence.prepare(config);
         return receipt;
     });
 }
 
-module.exports = { start: start, open: open, beforeNativeStart: beforeNativeStart };
+function cancelMaintenance(config, launchId) {
+    if (!hasRegistration(config)) throw new Error('Stock Startup maintenance requires registration verification.');
+    return stockOta.open(config.ota).cancelMaintenance(launchId, function () {
+        registration.assertRetirementComplete(config.developerSkillRoot);
+    });
+}
+
+module.exports = { start: start, open: open, beforeNativeStart: beforeNativeStart, cancelMaintenance: cancelMaintenance };

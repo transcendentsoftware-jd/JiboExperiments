@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
+import fs from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -151,8 +152,11 @@ if (process.argv[2] === '--fixture-only') {
         ]);
         const libraryMapping = '1000-2000 r-xp 00000000 08:01 19 ' + library;
         const readonly = '12 1 0:13 / ' + root + ' ro,nosuid - tmpfs tmpfs rw\n';
+        const limited = ['CapInh', 'CapPrm', 'CapEff', 'CapBnd', 'CapAmb']
+            .map(name => name + ':\t0000000000000000').join('\n') + '\nNoNewPrivs:\t1\n';
         const bytes = new Map([
             ['/proc/self/mountinfo', readonly], [filename, configBytes],
+            ['/proc/self/status', limited], ['/proc/42/status', limited],
             [manager, 'manager'], [library, 'library'], ['/proc/42/maps', libraryMapping],
             ['/proc/42/cmdline', [manager, '-c', filename, '--daemon', ''].join('\0')],
             ['/proc/net/tcp', '0: 0100007F:2189 00000000:0000 0A 0 0 0 0 0 401\n'],
@@ -211,6 +215,8 @@ if (process.argv[2] === '--fixture-only') {
             [status, root, { ...rootInfo, dev: 14 }],
             [directories, root + '/developer', ['late-skill']],
             [bytes, '/proc/self/mountinfo', readonly.replace(' ro,', ' rw,')],
+            [bytes, '/proc/self/status', limited.replace('NoNewPrivs:\t1', 'NoNewPrivs:\t0')],
+            [bytes, '/proc/42/status', limited.replace('CapBnd:\t0000000000000000', 'CapBnd:\t0000000000200000')],
         ]) {
             const original = map.get(key);
             map.set(key, replacement);
@@ -487,6 +493,41 @@ if (process.argv[2] === '--fixture-only') {
         abort.abort();
     });
 
+    test('stock alias retirement preserves a replacement that arrives at the move boundary', linux, (t) => {
+        const root = scratch();
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const alias = registration.location(root);
+        const trial = join(root, 'trial');
+        const replacement = join(root, 'replacement');
+        symlinkSync(trial, alias);
+        const originalRename = fs.renameSync;
+        fs.renameSync = function (from, to) {
+            if (from === alias) {
+                unlinkSync(alias);
+                symlinkSync(replacement, alias);
+            }
+            originalRename(from, to);
+        };
+        try {
+            assert.throws(() => registration.retireBeforeAdmission(root, trial), /changed during retirement/);
+        } finally {
+            fs.renameSync = originalRename;
+        }
+        assert.equal(fs.readlinkSync(alias), replacement);
+        assert.deepEqual(fs.readdirSync(root), ['openjibo-startup-ota']);
+    });
+
+    test('stock alias retirement resumes an interrupted move before admission', linux, (t) => {
+        const root = scratch();
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const holding = join(root, '.openjibo-startup-ota-retiring');
+        mkdirSync(holding, { mode: 0o700 });
+        const trial = join(root, 'trial');
+        symlinkSync(trial, join(holding, 'entry'));
+        assert.equal(registration.retireBeforeAdmission(root, trial), true);
+        assert.deepEqual(fs.readdirSync(root), []);
+    });
+
     test('stock rollback leaves a live trial and replacement alone until independent cleanup', linux, async (t) => {
         const { root, service, options, packets } = state(t);
         const developerSkillRoot = scratch();
@@ -628,7 +669,22 @@ if (process.argv[2] === '--fixture-only') {
         await service.armMaintenance(boot, launch.launchId);
         await assert.rejects(service.cancelMaintenance('f'.repeat(32)), /does not match/);
         await assert.rejects(service.beforeStartupAdmission(boot, () => assert.fail('same-boot cleanup')), /new boot/);
-        assert.equal(await service.cancelMaintenance(launch.launchId).then(receipt => receipt.maintenanceCancelled), true);
+        const holding = join(developerSkillRoot, '.openjibo-startup-ota-retiring');
+        const admission = join(root, 'ota-startup-admission.json');
+        const armed = readFileSync(admission);
+        mkdirSync(join(holding, 'entry'), { recursive: true });
+        writeFileSync(join(holding, 'entry', 'unrelated'), 'keep');
+        await assert.rejects(waitingRecovery.cancelMaintenance(config, launch.launchId), /Reconcile the Startup alias/);
+        assert.deepEqual(readFileSync(admission), armed);
+        assert.equal(readFileSync(join(holding, 'entry', 'unrelated'), 'utf8'), 'keep');
+        rmSync(holding, { recursive: true });
+        assert.equal(await waitingRecovery.cancelMaintenance(config, launch.launchId)
+            .then(receipt => receipt.maintenanceCancelled), true);
+        const cancelled = readFileSync(admission);
+        mkdirSync(holding);
+        await assert.rejects(waitingRecovery.beforeNativeStart(config), /Reconcile the Startup alias/);
+        assert.deepEqual(readFileSync(admission), cancelled);
+        rmSync(holding, { recursive: true });
         await service.armMaintenance(boot, launch.launchId);
 
         // The stock start caller must not spawn its manager until this gate resolves.

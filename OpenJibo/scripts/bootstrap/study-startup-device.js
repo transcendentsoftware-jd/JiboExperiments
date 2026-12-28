@@ -69,7 +69,7 @@ try {
     } else if (action === 'arm-maintenance' || action === 'cancel-maintenance') {
         var maintenance = ota.open(config.ota);
         output = action === 'arm-maintenance' ? maintenance.armMaintenance(boot(), digest) :
-            maintenance.cancelMaintenance(digest);
+            require(path.join(mod, 'stock-startup-waiting-recovery.js')).cancelMaintenance(config, digest);
     } else if (action === 'restore' || action === 'cleanup') {
         var service = ota.open(config.ota);
         output = service.withWriter(function () {

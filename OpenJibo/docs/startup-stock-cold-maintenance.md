@@ -34,11 +34,18 @@ waiting owner in the same controlled mount and network context. The
 [sealing wrapper](../scripts/bootstrap/seal-detached-startup-registry.sh)
 copies the seed to a private tmpfs, mounts it read-only under the detached
 root, and detaches the writable staging path before running the lab command.
+The wrapper requires Linux `setpriv` and starts the command with
+`CAP_SYS_ADMIN` removed from its capability sets and with privilege gains on
+exec disabled. Start the maintenance gate and all services in that command's
+process tree. Keep processes with mount privileges outside the private
+namespace for the entire rehearsal.
 Keep the lab network loopback-only. The wrapper requires the mount point to
 exist beneath the detached root.
 
 The supervisor verifies the kernel mount, both discovery roots, and the
 configuration and identity of the native process serving the skill list.
+It also verifies that the supervisor and native process lack mount privileges
+and cannot gain them on exec.
 It repeats the fence check before committing rollback. Missing or changed
 fence evidence leaves the journal pending.
 
@@ -55,22 +62,27 @@ fence evidence leaves the journal pending.
    The preparer pins the reviewed input and refuses to overwrite a file. Keep
    the generated stock-derived script private. The site that starts System
    Manager must pass through this gate, including ordinary starts. The gate
-   checks the stock running-process guard before releasing admission. Bypassing
-   the gated boot entry invalidates the maintenance guarantee.
+   holds a shared `flock` in `/run` from the running-process check through the
+   native start command. The daemon does not inherit the lock descriptor.
+   Bypassing the gated boot entry invalidates the maintenance guarantee.
 
 2. Use the existing attended supervisor to request rollback on the exact
    trial. Preserve the launch ID and confirm the journal is pending. As the
    trusted study owner, arm the maintenance request for that launch using
    `armMaintenance(currentBootId, launchId)`, or the prepared device helper's
    `arm-maintenance` action in the detached environment. The matching
-   `cancelMaintenance(launchId)` action removes a pending request and leaves
+   `cancel-maintenance` action removes a pending request and leaves
    the OTA journal and alias as they were.
 3. Exercise a cold start through the candidate. The gate refuses cleanup on
    the original or arming boot and after native admission for the current boot.
    Verify the receipt records the exact retired launch and that the original
    sequence floor and unrelated skills are intact. A failure keeps native
    startup blocked at that entry until the operator corrects or cancels the
-   request.
+   request. Cancellation and normal admission also refuse while the retirement
+   directory needs reconciliation.
+   An interrupted alias move can be retried. If an unrelated entry cannot be
+   put back without displacing another entry, it stays in the owner-only
+   `.openjibo-startup-ota-retiring` directory and admission remains blocked.
 4. Observe the stock waiting screen after the new start and verify the
    registry has no Startup entry. The recovery supervisor verifies the
    original renderer exit and the current waiting document before clearing

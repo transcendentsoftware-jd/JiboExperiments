@@ -43,5 +43,8 @@ exec unshare --mount --propagation private sh -c '
     umount "$stage"
     cleanup
     trap - EXIT
-    exec "$@"
+    # Commands in this namespace inherit a bounding set that cannot remount
+    # the discovery view or gain that capability by executing another binary.
+    exec setpriv --bounding-set=-sys_admin --inh-caps=-sys_admin \
+        --ambient-caps=-sys_admin --no-new-privs -- "$@"
 ' seal-detached-startup-registry "$seed" "$target" "$@"
