@@ -118,6 +118,14 @@ test('the admission preparer pins input, inserts the gate before startup, and re
     if (process.platform === 'linux') execFileSync('sh', ['-n', output]);
     await assert.rejects(prepareAdmissionFile(input, output, hash), { code: 'EEXIST' });
     assert.equal(readFileSync(output, 'utf8'), candidate);
+
+    const labCandidate = join(dir, 'candidate-192');
+    await assert.rejects(prepareAdmissionFile(input, labCandidate, hash, 'unknown'), /Unknown stock Startup/);
+    await prepareAdmissionFile(input, labCandidate, hash, 'ssm-14.2.9');
+    assert.ok(candidate.includes('ELECTRON_RUN_AS_NODE=1 /usr/local/electron/electron'));
+    assert.equal(readFileSync(labCandidate, 'utf8'),
+        candidate.replace('/usr/local/electron/electron', '/usr/bin/electron/electron'));
+    if (process.platform === 'linux') execFileSync('sh', ['-n', labCandidate]);
 });
 
 test('the detached config preparer redirects both discovery sets without changing other settings', () => {

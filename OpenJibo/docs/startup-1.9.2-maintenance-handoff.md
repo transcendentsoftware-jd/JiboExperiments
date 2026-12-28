@@ -52,6 +52,21 @@ pending rollback with the alias present is the expected negative control.
 
 ## Port and qualify the native boot entry
 
+For the detached 1.9.2 candidate, pass the explicit `--profile ssm-14.2.9` option to the
+preparer. Substitute your verified stock S78 input and a new private output
+path.
+
+```sh
+node OpenJibo/scripts/bootstrap/prepare-stock-startup-admission.mjs \
+  "$DETACHED_S78" "$NEW_PRIVATE_CANDIDATE" --profile ssm-14.2.9
+sh -n "$NEW_PRIVATE_CANDIDATE"
+```
+
+Both layouts share the stock S78 hash. The 1.9.2 profile invokes Electron at
+`/usr/bin/electron/electron`, and the default study profile uses its older location.
+Keep the generated candidate private and qualify the complete start and
+recovery path in a disposable detached lab before running a signed trial.
+
 1. Identify the exact 1.9.2 System Manager start file and the commands that can
    start it during ordinary boot and restart. Record the file SHA-256,
    executable and config paths, stock Node/Electron versions, and native
