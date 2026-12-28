@@ -6,6 +6,8 @@ Apply the shared supervisor receipt change to the lab branch if its 1.9.2 runner
 does not yet return those fields.
 
 The native same-boot crash trial is pending an instance-bound recovery path.
+Use the [current detached 1.9.2 handoff](startup-1.9.2-maintenance-handoff.md)
+for the guard check and cold-boot porting work.
 Stock rollback verification neither terminates by name nor mutates the
 registration. The legacy `terminateStoppedStartup` setting has no effect.
 The supervisor retains the pending journal until the pinned renderer exits,

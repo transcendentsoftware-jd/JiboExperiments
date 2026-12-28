@@ -9,7 +9,8 @@ in this change replaces the stock boot script on a device.
 1. Hash the detached stock `S78jibo-system-manager` and prepare a new candidate.
 
    ```sh
-   node scripts/bootstrap/prepare-stock-startup-admission.mjs      "$DETACHED_S78" "$NEW_PRIVATE_CANDIDATE"
+   node scripts/bootstrap/prepare-stock-startup-admission.mjs \
+     "$DETACHED_S78" "$NEW_PRIVATE_CANDIDATE"
    sh -n "$NEW_PRIVATE_CANDIDATE"
    ```
 

@@ -18,12 +18,13 @@ var skillHook = require('../../robot/startup-launcher/stock-startup-skill-hook.j
 var skillLaunch = require('../../robot/startup-launcher/stock-startup-skill-launch.js');
 
 var args = process.argv.slice(2);
-var arm = args[0] === 'stock-armv7';
-assert(args.length === 3 && (arm || args[0] === 'host-fixture'));
+var runtimeVersions = { 'stock-armv7': 'v5.10.0', 'stock-armv7-node-6': 'v6.9.2' };
+var pinnedVersion = Object.prototype.hasOwnProperty.call(runtimeVersions, args[0]) && runtimeVersions[args[0]];
+assert(args.length === 3 && (pinnedVersion || args[0] === 'host-fixture'));
 assert.strictEqual(process.platform, 'linux');
-if (arm) {
+if (pinnedVersion) {
     assert.strictEqual(process.arch, 'arm');
-    assert.strictEqual(process.version, 'v5.10.0', 'Expected the embedded Node runtime from stock Electron 1.0.1.');
+    assert.strictEqual(process.version, pinnedVersion, 'Expected the pinned stock ARM runtime.');
 }
 
 var fixture = JSON.parse(fs.readFileSync(args[1], 'utf8'), function (_, value) {
