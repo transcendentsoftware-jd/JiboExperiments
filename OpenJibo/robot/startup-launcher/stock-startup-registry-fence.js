@@ -134,35 +134,48 @@ function readsConfig(pid, args, filename, fixtureEmulator) {
         path.isAbsolute(fixtureEmulator) && executable === fixtureEmulator;
 }
 
-function runningManager(config, filename) {
+function processUsesConfig(pid, filename, fixtureEmulator) {
+    var args = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0');
+    if (args[args.length - 1] === '') args.pop();
+    return readsConfig(pid, args, filename, fixtureEmulator);
+}
+
+function identifyManager(config, filename) {
     var socket = listener(config.systemManagerPort);
     var matches = fs.readdirSync('/proc').filter(function (pid) {
         if (!/^[1-9]\d*$/.test(pid)) return false;
         try {
-            var args = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0');
-            if (args[args.length - 1] === '') args.pop();
-            return readsConfig(pid, args, filename, config.registryFenceFixtureEmulator) && ownsListener(pid, socket);
+            return processUsesConfig(pid, filename, config.registryFenceFixtureEmulator) && ownsListener(pid, socket);
         } catch (error) {
             if (error.code === 'ENOENT' || error.code === 'ESRCH' || error.code === 'EACCES') return false;
             throw error;
         }
     });
     requireFence(matches.length === 1);
-    var pid = Number(matches[0]);
+    return Number(matches[0]);
+}
+
+function pinManager(config, filename, pid) {
     var managerRoot = fs.statSync('/proc/' + pid + '/root');
     var ourRoot = fs.statSync('/');
+    var boot = stock.currentBootId();
+    var before = stock.pin({ bootId: boot }, pid);
     requireFence(sameNamespace(pid, 'mnt') && sameNamespace(pid, 'net') &&
-        managerRoot.dev === ourRoot.dev && managerRoot.ino === ourRoot.ino && hasNativeLibrary(pid));
-    return stock.pin({ bootId: stock.currentBootId() }, pid);
+        managerRoot.dev === ourRoot.dev && managerRoot.ino === ourRoot.ino &&
+        processUsesConfig(pid, filename, config.registryFenceFixtureEmulator) &&
+        ownsListener(pid, listener(config.systemManagerPort)) && hasNativeLibrary(pid));
+    requireFence(stock.pin({ bootId: boot }, pid).startTicks === before.startTicks);
+    return before;
 }
 
 function hold(config) {
     var frozen = nativeConfig(config, true);
     var implementation = nativeImplementation(config, true);
-    var manager = runningManager(config, frozen.filename);
+    var pid = identifyManager(config, frozen.filename);
+    var manager = pinManager(config, frozen.filename, pid);
     return function () {
         var current = nativeConfig(config, false);
-        var currentManager = runningManager(config, current.filename);
+        var currentManager = pinManager(config, current.filename, pid);
         requireFence(current.identity === frozen.identity && nativeImplementation(config, false) === implementation &&
             currentManager.bootId === manager.bootId && currentManager.pid === manager.pid &&
             currentManager.startTicks === manager.startTicks);
