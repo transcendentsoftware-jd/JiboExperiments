@@ -88,27 +88,32 @@ recovery path in a disposable detached lab before running a signed trial.
 3. Review the 1.9.2 start entry before preparing a profile-matched candidate.
    Apply the [cold-boot acceptance sequence](startup-stock-cold-maintenance.md)
    only after every ordinary native start passes through the same gate.
-   Verify that the ordinary boot still uses the stock discovery configuration
-   with the maintenance directory configured. After the attended rollback,
-   the same maintenance boot must retain the empty view across a native
-   service restart and refuse a new trial. A later boot with no armed request
-   must use ordinary discovery again with the same installed hook files.
-   On the disposable image, run two start attempts against the same boot entry.
-   Verify the competing caller is refused before spawning a second manager.
-   With a synthetic entry held by interrupted alias retirement, verify
-   cancellation and ordinary admission refuse, preserve the held entry, and
-   leave the maintenance record intact until reconciliation. Record these
-   outcomes alongside the receipt verifier result.
-   Check same-boot refusal, the exact alias retired before admission, native
-   registry without Startup, the stock waiting screen, and rejection of the
-   already-used sequence. Keep an unrelated skill in the normal discovery
-   root, verify it is absent during maintenance, and verify the original
-   skill reappears after normal discovery resumes.
-4. Preserve the pre-crash launch ID and sequence, the gate receipt, the
-   post-boot rollback JSONL, and a visual record of the waiting screen.
-   Save the single gate JSON object from the boot log and the single attended
-   `rollback` response in separate private files. Record the new boot ID
-   independently from `/proc/sys/kernel/random/boot_id` in the detached guest.
+   Verify that the ordinary boot still uses the stock discovery configuration.
+   In the disposable image, check that a competing start is refused before
+   spawning a second manager. With an entry held by interrupted alias
+   retirement, verify that cancellation and ordinary admission both refuse and
+   preserve the held entry and maintenance record until reconciliation.
+4. While the signed candidate is confirmed on its original boot, save the
+   attended launch proof before requesting rollback or rebooting. Use a
+   fresh private receipt directory and the same attended owner terminal.
+
+   ```sh
+   (umask 077
+    ELECTRON_RUN_AS_NODE=1 "$electron" "$attended_module" "$control_directory" launch-proof \
+      > "$pre_crash_receipt")
+   ```
+
+   Request rollback and arm maintenance for the exact recorded launch. Verify
+   the gate refuses maintenance admission on the original or arming boot and
+   that the exact alias is retired before native discovery on the recovery
+   boot. After the cold start, save the single gate JSON object from the boot log
+   and the single attended `rollback` response in separate private files.
+   Independently read the recovery boot ID from `/proc/sys/kernel/random/boot_id` in the guest.
+   Collect all three records and the waiting-screen observation **on the
+   recovery boot, before restarting the native service or booting again**.
+   Confirm Startup is absent from the native registry and that its sequence
+   stays consumed. Keep an unrelated skill in normal discovery so you can
+   confirm it is absent during maintenance.
 
    ```sh
    python3 -B OpenJibo/scripts/bootstrap/verify-startup-crash-receipt.py "$rollback_receipt" \
@@ -119,6 +124,10 @@ recovery path in a disposable detached lab before running a signed trial.
    A matching set reports `coldBootReceiptsMatch: true` and keeps the boot
    IDs, launch ID, and configuration path local. Keep the visual observation,
    used-sequence refusal, and unrelated-registration check with that result.
+5. After saving the matched receipts, restart the native service in the same
+   maintenance boot. Confirm that it retains the empty view and refuses a
+   new trial. On a later boot with no armed request, confirm ordinary
+   discovery resumes and the unrelated skill reappears with the same hooks.
    Restore the original boot entry before removing its hook files. Share
    only a status summary. If a gate is missing, report it and keep the trial
    pending. The [historical same-boot verifier](startup-1.9.2-crash-receipt.md)

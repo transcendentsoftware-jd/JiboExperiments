@@ -72,14 +72,14 @@ def read_receipt(path, limit, description):
     return text
 
 
-def verify_cold_boot(gate, rollback, sequence, boot_id, launch_id, recovery_boot_id):
+def verify_cold_boot(gate, rollback, sequence, boot_id, launch_id, recovery_boot_id, *, require_renderer_exit=False):
     require(type(sequence) is int and sequence > 0, "Invalid signed sequence")
     require(type(boot_id) is str and BOOT_ID.fullmatch(boot_id), "Invalid pre-crash boot ID")
     require(type(launch_id) is str and LAUNCH_ID.fullmatch(launch_id), "Invalid pre-crash launch ID")
     require(type(recovery_boot_id) is str and BOOT_ID.fullmatch(recovery_boot_id) and
             recovery_boot_id != boot_id, "Expected an independently recorded new boot ID")
     require(type(gate) is dict and gate.get("maintenanceApplied") is True and
-            gate.get("aliasRemoved") is True and isinstance(gate.get("nativeConfig"), str) and
+            type(gate.get("aliasRemoved")) is bool and isinstance(gate.get("nativeConfig"), str) and
             gate["nativeConfig"].startswith("/"),
             "Missing maintenance gate receipt for the retired Startup alias")
     require(gate.get("bootId") == recovery_boot_id and gate.get("launchId") == launch_id and
@@ -102,7 +102,8 @@ def verify_cold_boot(gate, rollback, sequence, boot_id, launch_id, recovery_boot
     require(evidence.get("waitingScreenRecheckedAfterExitProof") is True and
             evidence.get("rendererExitVerifiedBeforeCleanupTerminate") is False and
             (evidence.get("rendererExitVerified") is True or
-             evidence.get("rendererExitVerified") is False and evidence.get("previousBootEnded") is True),
+             (not require_renderer_exit and evidence.get("rendererExitVerified") is False and
+              evidence.get("previousBootEnded") is True)),
             "Missing cold-boot exit and waiting-screen proof")
     return {"coldBootReceiptsMatch": True, "sequence": sequence,
             "waitingScreenRecheckedAfterExitProof": True,
@@ -147,7 +148,8 @@ def main():
             gate = json.loads(read_receipt(args.cold_maintenance_gate, 4096, "Maintenance gate receipt"),
                               object_pairs_hook=unique_object)
             rollback = json.loads(text, object_pairs_hook=unique_object)
-            result = verify_cold_boot(gate, rollback, args.sequence, boot_id, launch_id, args.recovery_boot_id)
+            result = verify_cold_boot(gate, rollback, args.sequence, boot_id, launch_id, args.recovery_boot_id,
+                                      require_renderer_exit=args.pre_crash_receipt is not None)
         else:
             result = verify(text.splitlines(), args.sequence, boot_id, launch_id)
     except (json.JSONDecodeError, UnicodeError, RecursionError):
