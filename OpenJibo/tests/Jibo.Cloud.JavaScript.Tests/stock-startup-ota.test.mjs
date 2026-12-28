@@ -669,7 +669,22 @@ if (process.argv[2] === '--fixture-only') {
         await service.armMaintenance(boot, launch.launchId);
         await assert.rejects(service.cancelMaintenance('f'.repeat(32)), /does not match/);
         await assert.rejects(service.beforeStartupAdmission(boot, () => assert.fail('same-boot cleanup')), /new boot/);
-        assert.equal(await service.cancelMaintenance(launch.launchId).then(receipt => receipt.maintenanceCancelled), true);
+        const holding = join(developerSkillRoot, '.openjibo-startup-ota-retiring');
+        const admission = join(root, 'ota-startup-admission.json');
+        const armed = readFileSync(admission);
+        mkdirSync(join(holding, 'entry'), { recursive: true });
+        writeFileSync(join(holding, 'entry', 'unrelated'), 'keep');
+        await assert.rejects(waitingRecovery.cancelMaintenance(config, launch.launchId), /Reconcile the Startup alias/);
+        assert.deepEqual(readFileSync(admission), armed);
+        assert.equal(readFileSync(join(holding, 'entry', 'unrelated'), 'utf8'), 'keep');
+        rmSync(holding, { recursive: true });
+        assert.equal(await waitingRecovery.cancelMaintenance(config, launch.launchId)
+            .then(receipt => receipt.maintenanceCancelled), true);
+        const cancelled = readFileSync(admission);
+        mkdirSync(holding);
+        await assert.rejects(waitingRecovery.beforeNativeStart(config), /Reconcile the Startup alias/);
+        assert.deepEqual(readFileSync(admission), cancelled);
+        rmSync(holding, { recursive: true });
         await service.armMaintenance(boot, launch.launchId);
 
         // The stock start caller must not spawn its manager until this gate resolves.

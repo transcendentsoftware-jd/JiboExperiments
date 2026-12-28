@@ -302,12 +302,14 @@ function open(options) {
         });
     }
 
-    function cancelMaintenance(launchId) {
+    function cancelMaintenance(launchId, checkRetirement) {
         requireMatch(token(launchId, id, 32));
         return withWriter(function () {
             var admission = readAdmission();
             if (!admission.request) return { maintenanceCancelled: false };
             requireMatch(admission.request.launchId === launchId, 'The armed Startup launch does not match.');
+            requireMatch(typeof checkRetirement === 'function', 'Verify Startup alias retirement before cancellation.');
+            checkRetirement();
             admission.request = null;
             saveJson(admissionPath, admission);
             return { maintenanceCancelled: true, launchId: launchId };
@@ -317,7 +319,7 @@ function open(options) {
     // The boot entry must call this before it makes native skill admission
     // possible, including ordinary starts. The OTA lock serializes competing
     // boot entries, and admittedBootId prevents cleanup after release.
-    function beforeStartupAdmission(systemBootId, retireAlias) {
+    function beforeStartupAdmission(systemBootId, retireAlias, checkRetirement) {
         requireMatch(token(systemBootId, bootIdPattern, 36) && typeof retireAlias === 'function');
         return withWriter(function () {
             var admission = readAdmission();
@@ -349,6 +351,7 @@ function open(options) {
             return releaseAdmission();
 
             function releaseAdmission() {
+                if (checkRetirement) checkRetirement();
                 admission.admittedBootId = systemBootId;
                 saveJson(admissionPath, admission);
                 return receipt;

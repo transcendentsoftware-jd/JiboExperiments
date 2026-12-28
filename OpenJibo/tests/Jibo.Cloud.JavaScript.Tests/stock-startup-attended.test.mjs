@@ -125,6 +125,37 @@ test('the detached config preparer redirects both discovery sets without changin
     assert.throws(() => prepareRegistryConfig(JSON.stringify(input), '/lab/fenced'), /both discovery paths/);
 });
 
+test('the generated boot entry serializes concurrent native starts until the daemon command returns',
+    { skip: process.platform !== 'linux' }, (t) => {
+        const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'oj-admission-lock-'));
+        t.after(() => rmSync(dir, { recursive: true, force: true }));
+        const stock = '#!/bin/sh\ncheck_running() { return 1; }\nstart() {\n' +
+            '    $BIN_DIR/$PROCESS -c $CFG_DIR/$PROCESS.json --daemon\n}\nstart\n';
+        const candidate = prepareAdmission(stock)
+            .replace('/run/openjibo-startup-admission.lock', '"$FIXTURE/lock"')
+            .replace('/usr/local/electron/electron', '/bin/true');
+        writeFileSync(join(dir, 'entry'), candidate);
+        writeFileSync(join(dir, 'daemon'), '#!/bin/sh\nset -eu\n' +
+            'test ! -e /proc/self/fd/9\n' +
+            'printf "started\\n" >> "$FIXTURE/starts"\n' +
+            'for i in $(seq 1 100); do test ! -e "$FIXTURE/release" || exit 0; sleep .05; done\n' +
+            'exit 1\n', { mode: 0o700 });
+        execFileSync('sh', ['-eu', '-c', [
+            'sh "$FIXTURE/entry" & first=$!',
+            'trap \'touch "$FIXTURE/release"; wait "$first" || true\' EXIT',
+            'for i in $(seq 1 100); do [ ! -s "$FIXTURE/starts" ] || break; sleep .02; done',
+            'test -s "$FIXTURE/starts"',
+            'if sh "$FIXTURE/entry" 2>"$FIXTURE/error"; then exit 1; fi',
+            'grep -q "start is already in progress" "$FIXTURE/error"',
+            'test "$(wc -l < "$FIXTURE/starts")" -eq 1',
+            'touch "$FIXTURE/release"',
+            'wait "$first"',
+            'sh "$FIXTURE/entry"',
+            'test "$(wc -l < "$FIXTURE/starts")" -eq 2',
+        ].join('\n')], { env: { ...process.env, FIXTURE: dir, BIN_DIR: dir, CFG_DIR: dir, PROCESS: 'daemon' },
+            timeout: 7000 });
+    });
+
 test('the generated waiting entry starts an opted-in operator endpoint before stock readiness', () => {
     const events = [];
     const env = { OPENJIBO_STARTUP_OTA_RECOVERY: '1' };

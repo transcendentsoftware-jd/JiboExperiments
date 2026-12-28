@@ -62,22 +62,24 @@ fence evidence leaves the journal pending.
    The preparer pins the reviewed input and refuses to overwrite a file. Keep
    the generated stock-derived script private. The site that starts System
    Manager must pass through this gate, including ordinary starts. The gate
-   checks the stock running-process guard before releasing admission. Bypassing
-   the gated boot entry invalidates the maintenance guarantee.
+   holds a shared `flock` in `/run` from the running-process check through the
+   native start command. The daemon does not inherit the lock descriptor.
+   Bypassing the gated boot entry invalidates the maintenance guarantee.
 
 2. Use the existing attended supervisor to request rollback on the exact
    trial. Preserve the launch ID and confirm the journal is pending. As the
    trusted study owner, arm the maintenance request for that launch using
    `armMaintenance(currentBootId, launchId)`, or the prepared device helper's
    `arm-maintenance` action in the detached environment. The matching
-   `cancelMaintenance(launchId)` action removes a pending request and leaves
+   `cancel-maintenance` action removes a pending request and leaves
    the OTA journal and alias as they were.
 3. Exercise a cold start through the candidate. The gate refuses cleanup on
    the original or arming boot and after native admission for the current boot.
    Verify the receipt records the exact retired launch and that the original
    sequence floor and unrelated skills are intact. A failure keeps native
    startup blocked at that entry until the operator corrects or cancels the
-   request.
+   request. Cancellation and normal admission also refuse while the retirement
+   directory needs reconciliation.
    An interrupted alias move can be retried. If an unrelated entry cannot be
    put back without displacing another entry, it stays in the owner-only
    `.openjibo-startup-ota-retiring` directory and admission remains blocked.

@@ -43,7 +43,7 @@ function publish(options, developerRoot, directory) {
 
 function remove(developerRoot, expectedDirectory) {
     var alias = location(developerRoot);
-    var holding = path.join(developerRoot, '.openjibo-startup-ota-retiring');
+    var holding = retirementDirectory(developerRoot);
     var held = path.join(holding, 'entry');
     if (!entry(holding)) {
         var target = ownedTarget(alias);
@@ -84,6 +84,17 @@ function remove(developerRoot, expectedDirectory) {
     return true;
 }
 
+function retirementDirectory(developerRoot) {
+    return path.join(developerRoot, '.openjibo-startup-ota-retiring');
+}
+
+function assertRetirementComplete(developerRoot) {
+    location(developerRoot);
+    if (entry(retirementDirectory(developerRoot))) {
+        throw new Error('Reconcile the Startup alias retirement before native admission or cancellation.');
+    }
+}
+
 function retireBeforeAdmission(developerRoot, directory) {
     var removed = remove(developerRoot, directory);
     // Persist the removal before the admission record authorizes native start.
@@ -108,4 +119,4 @@ function resolveIndex(options, developerRoot, indexPath) {
 }
 
 module.exports = { publish: publish, remove: remove, retireBeforeAdmission: retireBeforeAdmission,
-    isAbsent: isAbsent, resolveIndex: resolveIndex, location: location };
+    assertRetirementComplete: assertRetirementComplete, isAbsent: isAbsent, resolveIndex: resolveIndex, location: location };
