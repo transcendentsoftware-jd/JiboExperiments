@@ -15736,7 +15736,11 @@ public static class PegasusQuipRoutes
                     var pingPongInterruption = (tail is "attention" or "pay attention") &&
                         intents.Contains("robot_play_ping_pong", StringComparer.Ordinal) &&
                         HasUnseparatedAttentionSuffix(sourceTranscript, tail);
-                    if (!pingPongInterruption && !IsTrailingConversation(tail) && !IsTrailingRecognitionNoise(tail))
+                    var imageRequestWithChatter =
+                        intents.All(intent => ByIntent.GetValueOrDefault(intent)?.ClientIntent == "requestShowImage") &&
+                        IsUnresolvedImageRequestTail(tail, sourceTranscript);
+                    if (!pingPongInterruption && !imageRequestWithChatter &&
+                        !IsTrailingConversation(tail) && !IsTrailingRecognitionNoise(tail))
                         return null;
                 }
 
@@ -15754,6 +15758,40 @@ public static class PegasusQuipRoutes
             var intents = SpokenIntents[request];
             return !intents.Any() && ResolveSpokenPerformance(request) is { } performance ? [performance] : intents;
         }
+    }
+
+    private static bool IsUnresolvedImageRequestTail(string tail, string sourceTranscript)
+    {
+        var words = tail.Split(' ');
+        if (words.Length > 4 ||
+            words.Any(word => word is "and" or "then" or "but" or "or" or "play" or "stop" or "volume" or
+                "open" or "set" or "turn" or "switch") ||
+            ReadPotentialMisheardAndLength(tail) > 0)
+            return false;
+
+        var firstWord = Regex.Escape(words[0]).Replace("'", "['’]", StringComparison.Ordinal);
+        if (Regex.IsMatch(sourceTranscript, $@"[.!?;]\s+{firstWord}\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return false;
+
+        // A complete command can be embedded in the suffix along with more chatter.
+        // A generic search match is weak evidence without a joiner or sentence break.
+        for (var start = 0; start < words.Length; start++)
+        {
+            var remainder = string.Join(' ', words, start, words.Length - start);
+            if (StartsAdjacentRequest(remainder))
+                return false;
+
+            for (var length = 1; length <= words.Length - start; length++)
+            {
+                var candidate = string.Join(' ', words, start, length);
+                if (SpokenIntents.Contains(candidate) || ResolveSpokenPerformance(candidate) is not null ||
+                    ResolveDynamicClause(candidate) is { Intent: not "knowledge_request" })
+                    return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool HasUnseparatedAttentionSuffix(string transcript, string tail)

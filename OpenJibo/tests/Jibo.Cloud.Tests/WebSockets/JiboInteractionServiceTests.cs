@@ -6050,6 +6050,13 @@ public sealed class JiboInteractionServiceTests
     [InlineData("Show me ping pong and we go", "robot_play_ping_pong")]
     [InlineData("Show me ping pong in we go", "robot_play_ping_pong")]
     [InlineData("Show me ping pong and they went", "robot_play_ping_pong")]
+    [InlineData("Show me your Christmas tree did you know that", "robot_show_christmas_tree")]
+    [InlineData("Show me mittens what's the meant", "robot_show_mittens")]
+    [InlineData("Show me Christmas lights words from behind", "robot_show_christmas_lights")]
+    [InlineData("Show me your Christmas tree and show me mittens", "compound_pegasus_quips")]
+    [InlineData("Show me mittens and tell me a riddle", "compound_pegasus_quips")]
+    [InlineData("Show me mittens and chess", "not_understood")]
+    [InlineData("Show me your Christmas tree play chess", "not_understood")]
     [InlineData("Show me Christmas stockings, I think", "robot_show_christmas_stockings")]
     [InlineData("Show me Christmas stockings and she said", "robot_show_christmas_stockings")]
     [InlineData("Show me a turkey and I don't know why I hear some", "robot_show_turkey")]
@@ -6122,6 +6129,15 @@ public sealed class JiboInteractionServiceTests
         });
 
         Assert.Equal(expectedIntent, decision.IntentName);
+    }
+
+    [Theory]
+    [InlineData("show me mittens what's the moon", "Show me mittens. What's the moon?")]
+    [InlineData("show me mittens then what's the moon", "Show me mittens, then what's the moon?")]
+    [InlineData("show me mittens then tell me a rid", "Show me mittens, then tell me a rid")]
+    public void VisualChatterRecovery_DoesNotDiscardSeparateOrIncompleteCommands(string command, string raw)
+    {
+        Assert.Null(PegasusQuipRoutes.TryRecoverFromDisfluentSpeech(command, raw));
     }
 
     [Fact]
