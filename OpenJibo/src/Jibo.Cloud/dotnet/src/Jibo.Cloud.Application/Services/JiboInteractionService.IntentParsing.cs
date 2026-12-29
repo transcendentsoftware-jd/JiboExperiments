@@ -2310,7 +2310,8 @@ public sealed partial class JiboInteractionService
     internal static bool IsSpokenControlRequest(string transcript) =>
         IsSpokenStopRequest(NormalizeControlRequest(transcript)) ||
         IsVolumeUpRequest(transcript) || IsVolumeDownRequest(transcript) ||
-        IsVolumeQueryRequest(transcript) || TryResolveVolumeLevel(transcript) is not null;
+        IsVolumeQueryRequest(transcript) || TryResolveVolumeLevel(transcript) is not null ||
+        RepeatLastCommandParser.IsRepeatRequest(transcript);
 
     private static bool IsVolumeQueryRequest(string loweredTranscript)
     {

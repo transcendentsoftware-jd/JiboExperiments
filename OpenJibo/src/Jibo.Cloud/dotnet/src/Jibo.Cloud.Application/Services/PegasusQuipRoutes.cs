@@ -15797,6 +15797,14 @@ public static class PegasusQuipRoutes
         return matches.Distinct(StringComparer.Ordinal).Take(2).ToArray() is [var intent] ? intent : null;
     }
 
+    private static bool IsClippedImageObject(string phrase)
+    {
+        if (phrase is "your" or "the" or "a" or "an") return true;
+        var subject = ReadImageRequestObject($"show me {phrase}");
+        return subject is { Length: >= 3 } && !SpokenImageObjects.Contains(subject) &&
+               SpokenImageObjects.Any(group => group.Key.StartsWith(subject + " ", StringComparison.Ordinal));
+    }
+
     private static bool IsRecoverableJoinedImageTail(string intent, string tail, bool allowUnfinishedFollowUp = true)
     {
         var joinerLength = ReadCompoundJoinerLength(tail);
@@ -15823,7 +15831,7 @@ public static class PegasusQuipRoutes
     private static bool IsUnresolvedImageRequestTail(string tail, string sourceTranscript)
     {
         var words = tail.Split(' ');
-        if (words.Length > 4 ||
+        if (words.Length > 4 || !LooksLikeUnjoinedImageChatter(words) ||
             words.Any(word => word is "and" or "then" or "but" or "or" or "play" or "stop" or "volume" or
                 "open" or "set" or "turn" or "switch") ||
             ReadPotentialMisheardAndLength(tail) > 0)
@@ -15834,8 +15842,8 @@ public static class PegasusQuipRoutes
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             return false;
 
-        // A complete command can be embedded in the suffix along with more chatter.
-        // A generic search match is weak evidence without a joiner or sentence break.
+        // Protect a supported command, including a lookup with a complete subject,
+        // even when it appears inside a short background fragment.
         for (var start = 0; start < words.Length; start++)
         {
             var remainder = string.Join(' ', words, start, words.Length - start);
@@ -15847,12 +15855,28 @@ public static class PegasusQuipRoutes
                 var candidate = string.Join(' ', words, start, length);
                 if (SpokenIntents.Contains(candidate) || ResolveSpokenPerformance(candidate) is not null ||
                     ResolveDynamicClause(candidate) is { Intent: not "knowledge_request" } ||
+                    WikipediaLookupParser.TryParse(candidate, out var subject) && IsCompleteImageTailLookup(subject) ||
                     JiboInteractionService.IsSpokenControlRequest(candidate))
                     return false;
             }
         }
 
         return true;
+    }
+
+    private static bool LooksLikeUnjoinedImageChatter(string[] words) => words is
+        ["in"] or
+        ["i" or "we" or "you" or "he" or "she" or "they" or "people" or "someone" or "it",
+            "am" or "are" or "is" or "was" or "were" or "said" or "went" or "heard", ..] or
+        ["do" or "did" or "can", "you" or "we" or "they", "know" or "hear" or "see", "that" or "this" or "it"] or
+        ["what's", "the", "meant" or "said" or "heard" or "done"] or
+        ["words" or "voices" or "noise" or "sound", "from", ..];
+
+    private static bool IsCompleteImageTailLookup(string? subject)
+    {
+        if (string.IsNullOrWhiteSpace(subject)) return false;
+        var words = subject.Split(' ');
+        return words is not (["a" or "an" or "the"] or ["the", "meant" or "said" or "heard" or "done"]);
     }
 
     private static bool HasUnseparatedAttentionSuffix(string transcript, string tail)
@@ -15905,13 +15929,19 @@ public static class PegasusQuipRoutes
             if (joinerLength == 0 && !adjacentRequest) continue;
 
             var request = TrimClausePauses(phrase[..boundary]);
-            var unresolvedFollowUp = IsUnresolvedJoinedImageFollowUp(followUp);
-            if ((unresolvedFollowUp || followUp is "your" or "the" or "a" or "an") &&
-                ReadCompoundJoinerLength(tail) > 0 &&
-                (SpokenIntents[request].Distinct(StringComparer.Ordinal).Take(2).ToArray() is [var intent]
+            if (ReadCompoundJoinerLength(tail) > 0 &&
+                (IsUnresolvedJoinedImageFollowUp(followUp) || IsClippedImageObject(followUp)))
+            {
+                var singleVisual = SpokenIntents[request].Distinct(StringComparer.Ordinal).Take(2).ToArray() is [var intent]
                     ? IsImageRequestIntent(intent)
-                    : MatchSpokenImageObject(request) is not null))
-                return new UnfinishedClause(request, true, followUp, CanFinishFirstRequest: unresolvedFollowUp);
+                    : MatchSpokenImageObject(request) is not null;
+                var visualCompound = !singleVisual &&
+                    FindCompoundRequest(request, sourceTranscript) is { Length: 2 } preceding &&
+                    IsImageRequestIntent(preceding[^1].Intent);
+                if (singleVisual || visualCompound)
+                    return new UnfinishedClause(request, true, followUp,
+                        CanFinishFirstRequest: singleVisual && IsUnresolvedJoinedImageFollowUp(followUp));
+            }
 
             if (followUp.Length > 0 && !IsClippedRequest(followUp))
             {

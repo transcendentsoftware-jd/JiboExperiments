@@ -6150,6 +6150,10 @@ public sealed class JiboInteractionServiceTests
     [InlineData("show me mittens what's the moon", "Show me mittens. What's the moon?")]
     [InlineData("show me mittens what's the moon", "Show me mittens.What's the moon?")]
     [InlineData("show me mittens speak louder", "Show me mittens speak louder")]
+    [InlineData("show me mittens repeat that", "Show me mittens repeat that")]
+    [InlineData("show me a cat video", "Show me a cat video")]
+    [InlineData("show me the moon landing", "Show me the moon landing")]
+    [InlineData("show me mittens what is a volcano", "Show me mittens what is a volcano")]
     [InlineData("show me mittens then what's the moon", "Show me mittens, then what's the moon?")]
     [InlineData("show me mittens then tell me a rid", "Show me mittens, then tell me a rid")]
     public void VisualChatterRecovery_DoesNotDiscardSeparateOrIncompleteCommands(string command, string raw)
@@ -6157,10 +6161,13 @@ public sealed class JiboInteractionServiceTests
         Assert.Null(PegasusQuipRoutes.TryRecoverFromDisfluentSpeech(command, raw));
     }
 
-    [Fact]
-    public void NascarChatterRecovery_PreservesVolumeControlFragment()
+    [Theory]
+    [InlineData("speak louder")]
+    [InlineData("never mind")]
+    [InlineData("repeat that")]
+    public void NascarChatterRecovery_PreservesControlFragment(string control)
     {
-        const string command = "what are your plans for nascar and tell me a riddle speak louder";
+        var command = $"what are your plans for nascar and tell me a riddle {control}";
         Assert.Null(PegasusQuipRoutes.FindCompoundRequest(command, command));
     }
 
