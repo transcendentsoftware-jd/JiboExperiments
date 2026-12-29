@@ -11,6 +11,25 @@ exact alias before native admission and recovered the stock waiting screen in
 the SSM 3.8.3 lab. The boot-entry candidate from that lab still needs
 qualification for the SSM 14.2.9 runtime.
 
+## Verify retained detached qualification
+
+From a clean checkout, use the repository verifier with the private cold-boot
+receipts and the separate approval-replay and discovery receipts. The recovery
+directory contains `pre-recovery-identifiers.private.json`,
+`gate.private.json`, `final-rollback.private.json`, and `recovery-boot-id`.
+
+```sh
+python3 -B OpenJibo/scripts/bootstrap/verify-detached-startup-qualification.py \
+  --recovery-directory "$RECOVERY_DIRECTORY" \
+  --replay-receipt "$APPROVAL_REPLAY_RECEIPT" \
+  --discovery-receipt "$DISCOVERY_RECEIPT"
+```
+
+The output contains status fields and the consumed sequence. The command
+reads existing receipts. Run the detached scenarios separately to produce
+fresh evidence for a different revision. Record which revision produced each
+receipt and keep the raw files private.
+
 Use a detached host with Linux 4.10 or later that exposes `NoNewPrivs` and
 `CapAmb` in `/proc/<pid>/status`. The supervisor and native manager must
 both expose those fields. The recorded stock Linux 3.10.104 kernel lacks them.
