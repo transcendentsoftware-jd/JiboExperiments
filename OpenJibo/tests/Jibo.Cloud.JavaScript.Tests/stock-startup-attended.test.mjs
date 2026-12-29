@@ -34,6 +34,55 @@ function createWaiting(indexPath) {
 ready();
 `;
 
+test('detached qualification requires matching rollback, replay, and discovery receipts', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'oj-detached-qualification-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const write = (name, value) => writeFileSync(join(dir, name), JSON.stringify(value), { mode: 0o600 });
+    const bootId = '61f223cd-33d0-4142-8ce5-655262205fee';
+    const recoveryBootId = '5b1242ef-2a6e-4ba3-9a92-92fabe7e3151';
+    const launchId = '4'.repeat(32);
+    const sequence = 2;
+    write('pre-recovery-identifiers.private.json', { sequence, bootId, launchId });
+    write('gate.private.json', { maintenanceApplied: true, aliasRemoved: true, bootId: recoveryBootId,
+        launchId, sequenceFloor: sequence, nativeConfig: '/fixture/system-manager.json' });
+    write('final-rollback.private.json', { result: { state: 'baseline-restored',
+        journal: { phase: 'baseline', sequenceFloor: sequence },
+        rollbackEvidence: { sequence, launchId, launchBootId: bootId, recoveryBootId,
+            rendererExitVerified: true, rendererExitVerifiedBeforeCleanupTerminate: false,
+            waitingScreenRecheckedAfterExitProof: true } } });
+    writeFileSync(join(dir, 'recovery-boot-id'), recoveryBootId, { mode: 0o600 });
+    const replay = { consumedApprovalRefused: true, journalUnchanged: true, outsideMaintenance: true,
+        clockSimulatedInsideApprovalWindow: true, journalPhase: 'baseline', sequenceFloor: sequence };
+    const discovery = { ordinarySkillDiscoveredBefore: true, fencedRegistryEmpty: true,
+        ordinarySkillDiscoveredAfter: true, ordinaryManifestUnchanged: true, skillLaunched: false };
+    const verifier = fileURLToPath(new URL('../../scripts/bootstrap/verify-detached-startup-qualification.py', import.meta.url));
+    const verify = () => execFileSync(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [
+        '-I', '-B', verifier, '--recovery-directory', dir,
+        '--replay-receipt', join(dir, 'replay.json'), '--discovery-receipt', join(dir, 'discovery.json'),
+    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const refused = pattern => assert.throws(verify, error =>
+        error.status === 1 && error.stdout === '' && pattern.test(error.stderr));
+
+    write('replay.json', replay);
+    write('discovery.json', discovery);
+    assert.deepEqual(JSON.parse(verify()), {
+        coldBootReceiptsMatch: true, sequence, waitingScreenRecheckedAfterExitProof: true,
+        rendererExitVerified: true, evidenceScope: 'detached-separate-checks',
+        consumedApprovalRefusedOutsideMaintenance: true, unrelatedSkillPreserved: true,
+    });
+    write('replay.json', { ...replay, sequenceFloor: sequence + 1 });
+    refused(/does not preserve the baseline sequence/);
+    for (const flag of [false, undefined]) {
+        write('replay.json', { ...replay, consumedApprovalRefused: flag });
+        refused(/must confirm consumedApprovalRefused/);
+    }
+    write('replay.json', replay);
+    for (const flag of [false, undefined]) {
+        write('discovery.json', { ...discovery, ordinaryManifestUnchanged: flag });
+        refused(/must confirm ordinaryManifestUnchanged/);
+    }
+});
+
 test('legacy hook journals can restore and clean up with the recorded hashes', {
     skip: process.platform !== 'linux',
 }, t => {
