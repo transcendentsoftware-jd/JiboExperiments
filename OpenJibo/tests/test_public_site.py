@@ -203,13 +203,14 @@ class PublicSiteTests(unittest.TestCase):
         self.assertIn('<span class="badge">Closed preview</span>', page)
         self.assertIn('is open to approved members', page)
         self.assertIn('href="https://cloud.openjibo.com/"', page)
-        self.assertIn('Public sign-up and pricing are not available', page)
+        self.assertIn('Managed enrollment is closed.', page)
+        self.assertIn('href="https://cloud.openjibo.com/beta"', page)
 
     def test_guided_path_keeps_robot_help_separate_from_server_installation(self):
         home = (ROOT / 'index.html').read_text(encoding='utf-8')
         for phrase in ('I have a Jibo.', 'I want to try OpenJibo.',
                        'does not change or convert a physical robot',
-                       'Public signup is not open yet.', 'www.jiborevival.com'):
+                       'Managed enrollment is closed.', 'www.jiborevival.com'):
             self.assertIn(phrase, home)
         page = (ROOT / 'downloads.html').read_text(encoding='utf-8')
         for anchor in ('check', 'prepare', 'launch', 'verify', 'help'):
