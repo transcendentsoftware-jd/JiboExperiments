@@ -242,10 +242,11 @@ class PublicSiteTests(unittest.TestCase):
                      'platform-setup-guide.md#recover-after-setup-fails',
                      'href="#conversion-demo"',
                      'https://www.jiborevival.com/', 'https://servers.jiborevival.com/',
-                     'https://cloud.openjibo.com/'):
+                     'href="https://cloud.openjibo.com/"',
+                     'href="https://cloud.openjibo.com/beta"'):
             self.assertIn(link, options)
         for limit in ('experimental build from source', 'Signed previews are x86-64.', 'with sample inputs',
-                      'Public signup is closed.'):
+                      'Managed enrollment is closed.'):
             self.assertIn(limit, options)
         guide = (ROOT.parents[1] / 'docs/platform-setup-guide.md').read_text(encoding='utf-8')
         for heading in ('### Linux ARM64 setup', '### macOS setup', '### Choose the backup that matches your task',
