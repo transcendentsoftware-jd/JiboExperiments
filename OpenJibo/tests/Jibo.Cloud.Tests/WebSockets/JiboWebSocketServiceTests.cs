@@ -9721,24 +9721,25 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Theory]
-    [InlineData("what are your plans for nascar and tell me", false, 2, true, 3)]
-    [InlineData("what are your plans for nascar and tell me", true, 2, true, 3)]
-    [InlineData("what are your plans for nascar and tell me", false, 3, true, 4)]
-    [InlineData("what are your plans for nascar and tell me", false, 2, false, 4)]
-    [InlineData("what's your plans for nascar and tell me a", false, 2, true, 3)]
-    [InlineData("what's your plans for nascar and tell me a", true, 2, true, 3)]
-    [InlineData("what are you doing for nascar and tell me a", false, 2, true, 3,
+    [InlineData("what are your plans for nascar and tell me", false, 0, 3)]
+    [InlineData("what are your plans for nascar and tell me", false, 1, 4)]
+    [InlineData("what are your plans for nascar and tell me", false, 2, 4)]
+    [InlineData("what are your plans for nascar and tell me", true, 2, 3)]
+    [InlineData("what are your plans for nascar and tell me", false, 3, 4)]
+    [InlineData("what's your plans for nascar and tell me a", false, 2, 4)]
+    [InlineData("what's your plans for nascar and tell me a", true, 2, 3)]
+    [InlineData("what are you doing for nascar and tell me a", false, 2, 4,
         " what's your glitter", " my mortal kombat")]
-    [InlineData("what are you doing for nascar and tell me a", true, 2, true, 3,
+    [InlineData("what are you doing for nascar and tell me a", true, 2, 3,
         " my mortal kombat")]
-    [InlineData("what are you doing for nascar and tell me a", false, 2, true, 3, "", "",
+    [InlineData("what are you doing for nascar and tell me a", false, 2, 3, "", "",
         "what are you doing for nascar and", " red")]
-    [InlineData("what are you doing for nascar and tell me a", true, 2, true, 3, "", "",
+    [InlineData("what are you doing for nascar and tell me a", true, 2, 3, "", "",
         "what are you doing for nascar and", " red")]
-    [InlineData("what are you doing for nascar and tell me a", false, 2, true, 3, "", "", null, " reed")]
-    [InlineData("what are you doing for nascar and tell me a", true, 2, true, 3, "", "", null, " rid dill")]
-    public async Task BufferedHotphraseOggAudio_PausedNascarConfirmsRiddleBeforeSkippingRepeatProbe(
-        string partial, bool extraCommandInConfirmation, int appendedPages, bool confirmationWindowElapsed,
+    [InlineData("what are you doing for nascar and tell me a", false, 2, 4, "", "", null, " reed")]
+    [InlineData("what are you doing for nascar and tell me a", true, 2, 3, "", "", null, " rid dill")]
+    public async Task BufferedHotphraseOggAudio_PausedNascarReadsUnprobedAudioBeforeFinalizing(
+        string partial, bool extraCommandInConfirmation, int appendedPages,
         int expectedProbes, string firstCompleteSuffix = "", string confirmationSuffix = "", string? dangling = null,
         string partialSuffix = "")
     {
@@ -9800,11 +9801,6 @@ public sealed class JiboWebSocketServiceTests
         session.TurnState.LastAutoFinalizeAttemptUtc = DateTimeOffset.UtcNow.AddMilliseconds(-350);
         Assert.Empty(await service.HandleIdleAsync(session, Envelope()));
         Assert.Null(session.LastIntent);
-        Assert.True(session.TurnState.DeferredNascarRiddleProbe.HasValue);
-        var confirmation = session.TurnState.DeferredNascarRiddleProbe.Value;
-        if (confirmationWindowElapsed)
-            session.TurnState.DeferredNascarRiddleProbe =
-                (confirmation.Transcript, confirmation.AudioPages, DateTimeOffset.UtcNow.AddSeconds(-1));
 
         session.TurnState.LastAutoFinalizeAttemptUtc = DateTimeOffset.UtcNow.AddMilliseconds(-350);
         var replies = await service.HandleIdleAsync(session, Envelope());

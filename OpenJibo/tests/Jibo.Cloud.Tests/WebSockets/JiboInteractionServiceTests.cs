@@ -6148,11 +6148,20 @@ public sealed class JiboInteractionServiceTests
 
     [Theory]
     [InlineData("show me mittens what's the moon", "Show me mittens. What's the moon?")]
+    [InlineData("show me mittens what's the moon", "Show me mittens.What's the moon?")]
+    [InlineData("show me mittens speak louder", "Show me mittens speak louder")]
     [InlineData("show me mittens then what's the moon", "Show me mittens, then what's the moon?")]
     [InlineData("show me mittens then tell me a rid", "Show me mittens, then tell me a rid")]
     public void VisualChatterRecovery_DoesNotDiscardSeparateOrIncompleteCommands(string command, string raw)
     {
         Assert.Null(PegasusQuipRoutes.TryRecoverFromDisfluentSpeech(command, raw));
+    }
+
+    [Fact]
+    public void NascarChatterRecovery_PreservesVolumeControlFragment()
+    {
+        const string command = "what are your plans for nascar and tell me a riddle speak louder";
+        Assert.Null(PegasusQuipRoutes.FindCompoundRequest(command, command));
     }
 
     [Fact]
@@ -24230,9 +24239,14 @@ public sealed class JiboInteractionServiceTests
             RawTranscript = "Show me any flag and tell me a riddle", Attributes = attributes
         });
 
+        var shared = await service.BuildDecisionAsync(new TurnContext
+        {
+            RawTranscript = "Show me mittens and any flag", Attributes = attributes
+        });
+
         Assert.Equal(mimId, standalone.SkillPayload?["mim_id"]);
         Assert.StartsWith(standalone.ReplyText, paired.ReplyText);
-        foreach (var decision in new[] { standalone, paired })
+        foreach (var decision in new[] { standalone, paired, shared })
         {
             var markup = System.Xml.Linq.XElement.Parse(Assert.IsType<string>(decision.SkillPayload?["esml"]));
             Assert.Contains(markup.Descendants("anim"), item => (string?)item.Attribute("filter") == "canadian-flag");

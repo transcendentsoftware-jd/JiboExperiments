@@ -15830,7 +15830,7 @@ public static class PegasusQuipRoutes
             return false;
 
         var firstWord = Regex.Escape(words[0]).Replace("'", "['’]", StringComparison.Ordinal);
-        if (Regex.IsMatch(sourceTranscript, $@"[.!?;]\s+{firstWord}\b",
+        if (Regex.IsMatch(sourceTranscript, $@"[.!?;]\s*{firstWord}\b",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             return false;
 
@@ -15846,7 +15846,8 @@ public static class PegasusQuipRoutes
             {
                 var candidate = string.Join(' ', words, start, length);
                 if (SpokenIntents.Contains(candidate) || ResolveSpokenPerformance(candidate) is not null ||
-                    ResolveDynamicClause(candidate) is { Intent: not "knowledge_request" })
+                    ResolveDynamicClause(candidate) is { Intent: not "knowledge_request" } ||
+                    JiboInteractionService.IsSpokenControlRequest(candidate))
                     return false;
             }
         }
@@ -15867,18 +15868,6 @@ public static class PegasusQuipRoutes
 
     internal readonly record struct UnfinishedClause(
         string Request, bool HasSecondCommandWords, string? RejoinPrefix = null, bool CanFinishFirstRequest = false);
-
-    internal static bool MatchesClippedCompoundContinuation(string partial, string transcript)
-    {
-        if (MatchesClippedClauseContinuation(partial, transcript)) return true;
-
-        if (FindUnfinishedClause(partial, partial) is not { RejoinPrefix: { } opening } previous ||
-            !transcript.StartsWith(previous.Request + " ", StringComparison.Ordinal))
-            return false;
-
-        var remainder = transcript.AsSpan(previous.Request.Length + 1);
-        return MatchesClippedClauseContinuation(opening, remainder[ReadCompoundJoinerLength(remainder)..].ToString());
-    }
 
     internal static bool MatchesClippedClauseContinuation(string prefix, string transcript) =>
         ExtendsPrefix(transcript, prefix) ||
@@ -16109,14 +16098,9 @@ public static class PegasusQuipRoutes
         }
     }
 
-    internal static CompoundClause[]? FindCompoundRequest(string phrase, string sourceTranscript, bool hasPendingPizzaFact = false) =>
-        FindCompoundRequest(phrase, sourceTranscript, out _, hasPendingPizzaFact);
-
-    internal static CompoundClause[]? FindCompoundRequest(
-        string phrase, string sourceTranscript, out string matchedPhrase, bool hasPendingPizzaFact = false)
+    internal static CompoundClause[]? FindCompoundRequest(string phrase, string sourceTranscript, bool hasPendingPizzaFact = false)
     {
         phrase = NormalizeSpokenPhrase(phrase);
-        matchedPhrase = phrase;
         if (sourceTranscript.IndexOfAny(['"', '“', '”']) >= 0) return null;
         if (SpokenIntents.Contains(phrase)) return null;
         if (FindExactCompoundRequest(phrase, hasPendingPizzaFact) is { } exact) return exact;
@@ -16136,10 +16120,7 @@ public static class PegasusQuipRoutes
                  possibleImageChatter && IsImageRequestIntent(recovered[^1].Intent) &&
                  (IsGenericImageChatter(tail) ||
                   IsRecoverableJoinedImageTail(recovered[^1].Intent, tail, allowUnfinishedFollowUp: false))))
-            {
-                matchedPhrase = prefix;
                 return recovered;
-            }
             boundary = phrase.LastIndexOf(' ', boundary - 1);
         }
 
@@ -16157,7 +16138,8 @@ public static class PegasusQuipRoutes
         // Preserve explicit conjunctions and short standalone or unfinished commands.
         var firstWordEnd = tail.IndexOf(' ');
         var firstWord = firstWordEnd < 0 ? tail : tail[..firstWordEnd];
-        return firstWord is not ("and" or "then" or "in" or "but" or "or" or
+        return !JiboInteractionService.IsSpokenControlRequest(tail) &&
+               firstWord is not ("and" or "then" or "in" or "but" or "or" or
                    "what" or "what's" or "who" or "who's" or "where" or "when" or "why" or "how" or
                    "do" or "does" or "did" or "can" or "could" or "would" or "will" or "is" or "are" or
                    "tell" or "show" or "give" or "play" or "stop" or "set" or "open" or "start" or "turn" or "switch") &&
@@ -16251,8 +16233,9 @@ public static class PegasusQuipRoutes
 
             // Carry a visual request forward to a bare object only when the catalog resolves it.
             var subject = TrimClausePauses(TranscriptTextNormalizer.StripTrailingCourtesyWords(clause));
-            return MatchSpokenImageObject($"show me {subject}") is { } image && image != clauses[^1].Intent
-                ? new CompoundClause(image)
+            var sharedRequest = $"show me {subject}";
+            return MatchSpokenImageObject(sharedRequest) is { } image && image != clauses[^1].Intent
+                ? new CompoundClause(image, AllowsAnyFlag: image == "robot_show_regional_flag" && IsSpokenAnyFlagRequest(sharedRequest))
                 : null;
         }
 

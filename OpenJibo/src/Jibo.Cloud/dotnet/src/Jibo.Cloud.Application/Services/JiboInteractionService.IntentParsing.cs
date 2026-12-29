@@ -2297,12 +2297,20 @@ public sealed partial class JiboInteractionService
             IsGlobalCommandsDomain(clientEntities))
             return true;
 
-        return controlRequest is
+        return IsSpokenStopRequest(controlRequest);
+    }
+
+    private static bool IsSpokenStopRequest(string controlRequest) =>
+        controlRequest is
             "stop" or "stop it" or "stop that" or "stop talking" or "be quiet" or "be silent" or "shut up" or
             "silence" or "never mind" or "nevermind" or "forget it" or "why won't you stop" or "why won t you stop" or
             "that's enough" or "that s enough" or "that will do" or "that'll do" or "that ll do" or "cut it out" or
             "cut that out" or "no more music" or "no more dancing" or "quiet down";
-    }
+
+    internal static bool IsSpokenControlRequest(string transcript) =>
+        IsSpokenStopRequest(NormalizeControlRequest(transcript)) ||
+        IsVolumeUpRequest(transcript) || IsVolumeDownRequest(transcript) ||
+        IsVolumeQueryRequest(transcript) || TryResolveVolumeLevel(transcript) is not null;
 
     private static bool IsVolumeQueryRequest(string loweredTranscript)
     {
