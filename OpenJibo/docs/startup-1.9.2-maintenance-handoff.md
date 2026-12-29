@@ -107,12 +107,22 @@ recovery path in a disposable detached lab before running a signed trial.
    ```
 
    Wait for the trial command in the first terminal to finish its automatic
-   rollback attempt and release the writer lock. If the result is
-   `rollback-pending`, arm maintenance for the exact recorded launch.
+   rollback attempt and release the writer lock.
    If it reports `baseline-restored`, preserve the result and skip cold
    maintenance. If the final `run` response was lost, follow the
    [cold-maintenance reconciliation steps](startup-stock-cold-maintenance.md#qualify-the-boot-entry)
-   before arming. Verify that the gate refuses maintenance admission on
+   before arming.
+
+   If the result is `rollback-pending` and you have no valid `launch-proof`
+   receipt, save both `launch.bootId` and `launch.launchId` from the private
+   pending `ota-state.json` before arming maintenance or rebooting. Verify
+   that the journal phase is `rollback` and its sequence floor matches the
+   signed offer. This applies whether or not the renderer was pinned.
+   Successful recovery clears the launch record. If either ID is missing,
+   stop before arming. Once the evidence is saved, arm maintenance for the
+   exact recorded launch.
+
+   Verify that the gate refuses maintenance admission on
    the original or arming boot and
    that the exact alias is retired before native discovery on the recovery
    boot. After the cold start, save the single gate JSON object from the boot log
@@ -125,7 +135,7 @@ recovery path in a disposable detached lab before running a signed trial.
    confirm it is absent during maintenance.
 
    Use the command below when you saved a confirmed `launch-proof` receipt.
-   If activation stopped before renderer pinning, use the
+   If you did not capture a valid `launch-proof` receipt, use the
    [manual-ID command in step 4 of the cold-maintenance guide](startup-stock-cold-maintenance.md#qualify-the-boot-entry)
    with the launch IDs from the private pending journal and the independently
    read recovery boot ID. Keep that result with the interrupted-launch
