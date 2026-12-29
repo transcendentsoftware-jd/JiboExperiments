@@ -85,11 +85,7 @@ Leave this setting absent for native execution on hardware.
    `run` command to finish its automatic rollback attempt and release
    the writer lock. Continue only if it reports `rollback-pending`.
    If it already restored the baseline, save the result and skip cold
-   maintenance. As the trusted study owner, arm the pending launch using
-   `armMaintenance(currentBootId, launchId)`, or the prepared device helper's
-   `arm-maintenance` action in the detached environment. The matching
-   `cancel-maintenance` action removes a pending request and leaves
-   the OTA journal and alias as they were.
+   maintenance.
 
    If the final `run` response was lost, use the same attended owner's
    `rollback` command to reconcile the trial even if `status` reports
@@ -103,21 +99,25 @@ Leave this setting absent for native execution on hardware.
      skip cold maintenance.
    - `baseline` from `rollback` means the owner is idle and the journal is at
      baseline. Keep the response and skip cold maintenance.
-   - `rollback-pending` requires the exact recorded launch ID. Keep the
-     response and arm maintenance after the writer operation has finished.
+   - `rollback-pending` requires the exact recorded launch ID. After the
+     writer operation has finished, keep the response and follow the
+     evidence and arming steps below.
 
    Treat an absent response as unresolved and reconcile again before arming.
 
-   If activation stopped before `launch-proof` was available, wait until the
-   writer has finished and the trial reports `rollback-pending`. Before arming
-   or rebooting, read the owner's private `ota-state.json` under the configured
-   OTA root. Confirm `phase` is `rollback` and `floor` matches the signed
-   sequence. Save `launch.bootId` and `launch.launchId` in the private trial
-   evidence. Use `launch.launchId` to arm maintenance. Read the current boot
-   ID independently for the arm command. The original `launch.bootId` is the
-   value for the receipt verifier's manual-ID form, together with
-   `launch.launchId` and the independently read recovery boot ID from step 4.
-   If the pending journal or either launch ID is missing, stop before arming.
+   Before arming or rebooting, preserve both launch IDs. If you have a valid
+   `launch-proof` receipt, use its `bootId` and `launchId`. Otherwise read
+   the owner's private `ota-state.json` under the configured OTA root. Confirm
+   `phase` is `rollback` and `floor` matches the signed sequence, then save
+   `launch.bootId` and `launch.launchId` privately, whether or not the renderer
+   was pinned. Recovery clears the launch record. If either ID is missing,
+   stop before arming.
+
+   As the trusted study owner, read the current boot ID independently and arm
+   the pending launch using `armMaintenance(currentBootId, launchId)` or the
+   prepared `arm-maintenance` action. Use the launch ID preserved above. The
+   matching `cancel-maintenance` action removes the request and leaves the OTA
+   journal and alias as they were.
 3. Exercise a cold start through the candidate. The gate refuses cleanup on
    the original or arming boot and after native admission for the current boot.
    Verify the receipt records the exact retired launch and that the original
@@ -140,7 +140,7 @@ Leave this setting absent for native execution on hardware.
    the service or rebooting. If startup already verified recovery, the same
    process returns the cached receipt for the current boot and sequence.
 
-   For the interrupted-before-pin case, run this from the repository root.
+   If you lack a valid `launch-proof` receipt, run this from the repository root.
    `launch_boot_id` and `launch_id` are the values saved from the pending
    journal in step 2. `recovery_boot_id` is the independent value from this
    boot. Keep the receipt files and IDs private.

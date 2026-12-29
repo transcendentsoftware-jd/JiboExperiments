@@ -119,8 +119,11 @@ recovery path in a disposable detached lab before running a signed trial.
    that the journal phase is `rollback` and its sequence floor matches the
    signed offer. This applies whether or not the renderer was pinned.
    Successful recovery clears the launch record. If either ID is missing,
-   stop before arming. Once the evidence is saved, arm maintenance for the
-   exact recorded launch.
+   stop before arming.
+
+   Once you have a `rollback-pending` response and the writer is idle, arm
+   maintenance using the exact launch ID from the confirmed `launch-proof`
+   receipt or the saved journal. Use the current boot ID for the arm command.
 
    Verify that the gate refuses maintenance admission on
    the original or arming boot and
