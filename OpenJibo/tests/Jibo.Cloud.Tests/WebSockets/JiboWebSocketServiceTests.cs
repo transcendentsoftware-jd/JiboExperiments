@@ -9663,6 +9663,8 @@ public sealed class JiboWebSocketServiceTests
     [InlineData("show me mittens and what", "what is your cloud version", "compound_conversation", "Compoundcloudversion")]
     [InlineData("show me your christmas tree and do something",
         "show me your christmas tree and show me mittens", "compound_pegasus_quips", "Compoundrobotshowmittens")]
+    [InlineData("show me your christmas tree and your",
+        "your mittens", "compound_pegasus_quips", "Compoundrobotshowmittens")]
     public async Task BufferedHotphraseOggAudio_VisualFollowUpWaitsForSpeechBeforeFinishing(
         string partial, string latest, string expectedIntent, string expectedPrompt)
     {

@@ -13776,13 +13776,15 @@ public sealed class JiboInteractionServiceTests
         Assert.NotEmpty(Assert.IsType<string>(sections[1]["text"]));
     }
 
-    [Fact]
-    public async Task BuildDecisionAsync_CompoundWinterDisplays_PreservesBothAnimationsInOrder()
+    [Theory]
+    [InlineData("Let me see your Christmas tree and let me see your mittens.")]
+    [InlineData("Show me your Christmas tree and your mittens.")]
+    [InlineData("Show me your Christmas tree and mittens.")]
+    [InlineData("Show us the Christmas tree and your latest mittens, please.")]
+    [InlineData("Show me Christmas tree and your mittens and stuff.")]
+    public async Task BuildDecisionAsync_CompoundWinterDisplays_PreservesBothAnimationsInOrder(string transcript)
     {
-        var decision = await CreateService().BuildDecisionAsync(new TurnContext
-        {
-            RawTranscript = "Let me see your Christmas tree and let me see your mittens."
-        });
+        var decision = await CreateService().BuildDecisionAsync(new TurnContext { RawTranscript = transcript });
 
         Assert.Equal("compound_pegasus_quips", decision.IntentName);
         var sections = Assert.IsType<Dictionary<string, object?>[]>(decision.SkillPayload?["compound_sections"]);

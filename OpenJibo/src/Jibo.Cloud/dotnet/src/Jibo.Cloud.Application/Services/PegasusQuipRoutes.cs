@@ -15916,11 +15916,13 @@ public static class PegasusQuipRoutes
             if (joinerLength == 0 && !adjacentRequest) continue;
 
             var request = TrimClausePauses(phrase[..boundary]);
-            if (ReadCompoundJoinerLength(tail) > 0 && IsUnresolvedJoinedImageFollowUp(followUp) &&
+            var unresolvedFollowUp = IsUnresolvedJoinedImageFollowUp(followUp);
+            if ((unresolvedFollowUp || followUp is "your" or "the" or "a" or "an") &&
+                ReadCompoundJoinerLength(tail) > 0 &&
                 (SpokenIntents[request].Distinct(StringComparer.Ordinal).Take(2).ToArray() is [var intent]
                     ? IsImageRequestIntent(intent)
                     : MatchSpokenImageObject(request) is not null))
-                return new UnfinishedClause(request, true, followUp, CanFinishFirstRequest: true);
+                return new UnfinishedClause(request, true, followUp, CanFinishFirstRequest: unresolvedFollowUp);
 
             if (followUp.Length > 0 && !IsClippedRequest(followUp))
             {
@@ -16180,13 +16182,13 @@ public static class PegasusQuipRoutes
         var clauses = new List<CompoundClause>(3);
         return FindMatches(phrase) ? match : null;
 
-        bool FindMatches(string remainingPhrase)
+        bool FindMatches(string remainingPhrase, bool sharesImageRequest = false)
         {
             var finalClause = clauses is [{ Intent: "robot_wants_mac_and_cheese" }] &&
                               remainingPhrase is ("do you would you like some hot chop" or "some hot chocolate" or "some hot cocoa")
                 ? "would you like some hot chocolate"
                 : remainingPhrase;
-            if (clauses.Count > 0 && ResolveClause(finalClause) is { } resolvedFinalClause)
+            if (clauses.Count > 0 && ResolveConjunct(finalClause, sharesImageRequest) is { } resolvedFinalClause)
             {
                 if (match is not null) return false;
                 match = [.. clauses, resolvedFinalClause];
@@ -16228,16 +16230,30 @@ public static class PegasusQuipRoutes
                                             ResolveClause(remaining.ToString()) is { Intent: "robot_opinion_of_cheese" };
                 if ((misheardJoinerLength > 0 && adjacentPredecessor is null) ||
                     (separatorLength == 0 && adjacentPredecessor is null && !adjacentForecast && !adjacentActivity && !adjacentCheeseOpinion) ||
-                    ResolveClause(adjacentPredecessor ?? remainingPhrase[..boundary]) is not { } clause ||
+                    ResolveConjunct(adjacentPredecessor ?? remainingPhrase[..boundary], sharesImageRequest) is not { } clause ||
                     adjacentActivity && clause.Intent != "robot_knows_r2d2")
                     continue;
 
                 clauses.Add(clause);
-                if (!FindMatches(remainingPhrase[(boundary + 1 + separatorLength + misheardJoinerLength)..])) return false;
+                if (!FindMatches(remainingPhrase[(boundary + 1 + separatorLength + misheardJoinerLength)..],
+                        separatorLength > 0 && IsImageRequestIntent(clause.Intent)))
+                    return false;
                 clauses.RemoveAt(clauses.Count - 1);
             }
 
             return true;
+        }
+
+        CompoundClause? ResolveConjunct(string clause, bool sharesImageRequest)
+        {
+            var direct = ResolveClause(clause);
+            if (direct is not null || !sharesImageRequest) return direct;
+
+            // Carry a visual request forward to a bare object only when the catalog resolves it.
+            var subject = TrimClausePauses(TranscriptTextNormalizer.StripTrailingCourtesyWords(clause));
+            return MatchSpokenImageObject($"show me {subject}") is { } image && image != clauses[^1].Intent
+                ? new CompoundClause(image)
+                : null;
         }
 
         CompoundClause? ResolveClause(string clause)
