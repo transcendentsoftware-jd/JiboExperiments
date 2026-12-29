@@ -132,7 +132,8 @@ public sealed partial class JiboInteractionService
             }
 
             if (acceptsGeneralCompound &&
-                PegasusQuipRoutes.FindUnfinishedClause(command, sourceTranscript) is { HasSecondCommandWords: true })
+                PegasusQuipRoutes.FindUnfinishedClause(command, sourceTranscript) is
+                    { HasSecondCommandWords: true, CanFinishFirstRequest: false })
                 return new JiboInteractionDecision("compound_request_incomplete",
                     "I missed the end of that. Could you repeat your requests?");
         }

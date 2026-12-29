@@ -15730,22 +15730,22 @@ public static class PegasusQuipRoutes
 
             if (intents.Any())
             {
+                var distinctIntents = intents.Distinct(StringComparer.Ordinal).Take(2).ToArray();
+                if (distinctIntents is not [var intent]) return null;
+
                 if (trailingWords > 0)
                 {
                     var tail = phrase[(boundary + 1)..];
                     var pingPongInterruption = (tail is "attention" or "pay attention") &&
-                        intents.Contains("robot_play_ping_pong", StringComparer.Ordinal) &&
-                        HasUnseparatedAttentionSuffix(sourceTranscript, tail);
-                    var imageRequestWithChatter =
-                        intents.All(intent => ByIntent.GetValueOrDefault(intent)?.ClientIntent == "requestShowImage") &&
-                        IsUnresolvedImageRequestTail(tail, sourceTranscript);
+                        intent == "robot_play_ping_pong" && HasUnseparatedAttentionSuffix(sourceTranscript, tail);
+                    var imageRequestWithChatter = IsImageRequestIntent(intent) &&
+                        (IsUnresolvedImageRequestTail(tail, sourceTranscript) || IsRecoverableJoinedImageTail(intent, tail));
                     if (!pingPongInterruption && !imageRequestWithChatter &&
                         !IsTrailingConversation(tail) && !IsTrailingRecognitionNoise(tail))
                         return null;
                 }
 
-                var distinctIntents = intents.Distinct(StringComparer.Ordinal).Take(2).ToArray();
-                return distinctIntents.Length == 1 ? distinctIntents[0] : null;
+                return intent;
             }
 
             boundary = phrase.LastIndexOf(' ', boundary - 1);
@@ -15759,6 +15759,27 @@ public static class PegasusQuipRoutes
             return !intents.Any() && ResolveSpokenPerformance(request) is { } performance ? [performance] : intents;
         }
     }
+
+    private static bool IsImageRequestIntent(string intent) =>
+        ByIntent.GetValueOrDefault(intent)?.ClientIntent == "requestShowImage";
+
+    private static bool IsRecoverableJoinedImageTail(string intent, string tail)
+    {
+        var joinerLength = ReadCompoundJoinerLength(tail);
+        if (joinerLength == 0) return false;
+
+        var followUp = TrimClausePauses(tail[joinerLength..]);
+        if (IsUnresolvedJoinedImageFollowUp(followUp)) return true;
+
+        // Recover a repeated object only when it resolves to the same registered image.
+        return !SpokenIntents.Contains(followUp) &&
+               SpokenIntents[$"show me {followUp}"].Distinct(StringComparer.Ordinal).Take(2).ToArray() is [var repeated] &&
+               repeated == intent;
+    }
+
+    private static bool IsUnresolvedJoinedImageFollowUp(string followUp) =>
+        followUp is "what" or "who" or "when" or "where" or "why" or "how" ||
+        followUp.Split(' ') is ["do", "something" or "anything"];
 
     private static bool IsUnresolvedImageRequestTail(string tail, string sourceTranscript)
     {
@@ -15806,7 +15827,7 @@ public static class PegasusQuipRoutes
     }
 
     internal readonly record struct UnfinishedClause(
-        string Request, bool HasSecondCommandWords, string? RejoinPrefix = null);
+        string Request, bool HasSecondCommandWords, string? RejoinPrefix = null, bool CanFinishFirstRequest = false);
 
     internal static bool MatchesClippedCompoundContinuation(string partial, string transcript)
     {
@@ -15856,6 +15877,11 @@ public static class PegasusQuipRoutes
             if (joinerLength == 0 && !adjacentRequest) continue;
 
             var request = TrimClausePauses(phrase[..boundary]);
+            if (ReadCompoundJoinerLength(tail) > 0 && IsUnresolvedJoinedImageFollowUp(followUp) &&
+                SpokenIntents[request].Distinct(StringComparer.Ordinal).Take(2).ToArray() is [var intent] &&
+                IsImageRequestIntent(intent))
+                return new UnfinishedClause(request, true, followUp, CanFinishFirstRequest: true);
+
             if (followUp.Length > 0 && !IsClippedRequest(followUp))
             {
                 var collapsed = CollapseImmediateRepeats(followUp);
