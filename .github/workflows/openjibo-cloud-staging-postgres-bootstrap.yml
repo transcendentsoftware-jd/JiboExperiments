@@ -19,6 +19,11 @@ on:
         required: false
         type: boolean
         default: false
+      royal_replay_window:
+        description: Open or close the Royal-only staging replay login window
+        type: choice
+        options: [none, open, close]
+        default: none
 
 concurrency:
   group: openjibo-cloud-staging-postgres-bootstrap
@@ -26,7 +31,7 @@ concurrency:
 
 jobs:
   bootstrap:
-    if: inputs.bootstrap_confirmed == true && !inputs.royal_lease_setup && !inputs.royal_replay_setup
+    if: inputs.bootstrap_confirmed == true && !inputs.royal_lease_setup && !inputs.royal_replay_setup && inputs.royal_replay_window == 'none'
     runs-on: ubuntu-latest
     environment:
       name: openjibo-staging
@@ -73,7 +78,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   royal-database-role:
-    if: (inputs.royal_lease_setup != inputs.royal_replay_setup) && !inputs.bootstrap_confirmed && github.ref == 'refs/heads/codex/royal-staging-lease'
+    if: (inputs.royal_lease_setup != inputs.royal_replay_setup) && !inputs.bootstrap_confirmed && inputs.royal_replay_window == 'none' && github.ref == 'refs/heads/codex/royal-staging-lease'
     runs-on: ubuntu-latest
     environment: openjibo-staging
     permissions:
@@ -121,3 +126,26 @@ jobs:
           trap 'unset PGPASSWORD' EXIT
           psql "host=$host dbname=$database user=$admin sslmode=verify-full sslrootcert=/etc/ssl/certs/ca-certificates.crt connect_timeout=10" \
             -X -f "OpenJibo/scripts/cloud/$script"
+
+  royal-replay-window:
+    if: (inputs.royal_replay_window == 'open' || inputs.royal_replay_window == 'close') && !inputs.bootstrap_confirmed && !inputs.royal_lease_setup && !inputs.royal_replay_setup && github.ref == 'refs/heads/codex/royal-staging-lease'
+    runs-on: ubuntu-latest
+    environment:
+      name: openjibo-staging
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Set the Royal staging replay login window
+        env:
+          OPENJIBO_RESOURCE_GROUP: ${{ secrets.OPENJIBO_RESOURCE_GROUP }}
+          ROYAL_REPLAY_WINDOW: ${{ inputs.royal_replay_window }}
+        run: python3 -I -B OpenJibo/scripts/cloud/royal-staging-replay-window.py "$ROYAL_REPLAY_WINDOW"
