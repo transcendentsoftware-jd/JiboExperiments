@@ -29,6 +29,12 @@ if (RuntimeMaintenanceMode.IsEnabled(builder.Configuration))
     return;
 }
 
+if (IsolatedStagingCredentialProofHost.IsRequested(builder.Configuration))
+{
+    await IsolatedStagingCredentialProofHost.RunAsync(builder);
+    return;
+}
+
 ConfigureOperationalMetrics(builder);
 
 if (ShouldResetDiagnosticsOnStartup(builder.Configuration))
@@ -97,6 +103,12 @@ app.UseWebSockets();
 
 app.Use(async (context, next) =>
 {
+    if (StagingCredentialProofEndpoint.IsProofRequest(context.Request))
+    {
+        await StagingCredentialProofEndpoint.HandleAsync(context, context.RequestAborted);
+        return;
+    }
+
     var skipLogging = PortalLogPollingDiagnosticsState.DisableServerLogsEndpointLogging &&
         context.Request.Path.StartsWithSegments("/api/portal/server/logs");
 
