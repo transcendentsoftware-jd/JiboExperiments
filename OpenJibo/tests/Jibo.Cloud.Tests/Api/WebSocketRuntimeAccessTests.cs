@@ -11,6 +11,50 @@ namespace Jibo.Cloud.Tests.Api;
 
 public sealed partial class WebSocketRequestCoordinatorTests
 {
+ [Theory]
+ [InlineData("listen", true, true)]
+ [InlineData("listen", false, false)]
+ [InlineData("proactive", true, false)]
+ public async Task Only_a_managed_listen_connection_carries_portal_ownership_for_search(
+     string channel, bool managed, bool expectAccount)
+ {
+     var service = CreateWebSocketService(out var store);
+     using var key = Protocol.RuntimePairingCredentialEvidenceTests.Key();
+     var verified = Protocol.RuntimePairingCredentialEvidenceTests.Verify(store);
+     var binding = HubTokenCredentialBinding.FromVerification(verified)!;
+     var evidence = verified.VerifiedProof!.CreatePairingCredentialEvidence(key)!;
+     var authorization = new RuntimeAccessTests.Client();
+     var device = store.GetOrCreateDevice(authorization.Identity.DeviceId, null, null);
+     var owner = store.CreateUser("search-owner@example.invalid", "password123", null, null)!;
+     store.LinkUserToDevice(owner.Id, device.DeviceId, "portal-pairing");
+     var token = store.IssueHubToken(device.DeviceId, false, binding, evidence);
+     using var policy = new HubChannelLeasePolicy(HubChannelLeasePolicyTests.WorkingStore().Object, new byte[32]);
+     string? observedAccount = null;
+     var telemetry = new RecordingWebSocketTelemetrySink
+     {
+         OnOpen = async _ =>
+         {
+             if (RobotAccountSearchSession.Current is { } search &&
+                 await search.IsCurrentAsync(CancellationToken.None))
+                 observedAccount = search.AccountId;
+         }
+     };
+     var coordinator = new WebSocketRequestCoordinator(service,
+         new HomeAssistantWebSocketHandler(new HomeAssistantConnectionRegistry()), telemetry, store)
+     {
+         LeasePolicy = policy,
+         PairingCredentialKey = key,
+         AccessClient = managed ? authorization : new UnavailableRuntimeAccessClient(false)
+     };
+     var socket = new FakeWebSocket(new FakeWebSocketFrame(WebSocketMessageType.Close, []));
+
+     await coordinator.HandleAsync(AccessChannelContext(socket, token, channel));
+
+     Assert.True(socket.Accepted);
+     Assert.Equal(expectAccount ? owner.Id : null, observedAccount);
+     Assert.Null(RobotAccountSearchSession.Current);
+ }
+
  [Theory][InlineData("paid")][InlineData("proactive")][InlineData("unpaid")][InlineData("wrong-device")][InlineData("old-token")][InlineData("no-lease")][InlineData("unavailable")]
  public async Task Paid_profile_requires_current_full_evidence_and_explicit_identity_before_accept(string scenario)
  {

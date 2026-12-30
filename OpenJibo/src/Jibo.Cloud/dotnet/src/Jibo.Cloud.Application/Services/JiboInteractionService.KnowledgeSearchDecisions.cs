@@ -32,9 +32,14 @@ public sealed partial class JiboInteractionService
 
         var isWhoWhatLookup = WikipediaLookupParser.TryParse(transcript, out _);
         var skipKnowledgeSearch = SkillListenOwnership.IsNonQuestionKnowledgeQuery(lowered);
+        var robotAccount = RobotAccountSearchSession.Current;
+        if (accountKnowledgeSearchService is null ||
+            robotAccount is null ||
+            accountSearchBackendResolver?.IsRobotVoiceEnabled(robotAccount.AccountId) != true)
+            robotAccount = null;
         var willSearch =
             !skipKnowledgeSearch &&
-            (isWhoWhatLookup ||
+            (isWhoWhatLookup || robotAccount is not null ||
              (knowledgeSearchService?.IsConfigured == true));
 
         if (willSearch)
@@ -46,7 +51,7 @@ public sealed partial class JiboInteractionService
         try
         {
             return await ResolveChatSearchAsync(turn, catalog, transcript, lowered, greetingPresence,
-                searchFallback, isWhoWhatLookup, skipKnowledgeSearch, searchDeadline.Token);
+                searchFallback, isWhoWhatLookup, skipKnowledgeSearch, robotAccount, searchDeadline.Token);
         }
         catch (OperationCanceledException) when (searchDeadline.IsCancellationRequested &&
                                                  !cancellationToken.IsCancellationRequested)
@@ -66,6 +71,7 @@ public sealed partial class JiboInteractionService
         string? searchFallback,
         bool isWhoWhatLookup,
         bool skipKnowledgeSearch,
+        RobotAccountSearchSession? robotAccount,
         CancellationToken cancellationToken)
     {
         var wikipediaLookup = skipKnowledgeSearch
@@ -76,7 +82,7 @@ public sealed partial class JiboInteractionService
 
         var searchDecision = skipKnowledgeSearch
             ? null
-            : await TryBuildKnowledgeSearchDecisionAsync(transcript, cancellationToken);
+            : await TryBuildKnowledgeSearchDecisionAsync(transcript, cancellationToken, robotAccount);
         if (IsKnowledgeSearchFound(searchDecision))
             return searchDecision!;
 
@@ -185,9 +191,10 @@ public sealed partial class JiboInteractionService
 
     private async Task<JiboInteractionDecision?> TryBuildKnowledgeSearchDecisionAsync(
         string transcript,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RobotAccountSearchSession? robotAccount = null)
     {
-        if (knowledgeSearchService is null || !knowledgeSearchService.IsConfigured)
+        if (robotAccount is null && knowledgeSearchService?.IsConfigured != true)
             return null;
 
         var query = NormalizeCommandPhrase(transcript).Trim();
@@ -198,7 +205,18 @@ public sealed partial class JiboInteractionService
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            result = await knowledgeSearchService.SearchAsync(query, cancellationToken).WaitAsync(cancellationToken);
+            if (robotAccount is null)
+                result = await knowledgeSearchService!.SearchAsync(query, cancellationToken).WaitAsync(cancellationToken);
+            else
+            {
+                if (!await robotAccount.IsCurrentAsync(cancellationToken))
+                    return ChitchatStateMachine.BuildKnowledgeSearchUnavailableDecision();
+
+                result = await accountKnowledgeSearchService!.SearchForAccountAsync(
+                    robotAccount.AccountId, query, cancellationToken).WaitAsync(cancellationToken);
+                if (!await robotAccount.IsCurrentAsync(cancellationToken))
+                    return ChitchatStateMachine.BuildKnowledgeSearchUnavailableDecision();
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

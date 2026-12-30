@@ -432,6 +432,72 @@ public sealed class AmbientTurnProgressPublisherTests
 
 public sealed class SearchThinkingOrderingTests
 {
+    [Theory]
+    [InlineData(true, true, false, false, 1, 0, "knowledge_search")]
+    [InlineData(false, true, false, false, 0, 1, "knowledge_search")]
+    [InlineData(true, false, false, false, 0, 1, "knowledge_search")]
+    [InlineData(true, true, true, false, 0, 0, "knowledge_search_unavailable")]
+    [InlineData(true, true, false, true, 1, 0, "knowledge_search_unavailable")]
+    public async Task BuildDecisionAsync_OnlyUsesAccountSearchWithCurrentOptedInRobotOwnership(
+        bool voiceEnabled, bool trustedSocket, bool transferBefore, bool transferDuring,
+        int accountCalls, int sharedCalls, string expectedIntent)
+    {
+        var store = new InMemoryCloudStateStore();
+        var device = store.GetOrCreateDevice("test-listen-device", null, null);
+        var owner = store.CreateUser("search-owner@example.invalid", "password123", null, null)!;
+        var nextOwner = store.CreateUser("next-owner@example.invalid", "password123", null, null)!;
+        var link = store.LinkUserToDevice(owner.Id, device.DeviceId, "test");
+        void Transfer() => store.LinkUserToDevice(nextOwner.Id, device.DeviceId, "test-transfer");
+        var search = new RecordingRobotSearch(voiceEnabled, transferDuring ? Transfer : null);
+        var service = new JiboInteractionService(
+            new JiboExperienceContentCache(new InMemoryJiboExperienceContentRepository()),
+            new FirstItemRandomizer(), new InMemoryPersonalMemoryStore(),
+            knowledgeSearchService: search,
+            accountKnowledgeSearchService: search,
+            accountSearchBackendResolver: search);
+        using var scope = RobotAccountSearchSession.Bind(trustedSocket
+            ? new RobotAccountSearchSession(store, link, _ => Task.FromResult(true), CancellationToken.None)
+            : null);
+        if (transferBefore) Transfer();
+
+        var decision = await service.BuildDecisionAsync(new TurnContext
+        {
+            RawTranscript = "Who is Andrew Garfield?",
+            NormalizedTranscript = "Who is Andrew Garfield?",
+            DeviceId = device.DeviceId,
+            Attributes = new Dictionary<string, object?> { ["accountId"] = nextOwner.Id }
+        });
+
+        Assert.Equal(expectedIntent, decision.IntentName);
+        Assert.Equal(sharedCalls, search.SharedCalls);
+        Assert.Equal(accountCalls, search.Accounts.Count);
+        Assert.All(search.Accounts, id => Assert.Equal(owner.Id, id));
+    }
+
+    private sealed class RecordingRobotSearch(bool voiceEnabled, Action? duringAccountSearch)
+        : IKnowledgeSearchService, IAccountKnowledgeSearchService, IAccountSearchBackendResolver
+    {
+        public int SharedCalls { get; private set; }
+        public List<string> Accounts { get; } = [];
+        public bool IsConfigured => true;
+        public SearchBackendSpec? Resolve(string authenticatedAccountId) => null;
+        public bool IsRobotVoiceEnabled(string authenticatedAccountId) => voiceEnabled;
+
+        public Task<KnowledgeSearchResult?> SearchAsync(string query, CancellationToken cancellationToken = default)
+        {
+            SharedCalls++;
+            return Task.FromResult<KnowledgeSearchResult?>(new("Shared answer.", SearchBackendKind.ChatGPT));
+        }
+
+        public Task<KnowledgeSearchResult?> SearchForAccountAsync(
+            string authenticatedAccountId, string query, CancellationToken cancellationToken = default)
+        {
+            Accounts.Add(authenticatedAccountId);
+            duringAccountSearch?.Invoke();
+            return Task.FromResult<KnowledgeSearchResult?>(new("Account answer.", SearchBackendKind.ChatGPT));
+        }
+    }
+
     [Fact]
     public async Task BuildDecisionAsync_PublishesPreludeBeforeWikipediaLookup()
     {

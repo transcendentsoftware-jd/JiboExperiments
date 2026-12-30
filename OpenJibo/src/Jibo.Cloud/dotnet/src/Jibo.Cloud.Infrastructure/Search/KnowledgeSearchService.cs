@@ -6,8 +6,9 @@ namespace Jibo.Cloud.Infrastructure.Search;
 public sealed class KnowledgeSearchService(
     SearchBackendOptions options,
     IEnumerable<IKnowledgeSearchProvider> providers,
-    ILogger<KnowledgeSearchService> logger)
-    : IKnowledgeSearchService
+    ILogger<KnowledgeSearchService> logger,
+    IAccountSearchBackendResolver? accountBackendResolver = null)
+    : IKnowledgeSearchService, IAccountKnowledgeSearchService
 {
     private readonly IReadOnlyDictionary<SearchBackendKind, IKnowledgeSearchProvider> _providers =
         providers.ToDictionary(provider => provider.Kind);
@@ -39,10 +40,23 @@ public sealed class KnowledgeSearchService(
         return CombineFailedAttempts(primaryResult, fallbackResult, options.Primary.Kind, options.Fallback.Kind);
     }
 
+    public async Task<KnowledgeSearchResult?> SearchForAccountAsync(
+        string authenticatedAccountId, string query, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(query)) return null;
+
+        if (accountBackendResolver?.Resolve(authenticatedAccountId) is not { IsUsable: true } backend)
+            return KnowledgeSearchResult.Unavailable(SearchBackendKind.None);
+
+        return await TrySearchBackendAsync(backend, query, cancellationToken, authenticatedAccountId);
+    }
+
     private async Task<KnowledgeSearchResult?> TrySearchBackendAsync(
         SearchBackendSpec backendSpec,
         string query,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? accountId = null)
     {
         if (!_providers.TryGetValue(backendSpec.Kind, out var provider))
         {
@@ -53,7 +67,7 @@ public sealed class KnowledgeSearchService(
         }
 
         var result = await provider.SearchAsync(
-            new KnowledgeSearchRequest(query, backendSpec),
+            new KnowledgeSearchRequest(query, backendSpec) { AccountId = accountId },
             cancellationToken);
         return result ?? KnowledgeSearchResult.Unavailable(backendSpec.Kind);
     }

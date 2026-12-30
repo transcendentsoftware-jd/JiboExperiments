@@ -84,6 +84,83 @@ See [speech-to-text setup](#5-speech-to-text-local-whisper-vs-azure-speech) for 
 - `OPENJIBO_ENABLE_LOCAL_WHISPER` — defaults to `true`. Set to `false` if you only plan to use Azure Speech.
 - `OPENJIBO_WHISPER_MODEL` — defaults to `base.en`. Any model name accepted by whisper.cpp's `download-ggml-model.sh`.
 
+### Account-scoped search configuration
+
+Server-side callers with an authenticated account ID can use `IAccountKnowledgeSearchService`.
+Configure the account's provider and reference a credential projected from the server's secret store.
+The current account provider supports OpenAI through the existing ChatGPT backend.
+
+| Configuration key | Example value |
+| --- | --- |
+| `OpenJibo__Search__Accounts__account-a__Backend` | `ChatGPT` |
+| `OpenJibo__Search__Accounts__account-a__CredentialRef` | `account-a-openai` |
+| `OpenJibo__Search__Accounts__account-a__Model` | Optional model override |
+| `OpenJibo__Search__Accounts__account-a__RobotVoiceEnabled` | Optional, defaults to false |
+| `OpenJibo__Search__Credentials__account-a-openai` | Projected secret value |
+
+Use the canonical lowercase account ID from the identity system. Keep the secret value in the
+deployment's secret store. The caller supplies the account ID from its authenticated session or
+an authoritative ownership lookup. A missing configuration or failed account provider call returns
+an unavailable result. Each account has a separate answer cache.
+
+The portal API accepts `POST /api/portal/account/search` with a JSON `query` string
+of up to 500 characters. Send the token issued by account sign-in as an
+`Authorization: Bearer` header. The server takes the account ID from that session.
+An unavailable provider returns HTTP 503. Responses carry `Cache-Control: no-store`.
+
+Opt in to robot voice search only if the account owner wants the account's key used for
+general questions on their paired robots, including questions from guests. Voice search
+requires a listen connection authenticated by managed runtime access and an active channel
+lease. The connection pins the current portal ownership and must reconnect after a transfer
+to use the new owner's settings. Compatibility sockets continue to use the shared search settings.
+The opt-in applies to general question fallback. Weather and other dedicated providers use their
+own settings.
+
+Search operators can filter the API logs for `Account search provider usage` at
+Information level. Group distinct `UsageId` values by account and model to count
+provider attempts. Sum reported input and output tokens separately. Cached input
+tokens are a subset of input tokens. Missing counts are unknown. The events
+contain no prompts, answers, or credentials. OpenJibo's answer-cache hits and
+shared-key requests produce no account usage event. These records support cost
+measurement. The default local log retains 14 daily files. Export the events
+through your existing log collector for longer reporting periods. The
+provider's usage statement remains the source for billing.
+
+### Account search spending limits
+
+Account search requires PostgreSQL cloud state and migration `021_account_search_budgets`.
+Use a pinned OpenAI model in `Model`. Under each account's `Budget` section set
+`MonthlyLimitUsd`, `InputUsdPerMillion`, `OutputUsdPerMillion`, `MaxInputTokens`,
+and `MaxOutputTokens`. Optionally set `CachedInputUsdPerMillion`. Omit the cached
+rate to value all input at the full rate. Use the verified rates for the exact model
+at the default service tier. Review those rates before enabling any account in a
+new environment. A missing policy, database error or insufficient allowance
+prevents the outbound call. Account search has no shared paid fallback.
+
+The UTC calendar-month limit applies to portal and opted-in robot search together.
+PostgreSQL atomically reserves the full configured input and output ceilings per
+request. OpenJibo rejects prompts whose UTF-8 text plus a 256-token framing margin
+exceeds the input ceiling. Validate that ceiling for the pinned model in sandbox.
+The request sets the output ceiling in the provider API. The limit covers OpenJibo
+search only. Configure a separate provider-side cap if the key is used elsewhere.
+
+A response for the configured model and service tier settles the reservation using
+reported token counts. A canceled or unconfirmed request keeps its reservation
+until evidence supports settlement. The usage event ID is also sent as the
+provider's client request ID. If a reported charge exceeds its reservation, the
+ledger records the charge and blocks further requests for that account for the
+month. These checks depend on the configured rates and the provider response.
+
+The ledger stores reserved and settled USD in `AccountSearchBudgetReservations`.
+Use `AccountSearchBudgetMonths.CommittedUsd` for the sum of settled usage and
+outstanding reservations. To reconcile an outstanding row manually, an authorized
+operator can call `SettleAccountSearchBudgetReservation` with the reservation UUID,
+confirmed total USD, and nullable input, cached input, and output token counts, in
+that order. The function settles a row once. Use zero only with evidence that
+there was no charge. If migration and runtime use different PostgreSQL roles,
+grant the runtime role access to select, insert and update the two tables and
+execute the invoker-rights settlement function.
+
 ## 3. Build and start the stack
 
 ```powershell

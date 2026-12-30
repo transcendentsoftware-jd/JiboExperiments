@@ -18,6 +18,66 @@ namespace Jibo.Cloud.Tests.Api;
 
 public sealed class PortalAccountApiTests
 {
+    private const string AccountSearchEndpoint = "/api/portal/account/search";
+
+    [Fact]
+    public async Task AccountSearch_UsesTheSignedInAccountEvenWhenRequestNamesAnother()
+    {
+        var search = new RecordingAccountSearch();
+        await using var factory = CreateFactory(search);
+        using var first = await RegisterAndAuthenticateAsync(factory, "first-search@example.invalid");
+        using var second = await RegisterAndAuthenticateAsync(factory, "second-search@example.invalid");
+        var store = factory.Services.GetRequiredService<ICloudStateStore>();
+        var firstId = store.GetUserByEmail("first-search@example.invalid")!.Id;
+        var secondId = store.GetUserByEmail("second-search@example.invalid")!.Id;
+
+        using var answer = await first.PostAsJsonAsync(AccountSearchEndpoint + "?accountId=" + secondId,
+            new { accountId = secondId, query = " What is a nebula? " });
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        Assert.True(answer.Headers.CacheControl?.NoStore);
+        var payload = await answer.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("found", payload.GetProperty("outcome").GetString());
+        Assert.Equal("A cloud of gas and dust.", payload.GetProperty("answer").GetString());
+        Assert.Equal((firstId, "What is a nebula?"), Assert.Single(search.Requests));
+
+        search.Result = KnowledgeSearchResult.Unavailable(SearchBackendKind.None);
+        using var unavailable = await second.PostAsJsonAsync(AccountSearchEndpoint, new { query = "What is a nebula?" });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        Assert.Equal((secondId, "What is a nebula?"), search.Requests[1]);
+    }
+
+    [Fact]
+    public async Task AccountSearch_RejectsRobotSessionsQueryTokensAndInvalidQueries()
+    {
+        var search = new RecordingAccountSearch();
+        await using var factory = CreateFactory(search);
+        using var account = await RegisterAndAuthenticateAsync(factory, "account-search@example.invalid");
+        using var selected = await PairAndSelectAsync(factory, account);
+        using var anonymous = factory.CreateClient();
+        var sessions = factory.Services.GetRequiredService<PortalSessionService>();
+        using var admin = factory.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            sessions.CreateAdministratorSession().Token);
+
+        foreach (var client in new[] { selected, admin, anonymous })
+        {
+            using var denied = await client.PostAsJsonAsync(AccountSearchEndpoint, new { query = "What is a nebula?" });
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        }
+
+        using var queryToken = await anonymous.PostAsJsonAsync(
+            AccountSearchEndpoint + "?portalSessionToken=" + Uri.EscapeDataString(account.DefaultRequestHeaders.Authorization!.Parameter!),
+            new { query = "What is a nebula?" });
+        Assert.Equal(HttpStatusCode.Unauthorized, queryToken.StatusCode);
+
+        foreach (var query in new[] { " ", new string('a', 501) })
+        {
+            using var invalid = await account.PostAsJsonAsync(AccountSearchEndpoint, new { query });
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        }
+        Assert.Empty(search.Requests);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -404,7 +464,22 @@ public sealed class PortalAccountApiTests
         return client;
     }
 
-    private static WebApplicationFactory<Program> CreateFactory()
+    private sealed class RecordingAccountSearch : IAccountKnowledgeSearchService
+    {
+        public List<(string AccountId, string Query)> Requests { get; } = [];
+
+        public KnowledgeSearchResult Result { get; set; } =
+            new("A cloud of gas and dust.", SearchBackendKind.ChatGPT);
+
+        public Task<KnowledgeSearchResult?> SearchForAccountAsync(
+            string authenticatedAccountId, string query, CancellationToken cancellationToken)
+        {
+            Requests.Add((authenticatedAccountId, query));
+            return Task.FromResult<KnowledgeSearchResult?>(Result);
+        }
+    }
+
+    private static WebApplicationFactory<Program> CreateFactory(IAccountKnowledgeSearchService? search = null)
     {
         var root = Path.Combine(Path.GetTempPath(), $"openjibo-account-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -416,6 +491,11 @@ public sealed class PortalAccountApiTests
                 {
                     services.RemoveAll<IMediaContentStore>();
                     services.AddSingleton<IMediaContentStore>(new FileMediaContentStore(Path.Combine(root, "media")));
+                    if (search is not null)
+                    {
+                        services.RemoveAll<IAccountKnowledgeSearchService>();
+                        services.AddSingleton(search);
+                    }
                 });
                 builder.UseSetting("OpenJibo:Telemetry:DirectoryPath", Path.Combine(root, "websocket"));
                 builder.UseSetting("OpenJibo:ProtocolTelemetry:DirectoryPath", Path.Combine(root, "http"));

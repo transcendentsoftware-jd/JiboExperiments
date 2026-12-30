@@ -111,7 +111,13 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IKnowledgeSearchProvider, WolframAlphaSearchProvider>();
         services.AddSingleton<IKnowledgeSearchProvider, OllamaSearchProvider>();
         services.AddSingleton<IKnowledgeSearchProvider, ChatGptSearchProvider>();
-        services.AddSingleton<IKnowledgeSearchService, KnowledgeSearchService>();
+        services.AddSingleton<IAccountSearchBackendResolver>(
+            _ => new ConfiguredAccountSearchBackendResolver(searchSection));
+        services.AddSingleton(provider => new AccountSearchBilling(searchSection,
+            provider.GetService<IAccountSearchBudgetStore>()));
+        services.AddSingleton<KnowledgeSearchService>();
+        services.AddSingleton<IKnowledgeSearchService>(provider => provider.GetRequiredService<KnowledgeSearchService>());
+        services.AddSingleton<IAccountKnowledgeSearchService>(provider => provider.GetRequiredService<KnowledgeSearchService>());
         services.AddSingleton<IHolidayCalendarProvider>(provider =>
             new NagerDateHolidayCalendarProvider(provider.GetRequiredService<HolidayCalendarOptions>()));
         services.AddSingleton<IHolidayCountdownCatalog>(_ =>
@@ -230,6 +236,7 @@ public static class ServiceCollectionExtensions
                 new UserDataCloudStateSecretProtector(provider.GetRequiredService<UserDataEncryptionService>()));
             services.AddSingleton<IRobotIdentitySuggestionRepository,
                 PostgreSqlRobotIdentitySuggestionRepository>();
+            services.AddSingleton<IAccountSearchBudgetStore, PostgreSqlAccountSearchBudgetStore>();
             services.AddSingleton<IBackupPayloadStore, MediaContentBackupPayloadStore>();
             services.AddSingleton<ICloudStateStore>(provider => new PostgreSqlCloudStateStore(
                 provider.GetRequiredService<PostgreSqlCloudStateDataSource>(),

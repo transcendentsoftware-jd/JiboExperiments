@@ -328,6 +328,50 @@ internal static class PortalEndpoints
             return Results.Json(BuildAccountPayload(user, cloudStateStore, personalMemory));
         });
 
+        app.MapPost("/api/portal/account/search", async (
+            [FromBody] PortalAccountSearchRequest request,
+            HttpContext context,
+            PortalSessionService portalSessionService,
+            ICloudStateStore cloudStateStore,
+            IAccountKnowledgeSearchService search,
+            CancellationToken cancellationToken) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var authorization = context.Request.Headers.Authorization.ToString();
+            if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                return Results.Unauthorized();
+
+            var session = portalSessionService.TryGetSession(authorization["Bearer ".Length..].Trim());
+            if (session?.Kind != PortalSessionService.AccountSessionKind ||
+                session.UserId is not { } userId ||
+                cloudStateStore.GetUserById(userId) is not { } user)
+                return Results.Unauthorized();
+
+            var query = request.Query?.Trim();
+            if (string.IsNullOrEmpty(query) || query.Length > 500)
+                return Results.BadRequest(new { message = "Enter a search query of 1 to 500 characters." });
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
+            KnowledgeSearchResult? result;
+            try
+            {
+                result = await search.SearchForAccountAsync(user.Id, query, deadline.Token);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested &&
+                                                     !cancellationToken.IsCancellationRequested)
+            {
+                return Results.Json(new { outcome = "unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            return result?.Outcome switch
+            {
+                KnowledgeSearchOutcome.Found => Results.Json(new { outcome = "found", answer = result.AnswerText }),
+                KnowledgeSearchOutcome.NotFound => Results.Json(new { outcome = "notFound" }),
+                _ => Results.Json(new { outcome = "unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable)
+            };
+        });
+
         app.MapPost("/api/portal/robots/pair", (
             [FromBody] PairPortalRobotRequest request,
             HttpRequest httpRequest,
@@ -3519,6 +3563,7 @@ internal static class PortalEndpoints
 
     private sealed record PortalAccountRegisterRequest(string? Email, string? Password);
     private sealed record PortalAccountLoginRequest(string? Email, string? Password);
+    private sealed record PortalAccountSearchRequest(string? Query);
     private sealed record PairPortalRobotRequest(string? PortalSessionToken, string? Code);
     private sealed record SelectPortalRobotRequest(string? PortalSessionToken, string? DeviceId);
     private sealed record RenamePortalRobotRequest(string? PortalSessionToken, string? Name);

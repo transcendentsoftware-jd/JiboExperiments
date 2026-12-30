@@ -260,6 +260,7 @@ internal sealed class WebSocketRequestCoordinator(
             return;
         }
         RuntimeAccessSession? accessSession=null;
+        UserDeviceLink? searchOwner = null;
         byte[]? listenPresenceBinding = null;
         if(AccessClient.Enabled)
         {
@@ -274,7 +275,18 @@ internal sealed class WebSocketRequestCoordinator(
                 return channelLease is null||await channelLease.CheckAsync(c);
             });
             if(!await accessSession.CheckAsync(context.RequestAborted)){context.Response.StatusCode=403;return;}
-            if (kind == "neo-hub-listen") listenPresenceBinding = accessBinding;
+            if (kind == "neo-hub-listen")
+            {
+                listenPresenceBinding = accessBinding;
+                try
+                {
+                    searchOwner = cloudStateStore.GetUserDeviceLink(identity.DeviceId);
+                }
+                catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested)
+                {
+                    logger.LogWarning("Could not load portal ownership for robot search ({FailureType}).", ex.GetType().Name);
+                }
+            }
         }
         var ownershipKey = channelLease is null ? ActiveConnectionIdMetadataKey : ActiveConnectionIdMetadataKey + "." + kind;
 
@@ -291,6 +303,13 @@ internal sealed class WebSocketRequestCoordinator(
             : await context.WebSockets.AcceptWebSocketAsync(acceptContext);
         using var connectionLifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         var connectionCancellation = connectionLifetime.Token;
+        using var searchContext = RobotAccountSearchSession.Bind(
+            searchOwner is not null && accessSession is not null && channelLease is not null
+                ? new RobotAccountSearchSession(cloudStateStore, searchOwner,
+                    async cancellation => await channelLease.CheckAsync(cancellation) &&
+                                          await accessSession.CheckAsync(cancellation),
+                    connectionCancellation)
+                : null);
         WebSocket socket=rawSocket;
         using var guardedSocket=accessSession is null?null:new BorrowedAuthorizedWebSocket(rawSocket,GuardLeaseAsync);
         if(guardedSocket is not null)socket=guardedSocket;

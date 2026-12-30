@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -12,7 +13,8 @@ namespace Jibo.Cloud.Infrastructure.Search;
 public sealed class ChatGptSearchProvider(
     HttpClient httpClient,
     SearchBackendOptions options,
-    ILogger<ChatGptSearchProvider> logger)
+    ILogger<ChatGptSearchProvider> logger,
+    AccountSearchBilling? billing = null)
     : IKnowledgeSearchProvider
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -20,8 +22,8 @@ public sealed class ChatGptSearchProvider(
         PropertyNameCaseInsensitive = true
     };
 
-    private readonly ConcurrentDictionary<string, CacheEntry> _cache =
-        new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<CacheKey, CacheEntry> _cache = new();
+    private static readonly EventId AccountUsageEvent = new(4300, "AccountSearchProviderUsage");
 
     public SearchBackendKind Kind => SearchBackendKind.ChatGPT;
 
@@ -47,7 +49,8 @@ public sealed class ChatGptSearchProvider(
 
         // "What do you see?": take a fresh photo with Jibo's camera and let the model describe it.
         // Never cached, since the answer depends on the moment.
-        var cameraUri = CameraUrlOverride ?? RobotCameraSettings.CameraBaseUri;
+        // The self-hosted camera setting is server-wide and has no account ownership.
+        var cameraUri = request.AccountId is null ? CameraUrlOverride ?? RobotCameraSettings.CameraBaseUri : null;
         if (cameraUri is not null && RobotCameraSettings.IsVisionQuestion(request.Query))
         {
             var photo = await TryTakeCameraPhotoAsync(cameraUri, cancellationToken);
@@ -62,7 +65,8 @@ public sealed class ChatGptSearchProvider(
                     photo);
         }
 
-        var cacheKey = BuildCacheKey(request.BackendSpec, model, request.Query.Trim());
+        var credentialDigest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.BackendSpec.Credential)));
+        var cacheKey = new CacheKey(request.AccountId, credentialDigest, model, request.Query.Trim().ToUpperInvariant());
         if (TryGetCachedValue(cacheKey, out var cachedResult))
             return cachedResult;
 
@@ -71,7 +75,11 @@ public sealed class ChatGptSearchProvider(
             request.BackendSpec.Credential,
             model,
             request.Query.Trim(),
-            cancellationToken);
+            cancellationToken,
+            accountId: request.AccountId);
+        if (result is null)
+            return KnowledgeSearchResult.Unavailable(SearchBackendKind.ChatGPT);
+
         SetCachedValue(
             cacheKey,
             result,
@@ -81,19 +89,38 @@ public sealed class ChatGptSearchProvider(
         return result;
     }
 
-    private async Task<KnowledgeSearchResult> TryCompleteAsync(
+    private async Task<KnowledgeSearchResult?> TryCompleteAsync(
         string endpoint,
         string apiKey,
         string model,
         string prompt,
         CancellationToken cancellationToken,
-        byte[]? photo = null)
+        byte[]? photo = null,
+        string? accountId = null)
     {
+        var attempted = false;
+        int? statusCode = null;
+        var outcome = "request_error";
+        JsonElement usage = default;
+        string? responseModel = null;
+        string? responseTier = null;
+        AccountSearchReservation? reservation = null;
         try
         {
             var (systemMessage, userMessage) = JiboKnowledgeSearchPrompts.BuildChatGptMessages(
                 prompt,
                 options.LlmInstructions);
+            if (accountId is not null)
+            {
+                if (billing is null)
+                    return null;
+
+                reservation = await billing.ReserveAsync(accountId, model,
+                    Encoding.UTF8.GetByteCount(systemMessage) + Encoding.UTF8.GetByteCount(userMessage),
+                    cancellationToken);
+                if (reservation is null)
+                    return null;
+            }
             object userContent = photo is null
                 ? userMessage
                 : new object[]
@@ -115,35 +142,106 @@ public sealed class ChatGptSearchProvider(
                 };
             using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint);
             httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+            if (reservation is not null)
+                httpRequest.Headers.Add("X-Client-Request-Id", reservation.Id.ToString("D"));
             httpRequest.Content = JsonContent.Create(
                 new ChatCompletionRequest(
                     model,
                     [
                         new ChatCompletionMessage("system", systemMessage),
                         new ChatCompletionMessage("user", userContent)
-                    ]));
+                    ], MaxCompletionTokens: reservation?.MaxOutputTokens,
+                    ServiceTier: reservation is null ? null : "default"));
 
+            cancellationToken.ThrowIfCancellationRequested();
+            attempted = true;
             using var response = await httpClient.SendAsync(httpRequest, cancellationToken);
+            statusCode = (int)response.StatusCode;
             if (!response.IsSuccessStatusCode)
             {
+                outcome = "http_error";
                 logger.LogWarning("ChatGPT lookup failed with status {StatusCode}.", response.StatusCode);
                 return KnowledgeSearchResult.Unavailable(SearchBackendKind.ChatGPT);
             }
 
+            outcome = "response_error";
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             var parsed = JsonSerializer.Deserialize<ChatCompletionResponse>(body, JsonOptions);
+            if (parsed is not null)
+            {
+                usage = parsed.Usage;
+                if (parsed.Model.ValueKind == JsonValueKind.String)
+                    responseModel = parsed.Model.GetString();
+                if (parsed.ServiceTier.ValueKind == JsonValueKind.String)
+                    responseTier = parsed.ServiceTier.GetString();
+                outcome = "completed";
+            }
             var answerText = KnowledgeSearchResponseFormatter.NormalizeForSpeech(
                 parsed?.Choices?.FirstOrDefault()?.Message?.Content ?? string.Empty);
             return string.IsNullOrWhiteSpace(answerText)
                 ? KnowledgeSearchResult.NotFound(SearchBackendKind.ChatGPT)
                 : new KnowledgeSearchResult(answerText, SearchBackendKind.ChatGPT);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            outcome = "canceled";
+            throw;
+        }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning(exception, "ChatGPT lookup failed for model {Model}.", model);
-            return KnowledgeSearchResult.Unavailable(SearchBackendKind.ChatGPT);
+            logger.LogWarning("ChatGPT lookup failed for model {Model} ({FailureType}).",
+                model, exception.GetType().Name);
+            return accountId is not null && reservation is null
+                ? null
+                : KnowledgeSearchResult.Unavailable(SearchBackendKind.ChatGPT);
+        }
+        finally
+        {
+            if (accountId is not null && reservation is not null)
+            {
+                var input = ReadTokenCount(usage, "prompt_tokens");
+                var output = ReadTokenCount(usage, "completion_tokens");
+                var cached = ReadCachedInput(usage, input);
+                if (attempted)
+                    RecordAccountUsage(reservation.Id, accountId, model, responseModel, responseTier, outcome, statusCode,
+                        input, cached, output);
+
+                using var settlementDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                try
+                {
+                    await billing!.ReconcileAsync(reservation, attempted, responseModel, responseTier, input, cached, output,
+                        settlementDeadline.Token);
+                }
+                catch (Exception exception)
+                {
+                    logger.LogWarning("Account search settlement {UsageId} could not be confirmed ({FailureType}).",
+                        reservation.Id, exception.GetType().Name);
+                }
+            }
         }
     }
+
+    private static long? ReadCachedInput(JsonElement usage, long? input) =>
+        usage.ValueKind == JsonValueKind.Object && usage.TryGetProperty("prompt_tokens_details", out var details) &&
+        ReadTokenCount(details, "cached_tokens") is { } cached && input is { } totalInput && cached <= totalInput
+            ? cached
+            : null;
+
+    private void RecordAccountUsage(Guid id, string accountId, string requestedModel, string? responseModel,
+        string? responseTier, string outcome, int? statusCode, long? input, long? cachedInput, long? output)
+    {
+        logger.LogInformation(AccountUsageEvent,
+            "Account search provider usage {UsageId} account={AccountId} provider={Provider} requestedModel={RequestedModel} " +
+            "responseModel={ResponseModel} tier={ResponseTier} outcome={ProviderOutcome} status={HttpStatusCode} " +
+            "inputTokens={InputTokens} cachedInputTokens={CachedInputTokens} outputTokens={OutputTokens}",
+            id, accountId, "openai", requestedModel, responseModel, responseTier, outcome, statusCode, input, cachedInput, output);
+    }
+
+    private static long? ReadTokenCount(JsonElement value, string property) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(property, out var tokens) &&
+        tokens.ValueKind == JsonValueKind.Number && tokens.TryGetInt64(out var count) && count >= 0
+            ? count
+            : null;
 
     // Jibo's media service: POST /media/photo {"camera":1,"type":2,"filters":[]} -> {"id":"..."},
     // then GET /media/photo?id=... returns the JPEG (camera 1 = right, type 2 = snapshot).
@@ -208,12 +306,7 @@ public sealed class ChatGptSearchProvider(
         return null;
     }
 
-    private static string BuildCacheKey(SearchBackendSpec spec, string model, string query)
-    {
-        return $"chatgpt|{spec.Credential}|{model}|{query}";
-    }
-
-    private bool TryGetCachedValue(string cacheKey, out KnowledgeSearchResult? result)
+    private bool TryGetCachedValue(CacheKey cacheKey, out KnowledgeSearchResult? result)
     {
         result = null;
         if (!_cache.TryGetValue(cacheKey, out var entry) || entry.ExpiresAtUtc <= DateTimeOffset.UtcNow)
@@ -223,12 +316,14 @@ public sealed class ChatGptSearchProvider(
         return true;
     }
 
-    private void SetCachedValue(string cacheKey, KnowledgeSearchResult? result, int ttlSeconds)
+    private void SetCachedValue(CacheKey cacheKey, KnowledgeSearchResult? result, int ttlSeconds)
     {
         _cache[cacheKey] = new CacheEntry(
             result,
             DateTimeOffset.UtcNow.AddSeconds(Math.Max(1, ttlSeconds)));
     }
+
+    private readonly record struct CacheKey(string? AccountId, string CredentialDigest, string Model, string Query);
 
     private sealed record CacheEntry(KnowledgeSearchResult? Result, DateTimeOffset ExpiresAtUtc);
 
@@ -236,7 +331,11 @@ public sealed class ChatGptSearchProvider(
         [property: JsonPropertyName("model")] string Model,
         [property: JsonPropertyName("messages")]
         IReadOnlyList<ChatCompletionMessage> Messages,
-        [property: JsonPropertyName("stream")] bool Stream = false);
+        [property: JsonPropertyName("stream")] bool Stream = false,
+        [property: JsonPropertyName("max_completion_tokens"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        int? MaxCompletionTokens = null,
+        [property: JsonPropertyName("service_tier"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? ServiceTier = null);
 
     private sealed record ChatCompletionMessage(
         [property: JsonPropertyName("role")] string Role,
@@ -244,6 +343,9 @@ public sealed class ChatGptSearchProvider(
         object Content);
 
     private sealed record ChatCompletionResponse(
+        [property: JsonPropertyName("model")] JsonElement Model,
+        [property: JsonPropertyName("usage")] JsonElement Usage,
+        [property: JsonPropertyName("service_tier")] JsonElement ServiceTier,
         [property: JsonPropertyName("choices")]
         IReadOnlyList<ChatCompletionChoice>? Choices);
 
