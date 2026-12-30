@@ -9,6 +9,11 @@ on:
         required: true
         type: boolean
         default: false
+      royal_lease_setup:
+        description: Prepare only Royal's dormant sandbox channel-lease role
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: openjibo-cloud-staging-postgres-bootstrap
@@ -16,7 +21,7 @@ concurrency:
 
 jobs:
   bootstrap:
-    if: inputs.bootstrap_confirmed == true
+    if: inputs.bootstrap_confirmed == true && !inputs.royal_lease_setup
     runs-on: ubuntu-latest
     environment:
       name: openjibo-staging
@@ -61,3 +66,40 @@ jobs:
             echo "The dedicated deployer, dormant runtime principals, and Key Vault credential were created or verified."
             echo "No runtime login credential was created and no application was deployed."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  royal-lease:
+    if: inputs.royal_lease_setup && !inputs.bootstrap_confirmed && github.ref == 'refs/heads/codex/royal-staging-lease'
+    runs-on: ubuntu-latest
+    environment: openjibo-staging
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      OPENJIBO_RESOURCE_GROUP: ${{ secrets.OPENJIBO_RESOURCE_GROUP }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Provision dormant function-only role
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$OPENJIBO_RESOURCE_GROUP" == rg-openjibo-staging ]]
+          server=psql-openjibo-managed-gepetg3y
+          vault=kv-openjib-manag-gepetg
+          host="$server.postgres.database.azure.com"
+          admin="$(az postgres flexible-server show -g "$OPENJIBO_RESOURCE_GROUP" -n "$server" --query administratorLogin -o tsv)"
+          [[ "$admin" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]
+          password="$(az keyvault secret show --vault-name "$vault" --name openjibo-postgres-admin-password --query value -o tsv --only-show-errors)"
+          [[ -n "$password" ]]
+          echo "::add-mask::$password"
+          export PGPASSWORD="$password"
+          unset password
+          trap 'unset PGPASSWORD' EXIT
+          psql "host=$host dbname=openjibo_state user=$admin sslmode=verify-full sslrootcert=/etc/ssl/certs/ca-certificates.crt connect_timeout=10" \
+            -X -f OpenJibo/scripts/cloud/royal-staging-channel-lease-role.sql
