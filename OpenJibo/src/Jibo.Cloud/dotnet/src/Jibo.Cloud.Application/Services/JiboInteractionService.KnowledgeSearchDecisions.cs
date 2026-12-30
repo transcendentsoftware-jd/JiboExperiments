@@ -235,7 +235,7 @@ public sealed partial class JiboInteractionService
             KnowledgeSearchOutcome.Found when !string.IsNullOrWhiteSpace(result.AnswerText) =>
                 ChitchatStateMachine.BuildKnowledgeSearchResponseDecision(
                     KnowledgeSearchSpokenReplyFormatter.FormatReply(result.AnswerText, result.BackendKind)),
-            KnowledgeSearchOutcome.Unavailable =>
+            KnowledgeSearchOutcome.Unavailable or KnowledgeSearchOutcome.BudgetLimitReached =>
                 ChitchatStateMachine.BuildKnowledgeSearchUnavailableDecision(),
             _ => ChitchatStateMachine.BuildKnowledgeSearchNotFoundDecision(transcript)
         };

@@ -44,6 +44,13 @@ public sealed class PortalAccountApiTests
         using var unavailable = await second.PostAsJsonAsync(AccountSearchEndpoint, new { query = "What is a nebula?" });
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
         Assert.Equal((secondId, "What is a nebula?"), search.Requests[1]);
+
+        search.Result = new KnowledgeSearchResult(string.Empty, SearchBackendKind.ChatGPT,
+            KnowledgeSearchOutcome.BudgetLimitReached);
+        using var denied = await second.PostAsJsonAsync(AccountSearchEndpoint, new { query = "What is a nebula?" });
+        Assert.Equal(HttpStatusCode.TooManyRequests, denied.StatusCode);
+        var limitPayload = await denied.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("budgetLimitReached", limitPayload.GetProperty("outcome").GetString());
     }
 
     [Fact]

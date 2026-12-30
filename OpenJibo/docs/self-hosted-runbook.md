@@ -107,6 +107,7 @@ The portal API accepts `POST /api/portal/account/search` with a JSON `query` str
 of up to 500 characters. Send the token issued by account sign-in as an
 `Authorization: Bearer` header. The server takes the account ID from that session.
 An unavailable provider returns HTTP 503. Responses carry `Cache-Control: no-store`.
+An exhausted account budget returns HTTP 429 with outcome `budgetLimitReached`.
 
 Opt in to robot voice search only if the account owner wants the account's key used for
 general questions on their paired robots, including questions from guests. Voice search

@@ -14,35 +14,36 @@ public interface IAccountSearchBudgetStore
 
 public sealed class AccountSearchBilling(IConfiguration? searchConfiguration, IAccountSearchBudgetStore? store)
 {
-    internal async Task<AccountSearchReservation?> ReserveAsync(string accountId, string model, int promptBytes,
+    internal async Task<(AccountSearchReservation? Reservation, bool LimitReached)> ReserveAsync(
+        string accountId, string model, int promptBytes,
         CancellationToken cancellationToken)
     {
         if (store is null || searchConfiguration is null || accountId.Length is < 1 or > 128 ||
             !accountId.All(ch => char.IsAsciiLetterLower(ch) || char.IsAsciiDigit(ch) || ch is '-' or '_' or '.'))
-            return null;
+            return (null, false);
 
         var profile = searchConfiguration.GetSection("Accounts").GetSection(accountId);
         var budget = profile.GetSection("Budget");
         if (!string.Equals(profile["Model"], model, StringComparison.Ordinal) ||
-            !TryReadUsd(budget["MonthlyLimitUsd"], out var limit) || limit == 0 ||
+            !TryReadUsd(budget["MonthlyLimitUsd"], out var limit) ||
             !TryReadUsd(budget["InputUsdPerMillion"], out var inputRate) || inputRate == 0 ||
             !TryReadUsd(budget["OutputUsdPerMillion"], out var outputRate) || outputRate == 0 ||
             !int.TryParse(budget["MaxInputTokens"], out var maxInput) || maxInput is < 257 or > 1_000_000 ||
             !int.TryParse(budget["MaxOutputTokens"], out var maxOutput) || maxOutput is < 1 or > 8192 ||
             promptBytes > maxInput - 256)
-            return null;
+            return (null, false);
 
         var cachedInputRate = inputRate;
         if (budget["CachedInputUsdPerMillion"] is { } cached &&
             (!TryReadUsd(cached, out cachedInputRate) || cachedInputRate > inputRate))
-            return null;
+            return (null, false);
 
         // Reserve the entire configured prompt ceiling at the uncached rate.
         var reservedUsd = Cost(maxInput, 0, maxOutput, inputRate, cachedInputRate, outputRate);
         var id = Guid.NewGuid();
         return await store.ReserveAsync(id, accountId, model, reservedUsd, limit, cancellationToken)
-            ? new AccountSearchReservation(id, model, maxOutput, inputRate, cachedInputRate, outputRate)
-            : null;
+            ? (new AccountSearchReservation(id, model, maxOutput, inputRate, cachedInputRate, outputRate), false)
+            : (null, true);
     }
 
     internal Task ReconcileAsync(AccountSearchReservation reservation, bool attempted, string? responseModel,

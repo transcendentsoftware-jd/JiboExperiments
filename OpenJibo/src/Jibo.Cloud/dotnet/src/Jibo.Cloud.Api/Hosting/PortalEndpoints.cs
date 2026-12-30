@@ -368,6 +368,8 @@ internal static class PortalEndpoints
             {
                 KnowledgeSearchOutcome.Found => Results.Json(new { outcome = "found", answer = result.AnswerText }),
                 KnowledgeSearchOutcome.NotFound => Results.Json(new { outcome = "notFound" }),
+                KnowledgeSearchOutcome.BudgetLimitReached => Results.Json(new { outcome = "budgetLimitReached" },
+                    statusCode: StatusCodes.Status429TooManyRequests),
                 _ => Results.Json(new { outcome = "unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable)
             };
         });

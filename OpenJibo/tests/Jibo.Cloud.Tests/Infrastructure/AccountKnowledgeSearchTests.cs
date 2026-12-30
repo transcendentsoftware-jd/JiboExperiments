@@ -113,7 +113,8 @@ public sealed class AccountKnowledgeSearchTests
 
         var result = await service.SearchForAccountAsync("account-a", "What is my answer?");
 
-        Assert.Equal(KnowledgeSearchOutcome.Unavailable, result?.Outcome);
+        Assert.Equal(configured ? KnowledgeSearchOutcome.BudgetLimitReached : KnowledgeSearchOutcome.Unavailable,
+            result?.Outcome);
         Assert.Empty(handler.Credentials);
         Assert.Equal(configured ? 1 : 0, budget.Reservations.Count);
     }

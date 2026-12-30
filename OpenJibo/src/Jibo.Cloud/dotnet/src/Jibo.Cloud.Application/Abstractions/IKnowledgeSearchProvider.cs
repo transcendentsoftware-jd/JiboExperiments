@@ -4,7 +4,8 @@ public enum KnowledgeSearchOutcome
 {
     Found,
     NotFound,
-    Unavailable
+    Unavailable,
+    BudgetLimitReached
 }
 
 public interface IKnowledgeSearchProvider

@@ -80,6 +80,9 @@ public sealed class ChatGptSearchProvider(
         if (result is null)
             return KnowledgeSearchResult.Unavailable(SearchBackendKind.ChatGPT);
 
+        if (result.Outcome == KnowledgeSearchOutcome.BudgetLimitReached)
+            return result;
+
         SetCachedValue(
             cacheKey,
             result,
@@ -115,9 +118,13 @@ public sealed class ChatGptSearchProvider(
                 if (billing is null)
                     return null;
 
-                reservation = await billing.ReserveAsync(accountId, model,
+                var budget = await billing.ReserveAsync(accountId, model,
                     Encoding.UTF8.GetByteCount(systemMessage) + Encoding.UTF8.GetByteCount(userMessage),
                     cancellationToken);
+                if (budget.LimitReached)
+                    return new KnowledgeSearchResult(string.Empty, SearchBackendKind.ChatGPT,
+                        KnowledgeSearchOutcome.BudgetLimitReached);
+                reservation = budget.Reservation;
                 if (reservation is null)
                     return null;
             }
