@@ -16,13 +16,16 @@ public sealed class CloudStateCalendarReportProvider(ICloudStateStore cloudState
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(_clock.GetUtcNow(), zone).DateTime);
         var tomorrow = today.AddDays(1);
 
+        var memberId = turn.Attributes.TryGetValue("personId", out var person) ? person as string : null;
         var calendarEvents = cloudStateStore.GetCalendarEvents(loopId)
-            .Where(static calendarEvent => calendarEvent.IsEnabled)
+            .Where(calendarEvent => calendarEvent.IsEnabled &&
+                string.Equals(calendarEvent.MemberId, memberId, StringComparison.OrdinalIgnoreCase))
             .Where(calendarEvent => calendarEvent.Date != default)
             .ToArray();
 
         var holidays = cloudStateStore.GetHolidays(loopId)
-            .Where(static holiday => holiday.IsEnabled)
+            .Where(holiday => holiday.IsEnabled && (string.IsNullOrWhiteSpace(holiday.MemberId) ||
+                string.Equals(holiday.MemberId, memberId, StringComparison.OrdinalIgnoreCase)))
             .Where(holiday => holiday.Date != default)
             .ToArray();
 

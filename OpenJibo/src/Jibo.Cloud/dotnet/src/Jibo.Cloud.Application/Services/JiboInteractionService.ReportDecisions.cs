@@ -206,10 +206,52 @@ public sealed partial class JiboInteractionService
         return snapshot with { LocationName = preferredLocationName.Trim() };
     }
 
+    private TurnContext? ScopePrivateReportToSpeaker(TurnContext turn)
+    {
+        // Only the speaker recognized on this turn can request private report data.
+        if (cloudStateStore is null || ReadKnownGreetingSpeaker(turn) is not { } speaker ||
+            string.Equals(speaker, "NOT_TRAINED", StringComparison.OrdinalIgnoreCase) ||
+            JiboIdentityResolver.FindRegisteredRobotLoop(
+                ReadTenantAttribute(turn, "registeredRobotId"), cloudStateStore) is not { } loop ||
+            JiboIdentityResolver.FindLoopMember(cloudStateStore, loop.LoopId, name: null, memberId: speaker) is not { } member)
+            return null;
+
+        return new TurnContext
+        {
+            TurnId = turn.TurnId,
+            SessionId = turn.SessionId,
+            TimestampUtc = turn.TimestampUtc,
+            InputMode = turn.InputMode,
+            SourceKind = turn.SourceKind,
+            WakePhrase = turn.WakePhrase,
+            RawTranscript = turn.RawTranscript,
+            NormalizedTranscript = turn.NormalizedTranscript,
+            DeviceId = turn.DeviceId,
+            HostName = turn.HostName,
+            RequestId = turn.RequestId,
+            ProtocolService = turn.ProtocolService,
+            ProtocolOperation = turn.ProtocolOperation,
+            FirmwareVersion = turn.FirmwareVersion,
+            ApplicationVersion = turn.ApplicationVersion,
+            Locale = turn.Locale,
+            TimeZone = turn.TimeZone,
+            IsFollowUpEligible = turn.IsFollowUpEligible,
+            Attributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["loopId"] = loop.LoopId,
+                ["personId"] = member.Id
+            }
+        };
+    }
+
     private async Task<JiboInteractionDecision> BuildCommuteReportDecisionAsync(
         TurnContext turn,
         CancellationToken cancellationToken)
     {
+        if (ScopePrivateReportToSpeaker(turn) is not { } memberTurn)
+            return new JiboInteractionDecision("commute",
+                "I need to recognize who's speaking before I share commute information.");
+
         var catalog = await contentCache.GetCatalogAsync(cancellationToken);
 
         if (commuteReportProvider is null)
@@ -220,7 +262,7 @@ public sealed partial class JiboInteractionService
         CommuteReportSnapshot? snapshot;
         try
         {
-            snapshot = await commuteReportProvider.GetReportAsync(turn, cancellationToken);
+            snapshot = await commuteReportProvider.GetReportAsync(memberTurn, cancellationToken);
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -262,6 +304,10 @@ public sealed partial class JiboInteractionService
         TurnContext turn,
         CancellationToken cancellationToken)
     {
+        if (ScopePrivateReportToSpeaker(turn) is not { } memberTurn)
+            return new JiboInteractionDecision("calendar",
+                "I need to recognize who's speaking before I share a calendar.");
+
         var catalog = await contentCache.GetCatalogAsync(cancellationToken);
 
         if (calendarReportProvider is null)
@@ -274,7 +320,7 @@ public sealed partial class JiboInteractionService
         CalendarReportSnapshot? snapshot;
         try
         {
-            snapshot = await calendarReportProvider.GetReportAsync(turn, cancellationToken);
+            snapshot = await calendarReportProvider.GetReportAsync(memberTurn, cancellationToken);
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {

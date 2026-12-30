@@ -121,7 +121,12 @@ public sealed partial class JiboInteractionService
                 string.Equals(clientIntent, "userLikesThing", StringComparison.OrdinalIgnoreCase) &&
                 (IsPreferenceSetStatement(loweredTranscript) || IsPreferenceSetAttempt(loweredTranscript)))
                 return "memory_set_preference";
-            return quip;
+            return quip switch
+            {
+                "robot_explains_appointment_report" => "calendar",
+                "robot_explains_commute_report" => "commute",
+                _ => quip
+            };
         }
 
         if (!isSkillOwnedListen && !isYesNoTurn && !isTimerValueTurn && !isAlarmValueTurn &&
@@ -2799,10 +2804,16 @@ public sealed partial class JiboInteractionService
 
         if (IsWeatherRequest(loweredTranscript)) return "weather";
 
-        if (MatchesAny(loweredTranscript, "calendar", "schedule", "what's on my calendar", "what is on my calendar"))
+        if (string.Equals(clientIntent, "requestCalendar", StringComparison.OrdinalIgnoreCase) ||
+            MatchesAny(quipPhrase, "calendar", "my calendar", "schedule", "my schedule", "whats on my calendar", "what s on my calendar",
+                "what is on my calendar", "what is on my schedule", "what s on my schedule", "whats on my schedule",
+                "what is on my calendar today", "what s on my calendar today", "whats on my calendar today"))
             return "calendar";
 
-        if (MatchesAny(loweredTranscript, "commute", "traffic", "drive to work", "how long to work")) return "commute";
+        if (string.Equals(clientIntent, "requestCommute", StringComparison.OrdinalIgnoreCase) ||
+            MatchesAny(quipPhrase, "commute", "my commute", "traffic", "drive to work", "how long to work",
+                "how is my commute", "how s my commute", "hows my commute", "how long is my commute"))
+            return "commute";
 
         if (MatchesAny(
                 loweredTranscript,

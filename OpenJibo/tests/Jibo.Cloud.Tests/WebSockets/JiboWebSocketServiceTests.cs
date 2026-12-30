@@ -11648,6 +11648,50 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Fact]
+    public async Task StandaloneReportSocket_DoesNotReuseThePreviousTurnsRecognizedSpeaker()
+    {
+        var robot = _store.GetOrCreateDevice("report-fixture-robot", "1.9.2", "1.0.21");
+        var loop = _store.AddLoop("Report test", _store.GetAccount().AccountId, robot.RobotId, robot.RobotId);
+        var member = _store.AddLoopMember(loop.LoopId, null, null, "Casey", null, null, null, false, "member");
+        _store.UpsertCalendarEvent(new CalendarEventRecord
+        {
+            LoopId = loop.LoopId, MemberId = member.Id, Summary = "Private appointment",
+            Date = DateOnly.FromDateTime(DateTime.UtcNow)
+        });
+        var token = _store.IssueHubToken(robot.DeviceId);
+        var service = CreateService(_store,
+            calendarReportProvider: new Jibo.Cloud.Infrastructure.Calendar.CloudStateCalendarReportProvider(_store),
+            useCloudStateForInteraction: true);
+
+        async Task<IReadOnlyList<WebSocketReply>> SendAsync(string type, string transaction, object data)
+        {
+            return await service.HandleMessageAsync(new WebSocketMessageEnvelope
+            {
+                HostName = "neo-hub.jibo.com", Path = "/listen", Kind = "neo-hub-listen", Token = token,
+                Text = JsonSerializer.Serialize(new { type, transID = transaction, data })
+            });
+        }
+
+        await SendAsync("CONTEXT", "known", new
+        {
+            runtime = new
+            {
+                loop = new { jibo = new { id = robot.RobotId }, users = new[] { new { id = member.Id, firstName = "Casey" } } },
+                perception = new { speaker = member.Id },
+                location = new { timeZone = "UTC" }
+            }
+        });
+        var recognized = await SendAsync("CLIENT_ASR", "known", new { text = "What's on my calendar?" });
+        var unknown = await SendAsync("CLIENT_ASR", "unknown", new { text = "What's on my calendar?" });
+
+        var allowed = Assert.Single(recognized, reply => ReadReplyType(reply) == "SKILL_ACTION");
+        var denied = Assert.Single(unknown, reply => ReadReplyType(reply) == "SKILL_ACTION");
+        Assert.Contains("Private appointment", allowed.Text);
+        Assert.Contains("recognize who", denied.Text);
+        Assert.DoesNotContain("Private appointment", denied.Text);
+    }
+
+    [Fact]
     public async Task ClientAsrPersonalReport_StateMachinePersistsAcrossTurns()
     {
         const string stateKey = "personalReportState";
@@ -11733,14 +11777,9 @@ public sealed class JiboWebSocketServiceTests
                     .GetString());
         }
 
-        using (var skillPayload = JsonDocument.Parse(identifyReplies[2].Text!))
-        {
-            var play = skillPayload.RootElement.GetProperty("data").GetProperty("action").GetProperty("config")
-                .GetProperty("jcp").GetProperty("config").GetProperty("play");
-            var esml = Assert.IsType<string>(play.GetProperty("esml").GetString());
-            Assert.Contains("trouble connecting to my sources", esml);
-            Assert.DoesNotContain("<style", esml);
-        }
+        Assert.Equal("SKILL_ACTION", ReadReplyType(identifyReplies[2]));
+        Assert.Contains("recognize who", identifyReplies[2].Text);
+        Assert.DoesNotContain("<style", identifyReplies[2].Text);
 
         session = _store.FindSessionByToken(token);
         Assert.NotNull(session);
