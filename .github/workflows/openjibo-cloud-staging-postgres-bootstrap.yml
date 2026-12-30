@@ -14,6 +14,11 @@ on:
         required: false
         type: boolean
         default: false
+      royal_replay_setup:
+        description: Prepare only Royal's dormant sandbox replay admission role
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: openjibo-cloud-staging-postgres-bootstrap
@@ -21,7 +26,7 @@ concurrency:
 
 jobs:
   bootstrap:
-    if: inputs.bootstrap_confirmed == true && !inputs.royal_lease_setup
+    if: inputs.bootstrap_confirmed == true && !inputs.royal_lease_setup && !inputs.royal_replay_setup
     runs-on: ubuntu-latest
     environment:
       name: openjibo-staging
@@ -67,8 +72,8 @@ jobs:
             echo "No runtime login credential was created and no application was deployed."
           } >> "$GITHUB_STEP_SUMMARY"
 
-  royal-lease:
-    if: inputs.royal_lease_setup && !inputs.bootstrap_confirmed && github.ref == 'refs/heads/codex/royal-staging-lease'
+  royal-database-role:
+    if: (inputs.royal_lease_setup != inputs.royal_replay_setup) && !inputs.bootstrap_confirmed && github.ref == 'refs/heads/codex/royal-staging-lease'
     runs-on: ubuntu-latest
     environment: openjibo-staging
     permissions:
@@ -87,9 +92,22 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Provision dormant function-only role
         shell: bash
+        env:
+          ROYAL_REPLAY_SETUP: ${{ inputs.royal_replay_setup }}
         run: |
           set -euo pipefail
           [[ "$OPENJIBO_RESOURCE_GROUP" == rg-openjibo-staging ]]
+          case "$ROYAL_REPLAY_SETUP" in
+            true)
+              script=royal-staging-replay-admission-role.sql
+              database=postgres
+              ;;
+            false)
+              script=royal-staging-channel-lease-role.sql
+              database=openjibo_state
+              ;;
+            *) exit 2 ;;
+          esac
           server=psql-openjibo-managed-gepetg3y
           vault=kv-openjib-manag-gepetg
           host="$server.postgres.database.azure.com"
@@ -101,5 +119,5 @@ jobs:
           export PGPASSWORD="$password"
           unset password
           trap 'unset PGPASSWORD' EXIT
-          psql "host=$host dbname=openjibo_state user=$admin sslmode=verify-full sslrootcert=/etc/ssl/certs/ca-certificates.crt connect_timeout=10" \
-            -X -f OpenJibo/scripts/cloud/royal-staging-channel-lease-role.sql
+          psql "host=$host dbname=$database user=$admin sslmode=verify-full sslrootcert=/etc/ssl/certs/ca-certificates.crt connect_timeout=10" \
+            -X -f "OpenJibo/scripts/cloud/$script"
