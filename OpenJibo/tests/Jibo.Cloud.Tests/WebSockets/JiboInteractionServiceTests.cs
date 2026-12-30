@@ -20928,6 +20928,7 @@ public sealed class JiboInteractionServiceTests
     [Theory]
     [InlineData("What's on my calendar?", null, "calendar", "Casey appointment")]
     [InlineData("Do I have any appointments?", null, "calendar", "Casey appointment")]
+    [InlineData("What's on my calendar tomorrow?", null, "calendar", "Casey tomorrow")]
     [InlineData("", "requestCalendar", "calendar", "Casey appointment")]
     [InlineData("How's my commute?", null, "commute", "31")]
     [InlineData("How long will it take me to get to work?", null, "commute", "31")]
@@ -20947,6 +20948,10 @@ public sealed class JiboInteractionServiceTests
         store.UpsertCalendarEvent(new CalendarEventRecord
         {
             LoopId = loopId, MemberId = memberId, Date = today, Summary = "Casey appointment", IsAllDay = true
+        });
+        store.UpsertCalendarEvent(new CalendarEventRecord
+        {
+            LoopId = loopId, MemberId = memberId, Date = today.AddDays(1), Summary = "Casey tomorrow", IsAllDay = true
         });
         store.UpsertCommuteProfile(new CommuteProfileRecord
         {
@@ -20973,6 +20978,7 @@ public sealed class JiboInteractionServiceTests
         Assert.Contains(expected, decision.ReplyText);
         Assert.DoesNotContain("Jamie's private appointment", decision.ReplyText);
         Assert.DoesNotContain("92", decision.ReplyText);
+        if (expected == "Casey tomorrow") Assert.DoesNotContain("Casey appointment", decision.ReplyText);
         Assert.False(decision.SkillPayload!.ContainsKey("calendar_view_enabled"));
     }
 
@@ -20992,7 +20998,7 @@ public sealed class JiboInteractionServiceTests
         var (loopId, memberId, attributes) = ArrangeVerifiedReportSpeaker(store);
         var otherLoop = store.AddLoop("Other household", "other-account", "other-robot", "other-robot");
         var otherMember = store.AddLoopMember(otherLoop.LoopId, null, null, "Jamie", null, null, null, false, "member");
-        attributes["registeredRobotId"] = registered ? attributes["registeredRobotId"] : null;
+        if (!registered) attributes.Remove(JiboInteractionService.PrivateReportRobotKey);
         attributes["loopId"] = loopId;
         attributes["personId"] = memberId;
         attributes["speakerId"] = memberId;
@@ -21084,15 +21090,12 @@ public sealed class JiboInteractionServiceTests
         return (loop.LoopId, member.Id, new Dictionary<string, object?>
         {
             ["registeredRobotId"] = loop.RobotId,
+            [JiboInteractionService.PrivateReportRobotKey] = loop.RobotId,
             ["robotId"] = loop.RobotId,
             ["accountId"] = loop.OwnerAccountId,
             ["context"] = System.Text.Json.JsonSerializer.Serialize(new
             {
-                runtime = new
-                {
-                    perception = new { speaker = member.Id },
-                    loop = new { users = new[] { new { id = member.Id, firstName = "Casey" } } }
-                }
+                runtime = new { perception = new { speaker = member.Id } }
             })
         });
     }

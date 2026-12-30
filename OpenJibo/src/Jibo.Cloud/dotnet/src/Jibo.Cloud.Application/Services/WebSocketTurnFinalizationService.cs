@@ -520,6 +520,7 @@ public sealed class WebSocketTurnFinalizationService(
                 turnState.BufferedAudioBytes,
                 turnState.BufferedAudioChunkCount);
             turnState.SawContext = true;
+            turnState.HasUnusedReportContext = true;
             turnState.ContextPayload = ExtractDataPayload(envelope.Text);
             session.Metadata["context"] = turnState.ContextPayload;
             var previouslyObservedDeviceId = session.Metadata.TryGetValue("registeredDeviceId", out var registeredValue)
@@ -1261,6 +1262,7 @@ public sealed class WebSocketTurnFinalizationService(
     {
         turnState.TransId = transId;
         turnState.ContextPayload = null;
+        turnState.HasUnusedReportContext = false;
         turnState.AudioTranscriptHint = null;
         turnState.ListenOpenedUtc = null;
         turnState.LastSttError = null;
@@ -1945,6 +1947,18 @@ public sealed class WebSocketTurnFinalizationService(
                     }), cancellationToken);
                 return [];
             }
+
+            if (!string.Equals(turnState.TransId, startingTransId, StringComparison.Ordinal)) return [];
+            if (turnState.HasUnusedReportContext && turnState.ContextPayload is { } reportContext &&
+                finalizedTurn.Attributes.TryGetValue("context", out var mappedContext) &&
+                string.Equals(mappedContext as string, reportContext, StringComparison.Ordinal) &&
+                session.IssuedTokenDeviceId is { Length: > 0 } issuedDeviceId &&
+                string.Equals(issuedDeviceId, session.DeviceId, StringComparison.OrdinalIgnoreCase) &&
+                session.Metadata.TryGetValue("registeredRobotId", out var registeredRobot) &&
+                registeredRobot is string reportRobot)
+                finalizedTurn.Attributes[JiboInteractionService.PrivateReportRobotKey] = reportRobot;
+            // The next request must provide its own perception context even if it reuses a transaction.
+            turnState.HasUnusedReportContext = false;
 
             AmbientTurnProgressPublisher.BindTurn(finalizedTurn, session);
             var plan = await MeasurePhaseAsync("plan", () =>
@@ -3006,8 +3020,9 @@ public sealed class WebSocketTurnFinalizationService(
 
     private static bool IsCloudOwnedPersonalReportIntent(string? intentName)
     {
-        return !string.IsNullOrWhiteSpace(intentName) &&
-               intentName.StartsWith("personal_report_", StringComparison.OrdinalIgnoreCase);
+        return intentName is "calendar" or "commute" or "commute_setup" ||
+               (!string.IsNullOrWhiteSpace(intentName) &&
+                intentName.StartsWith("personal_report_", StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool ShouldSpeakCloudOwnedClientNlu(TurnContext turn, string? intentName)
@@ -4228,6 +4243,7 @@ public sealed class WebSocketTurnFinalizationService(
     {
         turnState.SawListen = false;
         turnState.SawContext = false;
+        turnState.HasUnusedReportContext = false;
         turnState.ListenOpenedUtc = null;
         turnState.ListenSosTimeout = null;
         turnState.ListenMaxSpeechTimeout = null;

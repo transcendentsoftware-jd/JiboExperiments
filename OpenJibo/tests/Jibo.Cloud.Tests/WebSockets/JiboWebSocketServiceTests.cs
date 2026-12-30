@@ -11647,8 +11647,11 @@ public sealed class JiboWebSocketServiceTests
         Assert.Equal("awaiting_identity_name", yesSession.Metadata[stateKey]?.ToString());
     }
 
-    [Fact]
-    public async Task StandaloneReportSocket_DoesNotReuseThePreviousTurnsRecognizedSpeaker()
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("known")]
+    [InlineData(null)]
+    public async Task StandaloneReportSocket_DoesNotReuseThePreviousTurnsRecognizedSpeaker(string? nextTransaction)
     {
         var robot = _store.GetOrCreateDevice("report-fixture-robot", "1.9.2", "1.0.21");
         var loop = _store.AddLoop("Report test", _store.GetAccount().AccountId, robot.RobotId, robot.RobotId);
@@ -11663,7 +11666,7 @@ public sealed class JiboWebSocketServiceTests
             calendarReportProvider: new Jibo.Cloud.Infrastructure.Calendar.CloudStateCalendarReportProvider(_store),
             useCloudStateForInteraction: true);
 
-        async Task<IReadOnlyList<WebSocketReply>> SendAsync(string type, string transaction, object data)
+        async Task<IReadOnlyList<WebSocketReply>> SendAsync(string type, string? transaction, object data)
         {
             return await service.HandleMessageAsync(new WebSocketMessageEnvelope
             {
@@ -11682,13 +11685,55 @@ public sealed class JiboWebSocketServiceTests
             }
         });
         var recognized = await SendAsync("CLIENT_ASR", "known", new { text = "What's on my calendar?" });
-        var unknown = await SendAsync("CLIENT_ASR", "unknown", new { text = "What's on my calendar?" });
+        var unknown = await SendAsync("CLIENT_ASR", nextTransaction, new { text = "What's on my calendar?" });
 
         var allowed = Assert.Single(recognized, reply => ReadReplyType(reply) == "SKILL_ACTION");
         var denied = Assert.Single(unknown, reply => ReadReplyType(reply) == "SKILL_ACTION");
         Assert.Contains("Private appointment", allowed.Text);
         Assert.Contains("recognize who", denied.Text);
         Assert.DoesNotContain("Private appointment", denied.Text);
+    }
+
+    [Fact]
+    public async Task StandaloneReportSocket_RequiresTheIssuedRobotsBinding()
+    {
+        var issuedRobot = _store.GetOrCreateDevice("report-binding-first", "1.9.2", "1.0.21");
+        var otherRobot = _store.GetOrCreateDevice("report-binding-second", "1.9.2", "1.0.21");
+        var loop = _store.AddLoop("Other report fixture", _store.GetAccount().AccountId, otherRobot.RobotId, otherRobot.RobotId);
+        var member = _store.AddLoopMember(loop.LoopId, null, null, "Casey", null, null, null, false, "member");
+        _store.UpsertCalendarEvent(new CalendarEventRecord
+        {
+            LoopId = loop.LoopId, MemberId = member.Id, Summary = "Other Loop private appointment",
+            Date = DateOnly.FromDateTime(DateTime.UtcNow)
+        });
+        var token = _store.IssueHubToken(issuedRobot.DeviceId);
+        var service = CreateService(_store,
+            calendarReportProvider: new Jibo.Cloud.Infrastructure.Calendar.CloudStateCalendarReportProvider(_store),
+            useCloudStateForInteraction: true);
+
+        await service.HandleMessageAsync(new WebSocketMessageEnvelope
+        {
+            HostName = "neo-hub.jibo.com", Path = "/listen", Kind = "neo-hub-listen", Token = token,
+            Text = JsonSerializer.Serialize(new
+            {
+                type = "CONTEXT",
+                transID = "report-binding",
+                data = new
+                {
+                    general = new { robotID = otherRobot.DeviceId },
+                    runtime = new { perception = new { speaker = member.Id } }
+                }
+            })
+        });
+        var replies = await service.HandleMessageAsync(new WebSocketMessageEnvelope
+        {
+            HostName = "neo-hub.jibo.com", Path = "/listen", Kind = "neo-hub-listen", Token = token,
+            Text = """{"type":"CLIENT_NLU","transID":"report-binding","data":{"intent":"requestCalendar"}}"""
+        });
+
+        var denied = Assert.Single(replies, reply => ReadReplyType(reply) == "SKILL_ACTION");
+        Assert.Contains("recognize who", denied.Text);
+        Assert.DoesNotContain("Other Loop private appointment", denied.Text);
     }
 
     [Fact]

@@ -513,7 +513,7 @@ public sealed partial class PostgreSqlCloudStateStore : ICloudStateStore
         var sessionToken = string.IsNullOrWhiteSpace(token) ? $"conn:{Guid.NewGuid():N}" : token.Trim();
         var durableToken = _sessions.FindDurable(sessionToken);
         if (durableToken is null && !IsAmbiguousConnectionToken(sessionToken))
-            durableToken = FindSessionByToken(sessionToken);
+            durableToken = FindIssuedToken(sessionToken);
         var resolvedDeviceId = !string.IsNullOrWhiteSpace(deviceId)
             ? deviceId.Trim()
             : !string.IsNullOrWhiteSpace(durableToken?.DeviceId)
@@ -522,7 +522,7 @@ public sealed partial class PostgreSqlCloudStateStore : ICloudStateStore
                 ? null
                 : GetRobot().DeviceId;
         var session = CreateSession(kind, durableToken?.AccountId ?? GetAccount().AccountId, resolvedDeviceId,
-            sessionToken, hostName, path);
+            sessionToken, hostName, path, issuedTokenDeviceId: durableToken?.DeviceId);
         if (durableToken is not null)
             foreach (var pair in durableToken.Metadata)
                 session.Metadata[pair.Key] = pair.Value;
@@ -776,11 +776,13 @@ public sealed partial class PostgreSqlCloudStateStore : ICloudStateStore
     }
 
     private static CloudSession CreateSession(string kind, string? accountId, string? deviceId, string token,
-        string? hostName, string? path, DateTimeOffset? createdUtc = null, DateTimeOffset? expiresUtc = null) => new()
+        string? hostName, string? path, DateTimeOffset? createdUtc = null, DateTimeOffset? expiresUtc = null,
+        string? issuedTokenDeviceId = null) => new()
     {
         Kind = kind,
         AccountId = accountId,
         DeviceId = deviceId,
+        IssuedTokenDeviceId = issuedTokenDeviceId,
         Token = token,
         HostName = hostName,
         Path = path,

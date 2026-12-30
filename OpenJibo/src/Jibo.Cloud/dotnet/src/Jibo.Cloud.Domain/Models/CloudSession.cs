@@ -6,6 +6,7 @@ public sealed class CloudSession
     public string Kind { get; init; } = "http";
     public string? AccountId { get; init; }
     public string? DeviceId { get; set; }
+    public string? IssuedTokenDeviceId { get; init; }
     public string? Token { get; init; }
     public string? HostName { get; init; }
     public string? Path { get; init; }

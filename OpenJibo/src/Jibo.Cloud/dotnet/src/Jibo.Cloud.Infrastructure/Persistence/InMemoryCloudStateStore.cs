@@ -1209,6 +1209,7 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
             Kind = kind,
             AccountId = resolvedAccountId,
             DeviceId = resolvedDeviceId,
+            IssuedTokenDeviceId = durableToken?.DeviceId,
             Token = token,
             HostName = hostName,
             Path = path,

@@ -1768,11 +1768,17 @@ public sealed class JiboCloudProtocolService(
         var workHour = ReadLong(body, "workHour");
         var workMinute = ReadLong(body, "workMinute");
         var typicalDurationMinutes = ReadLong(body, "typicalDurationMinutes");
+        var loopIdForProfile = ReadString(body, "loopId") ?? string.Empty;
+        var memberId = ReadString(body, "memberId");
+        var profileId = ReadString(body, "id");
+        if (string.IsNullOrWhiteSpace(profileId) && !string.IsNullOrWhiteSpace(loopIdForProfile) &&
+            !string.IsNullOrWhiteSpace(memberId))
+            profileId = $"commute-{loopIdForProfile.Trim()}-{memberId.Trim()}";
         var commute = new CommuteProfileRecord
         {
-            Id = ReadString(body, "id") ?? string.Empty,
-            LoopId = ReadString(body, "loopId") ?? string.Empty,
-            MemberId = ReadString(body, "memberId"),
+            Id = profileId ?? string.Empty,
+            LoopId = loopIdForProfile,
+            MemberId = memberId,
             IsEnabled = !hasIsEnabled || ReadBool(body, "isEnabled"),
             IsComplete = !hasIsComplete || ReadBool(body, "isComplete"),
             Mode = ReadString(body, "mode") ?? "driving",

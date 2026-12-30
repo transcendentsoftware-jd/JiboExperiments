@@ -150,8 +150,8 @@ public sealed partial class JiboInteractionService
             randomizer,
             personalMemoryStore,
             BuildWeatherReportDecisionAsync,
-            BuildCalendarReportDecisionAsync,
-            BuildCommuteReportDecisionAsync,
+            (reportTurn, ct) => BuildCalendarReportDecisionAsync(reportTurn, ct),
+            (reportTurn, ct) => BuildCommuteReportDecisionAsync(reportTurn, ct),
             (turnContext, ct) => BuildNewsDecisionAsync(turnContext, string.Empty, catalog, ct, includeOutro: false),
             turnContext => ResolveTenantScope(turnContext),
             cancellationToken);
@@ -1137,8 +1137,8 @@ public sealed partial class JiboInteractionService
             "surprise" => BuildSurpriseDecision(catalog, turn, referenceLocalTime),
             "personal_report" => new JiboInteractionDecision("personal_report",
                 randomizer.Choose(catalog.PersonalReportReplies)),
-            "calendar" => await BuildCalendarReportDecisionAsync(turn, cancellationToken),
-            "commute" => await BuildCommuteReportDecisionAsync(turn, cancellationToken),
+            "calendar" => await BuildCalendarReportDecisionAsync(turn, cancellationToken, standalone: true),
+            "commute" => await BuildCommuteReportDecisionAsync(turn, cancellationToken, standalone: true),
             "news" => await BuildNewsDecisionAsync(turn, transcript, catalog, cancellationToken),
             _ => await BuildChatFallbackDecisionAsync(
                 turn,

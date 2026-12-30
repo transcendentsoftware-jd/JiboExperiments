@@ -14,6 +14,29 @@ public sealed class JiboCloudProtocolServiceTests
     private readonly JiboCloudProtocolService _service = new(new InMemoryCloudStateStore());
 
     [Fact]
+    public async Task UpsertCommute_DefaultIdsKeepBothMembersProfiles()
+    {
+        var store = new InMemoryCloudStateStore();
+        var loopId = store.GetLoops()[0].LoopId;
+        var service = new JiboCloudProtocolService(store);
+
+        foreach (var (memberId, duration) in new[] { ("member-a", 31), ("member-b", 92), ("member-a", 32) })
+            await service.DispatchAsync(new ProtocolEnvelope
+            {
+                Method = "POST",
+                HostName = "api.jibo.com",
+                ServicePrefix = "Person_20160715",
+                Operation = "UpsertCommute",
+                BodyText = JsonSerializer.Serialize(new { loopId, memberId, typicalDurationMinutes = duration })
+            });
+
+        var profiles = store.GetCommuteProfiles(loopId).Where(profile => profile.MemberId is "member-a" or "member-b");
+        Assert.Collection(profiles.OrderBy(profile => profile.MemberId),
+            first => Assert.Equal(("member-a", 32), (first.MemberId, first.TypicalDurationMinutes)),
+            second => Assert.Equal(("member-b", 92), (second.MemberId, second.TypicalDurationMinutes)));
+    }
+
+    [Fact]
     public async Task ListLoops_RehydratesAnEmptyPartiallyOnboardedState()
     {
         var persistencePath = Path.Combine(Path.GetTempPath(), $"openjibo-loop-list-{Guid.NewGuid():N}.json");

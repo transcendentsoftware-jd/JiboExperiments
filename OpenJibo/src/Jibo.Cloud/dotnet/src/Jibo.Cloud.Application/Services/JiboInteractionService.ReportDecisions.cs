@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Jibo.Cloud.Application.Abstractions;
 using Jibo.Runtime.Abstractions;
 
@@ -206,13 +207,15 @@ public sealed partial class JiboInteractionService
         return snapshot with { LocationName = preferredLocationName.Trim() };
     }
 
+    internal const string PrivateReportRobotKey = "privateReportRobotId";
+
     private TurnContext? ScopePrivateReportToSpeaker(TurnContext turn)
     {
-        // Only the speaker recognized on this turn can request private report data.
-        if (cloudStateStore is null || ReadKnownGreetingSpeaker(turn) is not { } speaker ||
+        // The transport grants this turn access only for a fresh context on its issued robot session.
+        if (cloudStateStore is null || ResolveGreetingPresenceProfile(turn).SpeakerId is not { } speaker ||
             string.Equals(speaker, "NOT_TRAINED", StringComparison.OrdinalIgnoreCase) ||
             JiboIdentityResolver.FindRegisteredRobotLoop(
-                ReadTenantAttribute(turn, "registeredRobotId"), cloudStateStore) is not { } loop ||
+                ReadTenantAttribute(turn, PrivateReportRobotKey), cloudStateStore) is not { } loop ||
             JiboIdentityResolver.FindLoopMember(cloudStateStore, loop.LoopId, name: null, memberId: speaker) is not { } member)
             return null;
 
@@ -234,7 +237,7 @@ public sealed partial class JiboInteractionService
             FirmwareVersion = turn.FirmwareVersion,
             ApplicationVersion = turn.ApplicationVersion,
             Locale = turn.Locale,
-            TimeZone = turn.TimeZone,
+            TimeZone = turn.TimeZone ?? ReadPrivateReportTimeZone(turn),
             IsFollowUpEligible = turn.IsFollowUpEligible,
             Attributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
@@ -244,9 +247,31 @@ public sealed partial class JiboInteractionService
         };
     }
 
+    private static string? ReadPrivateReportTimeZone(TurnContext turn)
+    {
+        var context = ReadTenantAttribute(turn, "context");
+        if (context is null) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(context);
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                   document.RootElement.TryGetProperty("runtime", out var runtime) &&
+                   runtime.ValueKind == JsonValueKind.Object &&
+                   runtime.TryGetProperty("location", out var location) &&
+                   location.ValueKind == JsonValueKind.Object
+                ? TryReadStringProperty(location, "timeZone", "timezone")
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private async Task<JiboInteractionDecision> BuildCommuteReportDecisionAsync(
         TurnContext turn,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool standalone = false)
     {
         if (ScopePrivateReportToSpeaker(turn) is not { } memberTurn)
             return new JiboInteractionDecision("commute",
@@ -279,7 +304,10 @@ public sealed partial class JiboInteractionService
                 "commute_setup",
                 ChooseCommuteAppSetupReply(catalog));
 
-        var commuteReply = BuildCommuteSpokenReply(snapshot, catalog);
+        var duration = Math.Max(1, snapshot.DurationMinutes);
+        var commuteReply = standalone
+            ? $"For your commute, my estimate is about {duration} {(duration == 1 ? "minute" : "minutes")}."
+            : BuildCommuteSpokenReply(snapshot, catalog);
         var commutePayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
             ["skillId"] = "report-skill",
@@ -302,7 +330,8 @@ public sealed partial class JiboInteractionService
 
     private async Task<JiboInteractionDecision> BuildCalendarReportDecisionAsync(
         TurnContext turn,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool standalone = false)
     {
         if (ScopePrivateReportToSpeaker(turn) is not { } memberTurn)
             return new JiboInteractionDecision("calendar",
@@ -334,7 +363,9 @@ public sealed partial class JiboInteractionService
                 "report-skill",
                 BuildCalendarSkillPayload(null)) { ReportSourceFailed = true };
 
-        var calendarReply = BuildCalendarSpokenReply(snapshot, catalog);
+        var request = NormalizeCommandPhrase(turn.NormalizedTranscript ?? turn.RawTranscript ?? string.Empty);
+        var tomorrowOnly = standalone && request.Split(' ').Contains("tomorrow", StringComparer.Ordinal);
+        var calendarReply = BuildCalendarSpokenReply(snapshot, catalog, tomorrowOnly);
         return new JiboInteractionDecision(
             "calendar",
             calendarReply,

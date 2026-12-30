@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Jibo.Cloud.Application.Abstractions;
 using Jibo.Cloud.Domain.Models;
+using Jibo.Cloud.Infrastructure.Calendar;
 using Jibo.Runtime.Abstractions;
 
 namespace Jibo.Cloud.Infrastructure.Commute;
@@ -24,7 +25,7 @@ public sealed class CloudStateCommuteReportProvider(ICloudStateStore cloudStateS
             return Task.FromResult<CommuteReportSnapshot?>(
                 new CommuteReportSnapshot(string.Empty, string.Empty, 0, RequiresSetup: true));
 
-        var now = DateTimeOffset.Now;
+        var now = TimeZoneInfo.ConvertTime(turn.TimestampUtc, CalendarLocalTime.ResolveZone(turn.TimeZone));
         var workTarget = ResolveWorkTarget(now, commute);
         var earlyTarget = ResolveEarlyCalendarTarget(loopId, memberId, now, workTarget);
         var arrivalTarget = earlyTarget ?? workTarget;
