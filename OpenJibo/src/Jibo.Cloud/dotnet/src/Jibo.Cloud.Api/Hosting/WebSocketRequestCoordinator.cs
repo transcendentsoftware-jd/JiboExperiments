@@ -28,6 +28,27 @@ internal sealed class WebSocketRequestCoordinator(
 {
     private static readonly TimeSpan TurnWatchdogInterval = TimeSpan.FromMilliseconds(50);
     private const string ActiveConnectionIdMetadataKey = "openjibo.activeWebSocketConnectionId";
+
+    internal static bool CanDisplayPairingChallenge(IConfiguration? config, string requestHost,
+        bool managedAccessEnabled, bool hasAccessSession, string? verifiedBinding)
+    {
+        const string stagingHost = "staging-neohub.openjibo.com";
+        if (config?.GetValue<bool>("OpenJibo:ManagedPairingInitiation:DisplayEnabled") != true ||
+            !string.Equals(config["OpenJibo:Deployment:Mode"], "managed", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(config["OpenJibo:CanonicalNeoHubHostname"], stagingHost, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(requestHost, stagingHost, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (managedAccessEnabled)
+            return hasAccessSession;
+
+        // A claimable registration cannot have a paid runtime access grant.
+        // Only an explicitly approved full binding can request initial pairing on staging.
+        var initialBinding = config["OpenJibo:ManagedPairingInitiation:InitialDisplayCredentialBinding"];
+        return initialBinding is { Length: 43 } && verifiedBinding is { Length: 43 } &&
+            CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(initialBinding),
+                Encoding.UTF8.GetBytes(verifiedBinding));
+    }
     private static readonly object SessionGateRegistryLock = new();
     private static readonly Dictionary<string, SessionGate> SessionGates = new(StringComparer.OrdinalIgnoreCase);
     internal IRuntimeAccessClient AccessClient {get;init;}=runtimeAccess??new UnavailableRuntimeAccessClient(false);
@@ -217,7 +238,18 @@ internal sealed class WebSocketRequestCoordinator(
             }
         }
 
-        var useChannelLease = LeasePolicy.Enabled && kind is ("neo-hub-listen" or "neo-hub-proactive");
+        var configuration = context.RequestServices?.GetService<IConfiguration>();
+        var stagingPairingOnly = configuration?.GetValue<bool>("OpenJibo:Security:TrustedProtocolCredentials:StagingPairingOnly") == true;
+        var dedicatedStagingCredential = credentialBinding?.StagingPairingCredential == true;
+        var hubChannel = kind is "neo-hub-listen" or "neo-hub-proactive";
+        var useChannelLease = hubChannel && (dedicatedStagingCredential || LeasePolicy.Enabled && !stagingPairingOnly);
+        if (hubChannel && dedicatedStagingCredential &&
+            (!stagingPairingOnly || !LeasePolicy.Enabled ||
+             !string.Equals(context.Request.Host.Host, TrustedProtocolCredentialRegistry.StagingPairingNeoHubHost, StringComparison.OrdinalIgnoreCase)))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
         if (useChannelLease && !LeasePolicy.IsReady)
         {
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -334,11 +366,15 @@ internal sealed class WebSocketRequestCoordinator(
         var isPrematureClose = false;
         var loopTransId = session.TurnState.TransId;
         var sessionStateOwnedOnClose = false;
-        using var pairingContext = AmbientRuntimePairingSession.Bind(
+        var pairingDisplayEnabled = CanDisplayPairingChallenge(configuration, context.Request.Host.Host,
+            AccessClient.Enabled, accessSession is not null,
+            !stagingPairingOnly || dedicatedStagingCredential ? pairingEvidence?.Binding : null);
+        var pairingSession =
             kind == "neo-hub-listen" && channelLease is not null && credentialBinding is not null && pairingEvidence is not null &&
             PairingClient.IsReady && PairingCredentialKey?.IsReady == true
                 ? new HubRuntimePairingSession(cloudStateStore,token!,credentialBinding,pairingEvidence,PairingCredentialKey,
-                    channelLease,PairingClient,connectionCancellation) : null);
+                    channelLease,PairingClient,connectionCancellation, displayEnabled: pairingDisplayEnabled) : null;
+        using var pairingContext = AmbientRuntimePairingSession.Bind(pairingSession);
 
         var continuity = credentialBinding is not null && kind != "api-socket"
             ? new HubTokenContinuityMonitor(cloudStateStore, CredentialRevalidationInterval)
@@ -385,7 +421,8 @@ internal sealed class WebSocketRequestCoordinator(
             await sendGate.WaitAsync(cancellation);
             try
             {
-                await SendRepliesAsync(socket, replies, kind, transportMetrics, cancellation, GuardLeaseAsync);
+                await SendRepliesAsync(socket, replies, kind, transportMetrics, cancellation, GuardLeaseAsync,
+                    pairingSession is { CanDisplay: true } ? pairingSession.MaterializeDisplayAsync : null);
             }
             finally
             {
@@ -840,7 +877,8 @@ internal sealed class WebSocketRequestCoordinator(
         string socketKind,
         ITransportMetrics transportMetrics,
         CancellationToken cancellationToken,
-        Func<CancellationToken, Task>? beforeSend = null)
+        Func<CancellationToken, Task>? beforeSend = null,
+        Func<string, CancellationToken, Task<string?>>? materializePairingDisplay = null)
     {
         foreach (var reply in replies)
         {
@@ -848,8 +886,17 @@ internal sealed class WebSocketRequestCoordinator(
             if (reply.DelayMs > 0) await Task.Delay(reply.DelayMs, cancellationToken);
 
             if (beforeSend is not null) await beforeSend(cancellationToken);
-            var payload = Encoding.UTF8.GetBytes(reply.Text);
-            await socket.SendAsync(payload, WebSocketMessageType.Text, true, cancellationToken);
+            var isPairingDisplay = reply.Text.Contains("managed_pairing_challenge", StringComparison.Ordinal) &&
+                reply.Text.Contains('\"' + IRuntimePairingDisplaySession.MarkerPrefix, StringComparison.Ordinal);
+            if (isPairingDisplay && (beforeSend is null || materializePairingDisplay is null)) continue;
+
+            var wireText = isPairingDisplay
+                ? await materializePairingDisplay!(reply.Text, cancellationToken)
+                : reply.Text;
+            if (wireText is null) continue;
+            var payload = Encoding.UTF8.GetBytes(wireText);
+            try { await socket.SendAsync(payload, WebSocketMessageType.Text, true, cancellationToken); }
+            finally { if (isPairingDisplay) CryptographicOperations.ZeroMemory(payload); }
             transportMetrics.WebSocketMessage("out", socketKind, "text-json",
                 SocketMessageTypeReader.Read(reply.Text), payload.Length);
         }

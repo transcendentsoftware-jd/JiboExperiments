@@ -63,13 +63,21 @@ public sealed class CloudAuthProtocolHandler(
                 envelope,
                 CreateHubTokenPolicy,
                 TryGetReplayProbeCredential(deviceId, registrationSource, envelope));
-            if (_awsSigV4Verifier.TrustedCredentialsRequired && !credentialVerification.CredentialAuthenticated)
+            if (!IsTokenCredentialAllowed(credentialVerification))
                 return ProtocolDispatchResult.Raw(401, "{\"message\":\"Request authentication required\"}", "application/json");
+            if (credentialVerification.StagingPairingCredential)
+            {
+                deviceId = TrustedProtocolCredentialRegistry.StagingPairingDeviceId;
+                registrationSource = null;
+            }
             var credentialBinding = HubTokenCredentialBinding.FromVerification(credentialVerification);
-            var admission = await _hubTokenReplayAdmission.AdmitAsync(credentialVerification, cancellationToken).ConfigureAwait(false);
+            var admission = _awsSigV4Verifier.StagingPairingOnly && !credentialVerification.StagingPairingCredential
+                ? HubTokenReplayAdmissionOutcome.Disabled
+                : await _hubTokenReplayAdmission.AdmitAsync(credentialVerification, cancellationToken).ConfigureAwait(false);
             if (admission == HubTokenReplayAdmissionOutcome.Rejected)
                 return ProtocolDispatchResult.Raw(401, "{\"message\":\"Request authentication required\"}", "application/json");
-            if (admission is not (HubTokenReplayAdmissionOutcome.Disabled or HubTokenReplayAdmissionOutcome.Admitted))
+            if (admission is not (HubTokenReplayAdmissionOutcome.Disabled or HubTokenReplayAdmissionOutcome.Admitted) ||
+                credentialVerification.StagingPairingCredential && admission != HubTokenReplayAdmissionOutcome.Admitted)
                 return ProtocolDispatchResult.Raw(503, "{\"message\":\"Token issuance temporarily unavailable\"}", "application/json");
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -266,8 +274,19 @@ public sealed class CloudAuthProtocolHandler(
             envelope,
             NewRobotTokenPolicy,
             TryGetReplayProbeCredential(deviceId, registrationSource, envelope));
-        if (_awsSigV4Verifier.TrustedCredentialsRequired && !notificationVerification.CredentialAuthenticated)
+        if (!IsTokenCredentialAllowed(notificationVerification))
             return ProtocolDispatchResult.Raw(401, "{\"message\":\"Request authentication required\"}", "application/json");
+        if (notificationVerification.StagingPairingCredential)
+        {
+            if (HubTokenCredentialBinding.FromVerification(notificationVerification) is not { } stagingBinding ||
+                notificationVerification.VerifiedProof?.CreatePairingCredentialEvidence(pairingCredentialKey!) is not { } stagingEvidence)
+                return ProtocolDispatchResult.Raw(503, "{\"message\":\"Token issuance temporarily unavailable\"}", "application/json");
+            return ProtocolDispatchResult.Ok(new
+            {
+                token = stateStore.IssueRobotTokenWithCredentialEvidence(
+                    TrustedProtocolCredentialRegistry.StagingPairingDeviceId, stagingBinding, stagingEvidence)
+            });
+        }
         var isDeploymentSmoke = string.Equals(registrationSource, RobotRegistrationSources.DeploymentSmoke,
             StringComparison.OrdinalIgnoreCase);
         DeploymentSmokeRegistrationAuthorization? smokeAuthorization = null;
@@ -309,6 +328,15 @@ public sealed class CloudAuthProtocolHandler(
         {
             token
         });
+    }
+
+    private bool IsTokenCredentialAllowed(AwsSigV4Verification proof)
+    {
+        if (proof.StagingPairingCredential)
+            return proof.CredentialAuthenticated && pairingCredentialKey?.IsReady == true &&
+                proof.ScopeClassification == AwsSigV4ScopeClassification.Match &&
+                proof.TargetClassification is AwsSigV4TargetClassification.MatchSigned or AwsSigV4TargetClassification.MatchUnsigned;
+        return !_awsSigV4Verifier.TrustedCredentialsRequired || proof.CredentialAuthenticated;
     }
 
     private DeviceRegistration? FindVisibleDeviceByIdentity(string identity)

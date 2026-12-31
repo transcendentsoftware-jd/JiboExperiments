@@ -389,8 +389,15 @@ public static class ServiceCollectionExtensions
             throw new InvalidOperationException("Trusted protocol credential configuration is incomplete or invalid.");
         }
         var trustedCredentials = new TrustedProtocolCredentialRegistry(trustedCredentialOptions, pairingEvidenceKey);
+        if (trustedCredentialOptions.StagingPairingOnly &&
+            (!trustedCredentials.StagingPairingOnly ||
+             configuration?["OpenJibo:Deployment:Mode"] != "managed" ||
+             configuration["OpenJibo:CanonicalApiHostname"] != TrustedProtocolCredentialRegistry.StagingPairingApiHost ||
+             configuration["OpenJibo:CanonicalNeoHubHostname"] != TrustedProtocolCredentialRegistry.StagingPairingNeoHubHost ||
+             configuration.GetValue<bool>("OpenJibo:RuntimeAccess:Enabled")))
+            throw new InvalidOperationException("The dedicated pairing credential requires the managed sandbox hostnames.");
         trustedCredentialOptions.Credentials = null;
-        if (trustedCredentials.Required && !trustedCredentials.IsReady)
+        if ((trustedCredentials.Required || trustedCredentials.StagingPairingOnly) && !trustedCredentials.IsReady)
             throw new InvalidOperationException("Trusted protocol credential configuration is incomplete or invalid.");
         services.AddSingleton<TrustedProtocolCredentialRegistry>(_ => trustedCredentials);
         services.AddSingleton<AwsSigV4RequestVerifier>();

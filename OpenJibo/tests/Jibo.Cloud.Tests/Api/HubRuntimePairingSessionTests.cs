@@ -11,6 +11,49 @@ public sealed class HubRuntimePairingSessionTests
 {
     private static readonly RuntimePairingCredentialEvidence Evidence=RuntimePairingInitiationClientTests.Evidence;
     private static readonly HubTokenCredentialBinding Original=new("0123456789abcdef",DateTimeOffset.UtcNow,false);
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task DisplayUsesAnOpaqueMarkerAndRechecksCredentialBeforeOneWireSend(bool enabled, bool revoke)
+    {
+        using var key = RuntimePairingCredentialEvidenceTests.Key();
+        var store = new Mock<ICloudStateStore>();
+        var current = true;
+        store.Setup(s => s.ReadHubPairingCredentialEvidenceAsync("issued", Original, key, It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromResult(current ? Evidence : null));
+        var leases = HubChannelLeasePolicyTests.WorkingStore();
+        using var policy = new HubChannelLeasePolicy(leases.Object, new byte[32]);
+        await using var lease = (await policy.AcquireAsync("issued", HubChannel.Listen, default))!;
+        var client = new Client();
+        var session = new HubRuntimePairingSession(store.Object, "issued", Original, Evidence, key, lease,
+            client, default, displayEnabled: enabled);
+
+        var marker = await session.PrepareDisplayAsync(default);
+        if (!enabled)
+        {
+            Assert.Null(marker);
+            Assert.Equal(0, client.Calls);
+            return;
+        }
+
+        Assert.StartsWith(IRuntimePairingDisplaySession.MarkerPrefix, marker);
+        var template = System.Text.Json.JsonSerializer.Serialize(new { text = marker });
+        Assert.DoesNotContain(new string('a', 64), template);
+        Assert.DoesNotContain(new string('b', 64), template);
+        current = !revoke;
+        var wire = await session.MaterializeDisplayAsync(template, default);
+        if (revoke) Assert.Null(wire);
+        else
+        {
+            Assert.NotNull(wire);
+            Assert.Contains(new string('a', 64), wire);
+            Assert.Contains(new string('b', 64), wire);
+            Assert.DoesNotContain(marker!, wire);
+        }
+        Assert.Null(await session.MaterializeDisplayAsync(template, default));
+    }
     internal sealed class Client : IRuntimePairingInitiationClient
     {
         public bool IsReady { get; set; }=true; public int Calls;

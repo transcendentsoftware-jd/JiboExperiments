@@ -83,7 +83,8 @@ public sealed class AwsSigV4VerifiedProof
         DateTimeOffset signedAt,
         ReadOnlySpan<byte> signature,
         string? authenticatedOperation = null,
-        byte[]? credentialIdentity = null)
+        byte[]? credentialIdentity = null,
+        bool stagingPairingHubProof = false)
     {
         _accessKeyId = accessKeyId;
         _credentialIdentity = credentialIdentity?.ToArray();
@@ -94,6 +95,7 @@ public sealed class AwsSigV4VerifiedProof
         _signature = signature.ToArray();
         SignedAt = signedAt.ToUniversalTime();
         AuthenticatedOperation = authenticatedOperation;
+        StagingPairingHubProof = stagingPairingHubProof;
     }
 
     public RuntimePairingCredentialEvidence? CreatePairingCredentialEvidence(RuntimePairingCredentialEvidenceKey key) =>
@@ -101,6 +103,7 @@ public sealed class AwsSigV4VerifiedProof
 
     public DateTimeOffset SignedAt { get; }
     public string? AuthenticatedOperation { get; }
+    internal bool StagingPairingHubProof { get; }
 
     public byte[] CreateReplayDigest(AwsSigV4ReplayDigestKey key, string operation) =>
         AwsSigV4ReplayDigestFactory.Create(
@@ -126,7 +129,8 @@ public sealed record AwsSigV4Verification(
     AwsSigV4TargetClassification TargetClassification = AwsSigV4TargetClassification.NotEvaluated,
     AwsSigV4PayloadClassification PayloadClassification = AwsSigV4PayloadClassification.NotEvaluated,
     AwsSigV4HostClassification HostClassification = AwsSigV4HostClassification.NotEvaluated,
-    AwsSigV4VerifiedProof? VerifiedProof = null)
+    AwsSigV4VerifiedProof? VerifiedProof = null,
+    bool StagingPairingCredential = false)
 {
     public bool CredentialAuthenticated => Outcome is AwsSigV4VerificationOutcome.VerifiedCredentialOnly or
         AwsSigV4VerificationOutcome.VerifiedPayloadAndTarget;
@@ -150,6 +154,7 @@ public sealed partial class AwsSigV4RequestVerifier(
     TrustedProtocolCredentialRegistry? trustedCredentials = null)
 {
     public bool TrustedCredentialsRequired => trustedCredentials?.Required == true;
+    internal bool StagingPairingOnly => trustedCredentials?.StagingPairingOnly == true;
     public static readonly TimeSpan MaximumClockSkew = TimeSpan.FromMinutes(5);
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
@@ -157,6 +162,15 @@ public sealed partial class AwsSigV4RequestVerifier(
         ProtocolEnvelope envelope,
         AwsSigV4OperationPolicy? policy = null,
         AwsSigV4Credential? additionalCredential = null)
+    {
+        var stagingPairing = envelope.Headers.TryGetValue("Authorization", out var authorization) &&
+            trustedCredentials?.ReservesStagingAuthorization(authorization) == true;
+        return VerifyCore(envelope, policy, additionalCredential, stagingPairing) with
+            { StagingPairingCredential = stagingPairing };
+    }
+
+    private AwsSigV4Verification VerifyCore(ProtocolEnvelope envelope, AwsSigV4OperationPolicy? policy,
+        AwsSigV4Credential? additionalCredential, bool stagingPairing)
     {
         if (!envelope.Headers.TryGetValue("Authorization", out var authorization) ||
             string.IsNullOrWhiteSpace(authorization))
@@ -185,7 +199,12 @@ public sealed partial class AwsSigV4RequestVerifier(
         var fingerprint = CreateAccessKeyFingerprint(accessKeyId);
 
         string? secretAccessKey;
-        if (TrustedCredentialsRequired)
+        if (stagingPairing &&
+            (!string.Equals(envelope.HostName, TrustedProtocolCredentialRegistry.StagingPairingApiHost, StringComparison.OrdinalIgnoreCase) ||
+             !TryGetHeader(envelope, "host", out var host) ||
+             !string.Equals(host, TrustedProtocolCredentialRegistry.StagingPairingApiHost, StringComparison.OrdinalIgnoreCase)))
+            return new AwsSigV4Verification(AwsSigV4VerificationOutcome.UnknownCredential);
+        if (TrustedCredentialsRequired || stagingPairing)
             secretAccessKey = trustedCredentials!.Resolve(accessKeyId)?.SecretAccessKey;
         else
         {
@@ -203,7 +222,7 @@ public sealed partial class AwsSigV4RequestVerifier(
             return Malformed(fingerprint);
 
         var skew = (_timeProvider.GetUtcNow() - signedAt).Duration();
-        if (skew > MaximumClockSkew)
+        if (skew > (stagingPairing ? TimeSpan.FromSeconds(30) : MaximumClockSkew))
             return new AwsSigV4Verification(AwsSigV4VerificationOutcome.Expired, fingerprint, signedAt);
 
         var signedHeaders = signedHeadersText.Split(';', StringSplitOptions.RemoveEmptyEntries);
@@ -285,7 +304,10 @@ public sealed partial class AwsSigV4RequestVerifier(
                 signedAt,
                 presentedSignatureBytes,
                 fullyBound && policy is not null ? policy.Operation : null,
-                RuntimePairingCredentialEvidenceKey.CredentialIdentity(accessKeyId, secretAccessKey)));
+                RuntimePairingCredentialEvidenceKey.CredentialIdentity(accessKeyId, secretAccessKey),
+                stagingPairing && policy?.Operation == HubTokenReplayAdmission.Operation &&
+                    scopeClassification == AwsSigV4ScopeClassification.Match &&
+                    targetClassification is AwsSigV4TargetClassification.MatchSigned or AwsSigV4TargetClassification.MatchUnsigned));
     }
 
     private static AwsSigV4TargetClassification ClassifyTarget(

@@ -152,6 +152,14 @@ public interface IRuntimePairingSession
 }
 public interface IRuntimePairingSessionAccessor { IRuntimePairingSession? Current { get; } }
 
+/// <summary>Prepares a display marker while keeping proof material out of turn plans.</summary>
+public interface IRuntimePairingDisplaySession
+{
+    const string MarkerPrefix = "OPENJIBO_PAIRING_DISPLAY_";
+    bool CanDisplay { get; }
+    Task<string?> PrepareDisplayAsync(CancellationToken cancellationToken);
+}
+
 /// <summary>Server-bound connection context. Mutable holders revoke inherited background contexts on close.</summary>
 public sealed class AmbientRuntimePairingSession : IRuntimePairingSessionAccessor
 {

@@ -24,6 +24,11 @@ on:
         type: choice
         options: [none, open, close]
         default: none
+      royal_lease_window:
+        description: Open or close the Royal-only staging channel lease login window
+        type: choice
+        options: [none, open, close]
+        default: none
 
 concurrency:
   group: openjibo-cloud-staging-postgres-bootstrap
@@ -31,7 +36,7 @@ concurrency:
 
 jobs:
   bootstrap:
-    if: inputs.bootstrap_confirmed == true && !inputs.royal_lease_setup && !inputs.royal_replay_setup && inputs.royal_replay_window == 'none'
+    if: inputs.bootstrap_confirmed == true && !inputs.royal_lease_setup && !inputs.royal_replay_setup && inputs.royal_replay_window == 'none' && inputs.royal_lease_window == 'none'
     runs-on: ubuntu-latest
     environment:
       name: openjibo-staging
@@ -78,7 +83,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   royal-database-role:
-    if: (inputs.royal_lease_setup != inputs.royal_replay_setup) && !inputs.bootstrap_confirmed && inputs.royal_replay_window == 'none' && github.ref == 'refs/heads/codex/royal-staging-lease'
+    if: (inputs.royal_lease_setup != inputs.royal_replay_setup) && !inputs.bootstrap_confirmed && inputs.royal_replay_window == 'none' && inputs.royal_lease_window == 'none' && github.ref == 'refs/heads/codex/royal-staging-lease'
     runs-on: ubuntu-latest
     environment: openjibo-staging
     permissions:
@@ -128,7 +133,7 @@ jobs:
             -X -f "OpenJibo/scripts/cloud/$script"
 
   royal-replay-window:
-    if: (inputs.royal_replay_window == 'open' || inputs.royal_replay_window == 'close') && !inputs.bootstrap_confirmed && !inputs.royal_lease_setup && !inputs.royal_replay_setup && github.ref == 'refs/heads/codex/royal-staging-lease'
+    if: (inputs.royal_replay_window == 'none') != (inputs.royal_lease_window == 'none') && !inputs.bootstrap_confirmed && !inputs.royal_lease_setup && !inputs.royal_replay_setup && github.ref == 'refs/heads/codex/royal-staging-lease'
     runs-on: ubuntu-latest
     environment:
       name: openjibo-staging
@@ -148,4 +153,10 @@ jobs:
         env:
           OPENJIBO_RESOURCE_GROUP: ${{ secrets.OPENJIBO_RESOURCE_GROUP }}
           ROYAL_REPLAY_WINDOW: ${{ inputs.royal_replay_window }}
-        run: python3 -I -B OpenJibo/scripts/cloud/royal-staging-replay-window.py "$ROYAL_REPLAY_WINDOW"
+          ROYAL_LEASE_WINDOW: ${{ inputs.royal_lease_window }}
+        run: |
+          if [[ "$ROYAL_REPLAY_WINDOW" != none ]]; then
+            python3 -I -B OpenJibo/scripts/cloud/royal-staging-replay-window.py "$ROYAL_REPLAY_WINDOW" replay
+          else
+            python3 -I -B OpenJibo/scripts/cloud/royal-staging-replay-window.py "$ROYAL_LEASE_WINDOW" lease
+          fi

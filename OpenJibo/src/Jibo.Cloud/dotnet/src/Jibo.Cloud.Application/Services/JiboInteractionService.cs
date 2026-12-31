@@ -28,7 +28,8 @@ public sealed partial class JiboInteractionService(
     RepeatLastCommandStore? repeatLastCommandStore = null,
     ILogger<JiboInteractionService>? logger = null,
     IAccountKnowledgeSearchService? accountKnowledgeSearchService = null,
-    IAccountSearchBackendResolver? accountSearchBackendResolver = null)
+    IAccountSearchBackendResolver? accountSearchBackendResolver = null,
+    IRuntimePairingSessionAccessor? runtimePairingSessionAccessor = null)
 {
     private const string GreetingRouteMetadataKey = "greetingsRoute";
     private const string GreetingSpeakerMetadataKey = "greetingsSpeaker";
@@ -463,6 +464,22 @@ public sealed partial class JiboInteractionService(
     public async Task<JiboInteractionDecision> BuildDecisionAsync(TurnContext turn,
         CancellationToken cancellationToken = default)
     {
+        if (runtimePairingSessionAccessor?.Current is IRuntimePairingDisplaySession { CanDisplay: true } display &&
+            string.Equals(NormalizeCommandPhrase(turn.NormalizedTranscript ?? turn.RawTranscript ?? string.Empty),
+                "show my pairing challenge", StringComparison.OrdinalIgnoreCase))
+        {
+            var marker = await display.PrepareDisplayAsync(cancellationToken);
+            return marker is null
+                ? new JiboInteractionDecision("managed_pairing_display", "I can't display a pairing challenge right now.")
+                : new JiboInteractionDecision("managed_pairing_display",
+                    "Read the pairing details on my screen.", "chitchat-skill",
+                    new Dictionary<string, object?>
+                    {
+                        ["managed_pairing_display_marker"] = marker,
+                        ["esml"] = "<speak>Read the pairing details on my screen.<break time='8000ms'/></speak>"
+                    });
+        }
+
         var decision = ApplySavedSpeechStyle(turn, await BuildDecisionCoreAsync(turn, cancellationToken));
         RecordRepeatableCommand(turn, decision);
         return decision;

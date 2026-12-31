@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using Jibo.Cloud.Application.Abstractions;
 using Jibo.Cloud.Application.Services;
 
@@ -8,8 +9,57 @@ namespace Jibo.Cloud.Api.Hosting;
 internal sealed class HubRuntimePairingSession(ICloudStateStore store,string bearer,HubTokenCredentialBinding original,
     RuntimePairingCredentialEvidence evidence,RuntimePairingCredentialEvidenceKey key,HubChannelLeaseHandle lease,
     IRuntimePairingInitiationClient client,CancellationToken connectionCancellation,
-    TimeSpan? totalBudget = null,TimeSpan? authorityTimeout = null,TimeProvider? statusClock = null) : IRuntimePairingSession
+    TimeSpan? totalBudget = null,TimeSpan? authorityTimeout = null,TimeProvider? statusClock = null,
+    bool displayEnabled = false) : IRuntimePairingSession, IRuntimePairingDisplaySession
 {
+    private sealed record PendingDisplay(string Marker, RuntimePairingDescriptor Descriptor);
+    private PendingDisplay? _display;
+    public bool CanDisplay => displayEnabled && !connectionCancellation.IsCancellationRequested;
+
+    public async Task<string?> PrepareDisplayAsync(CancellationToken cancellationToken)
+    {
+        if (!CanDisplay) return null;
+        var result = await BeginAsync(cancellationToken);
+        if (result is not { Outcome: RuntimePairingInitiationOutcome.Created, Descriptor: { } descriptor } ||
+            !CanDisplay || descriptor.ExpiresAt <= _statusClock.GetUtcNow().AddSeconds(10))
+            return null;
+
+        var marker = IRuntimePairingDisplaySession.MarkerPrefix + Guid.NewGuid().ToString("N");
+        Volatile.Write(ref _display, new PendingDisplay(marker, descriptor));
+        return marker;
+    }
+
+    internal async Task<string?> MaterializeDisplayAsync(string template, CancellationToken cancellationToken)
+    {
+        var pending = Volatile.Read(ref _display);
+        if (!CanDisplay || pending is null ||
+            !template.Contains(JsonSerializer.Serialize(pending.Marker), StringComparison.Ordinal) ||
+            Interlocked.CompareExchange(ref _display, null, pending) != pending)
+            return null;
+
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, connectionCancellation);
+            deadline.CancelAfter(TimeSpan.FromSeconds(2));
+            if (await store.ReadHubPairingCredentialEvidenceAsync(bearer, original, key, deadline.Token)
+                    .WaitAsync(deadline.Token) != evidence ||
+                await lease.CreatePairingSessionBindingAsync(deadline.Token) is not { } binding ||
+                pending.Descriptor.SessionBinding != RuntimePairingInitiationIssuer.Encode(binding) ||
+                pending.Descriptor.ExpiresAt <= _statusClock.GetUtcNow().AddSeconds(10))
+                return null;
+
+            deadline.Token.ThrowIfCancellationRequested();
+            var descriptor = pending.Descriptor;
+            var text = $"Pairing ID\n{descriptor.PairingId:D}\nHandle\n{descriptor.PairingHandle}\nRobot challenge\n{descriptor.RobotChallenge}";
+            // Materialize only the display label on the private outbound wire. Retain the
+            // original marker reply for every plan, fixture, and diagnostic caller.
+            return template.Replace(JsonSerializer.Serialize(pending.Marker), JsonSerializer.Serialize(text),
+                StringComparison.Ordinal);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception) { return null; }
+    }
+
     private int _attempted;
     private RuntimePairingStatusBinding? _statusBinding;
     private int _statusReading;

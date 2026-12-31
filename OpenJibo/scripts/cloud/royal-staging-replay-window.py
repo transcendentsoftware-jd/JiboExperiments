@@ -1,4 +1,4 @@
-"""Open or close only Royal's function-only staging replay login."""
+"""Open or close only one of Royal's function-only staging logins."""
 
 import base64
 from datetime import datetime, timedelta, timezone
@@ -18,6 +18,7 @@ SERVER = "psql-openjibo-managed-gepetg3y"
 HOST = SERVER + ".postgres.database.azure.com"
 DATABASE = "openjibo_royal_proof"
 ROLE = "openjibo_royal_staging_replay"
+CONNECTION_SECRET = "openjibo-royal-stage-replay-connection"
 VAULT = "kv-openjib-manag-gepetg"
 CERTS = "/etc/ssl/certs/ca-certificates.crt"
 
@@ -56,7 +57,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def store_connection(password, expires):
     bearer = az("account", "get-access-token", "--resource", "https://vault.azure.net", "--query", "accessToken", "-o", "tsv")
-    url = f"https://{VAULT}.vault.azure.net/secrets/openjibo-royal-stage-replay-connection?api-version=7.4"
+    url = f"https://{VAULT}.vault.azure.net/secrets/{CONNECTION_SECRET}?api-version=7.4"
     connection = f"Host={HOST};Database={DATABASE};Username={ROLE};Password={password};SSL Mode=VerifyFull"
     payload = {"value": connection, "attributes": {"exp": int(expires.timestamp())}, "tags": {"scope": "royal-sandbox-only"}}
     request = urllib.request.Request(url, method="PUT", data=json.dumps(payload).encode(),
@@ -74,7 +75,14 @@ SELECT NOT rolcanlogin FROM pg_roles WHERE rolname='{ROLE}';
 """).splitlines()[-1:] == ["t"]
 
 
-def run(operation):
+def run(operation, capability):
+    global DATABASE, ROLE, CONNECTION_SECRET
+    if capability == "lease":
+        DATABASE = "openjibo_state"
+        ROLE = "openjibo_royal_staging_lease"
+        CONNECTION_SECRET = "openjibo-royal-stage-lease-connection"
+    elif capability != "replay":
+        raise ValueError("unexpected capability")
     if os.environ.get("OPENJIBO_RESOURCE_GROUP") != GROUP or operation not in ("open", "close"):
         raise ValueError("unexpected target")
     admin = az("postgres", "flexible-server", "show", "-g", GROUP, "-n", SERVER, "--query", "administratorLogin", "-o", "tsv")
@@ -85,7 +93,7 @@ def run(operation):
     if operation == "close":
         if not close(admin, password):
             raise RuntimeError("close not confirmed")
-        print("Royal sandbox replay login disabled and password cleared.")
+        print(f"Royal sandbox {capability} login disabled and password cleared.")
         return
     readonly = psql(admin, password,
                     f"SELECT NOT rolcanlogin FROM pg_roles WHERE rolname='{ROLE}';")
@@ -119,13 +127,13 @@ SELECT rolvaliduntil = :'royal_expiry'::timestamptz FROM pg_roles WHERE rolname=
         if owned == "t":
             close(admin, password)
         raise
-    print("Royal sandbox replay login verified with a 25-minute expiration.")
+    print(f"Royal sandbox {capability} login verified with a 25-minute expiration.")
 
 
 if __name__ == "__main__":
     try:
-        run(sys.argv[1])
+        run(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "replay")
     except TimeoutError:
-        sys.exit("Royal sandbox replay window refused because the staging database connection timed out.")
+        sys.exit("Royal sandbox login window refused because the staging database connection timed out.")
     except Exception:
-        sys.exit("Royal sandbox replay window refused. Credentials were not printed.")
+        sys.exit("Royal sandbox login window refused. Credentials were not printed.")

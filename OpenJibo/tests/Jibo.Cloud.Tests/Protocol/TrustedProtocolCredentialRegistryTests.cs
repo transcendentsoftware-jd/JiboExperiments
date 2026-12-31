@@ -31,6 +31,56 @@ public sealed class TrustedProtocolCredentialRegistryTests
     internal static InMemoryCloudStateStore Store(TrustedProtocolCredentialRegistry registry, string? path = null) =>
         new(new JsonFileSnapshotStore(path, new JsonSerializerOptions()), new NagerDateHolidayCalendarProvider(), trustedCredentials: registry);
 
+    [Fact]
+    public async Task StagingPairingUsesDedicatedBindingWithoutChangingLegacyIssuance()
+    {
+        using var key = RuntimePairingCredentialEvidenceTests.Key();
+        var royal = new AwsSigV4Credential("royal-staging-test", "synthetic-royal-only-secret");
+        var options = Options(royal);
+        options.StagingPairingOnly = true;
+        var registry = new TrustedProtocolCredentialRegistry(options, key);
+        var store = Store(registry);
+        var replayStore = new Mock<IHubTokenReplayAdmissionStore>(MockBehavior.Strict);
+        replayStore.SetupSequence(s => s.TryConsumeAsync(It.IsAny<IReadOnlyList<byte[]>>(),
+                It.IsAny<IReadOnlyList<short>>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true).ReturnsAsync(false);
+        var replay = new HubTokenReplayAdmission(replayStore.Object, new AwsSigV4ReplayDigestKey(new byte[32]));
+        var handler = new CloudAuthProtocolHandler(store, awsSigV4Verifier: new(store, trustedCredentials: registry),
+            pairingCredentialKey: key, hubTokenReplayAdmission: replay);
+        const string stage = TrustedProtocolCredentialRegistry.StagingPairingApiHost;
+
+        var legacy = await handler.HandleAccountAsync("CreateHubToken", new ProtocolEnvelope());
+        Assert.Equal(200, legacy.StatusCode);
+        var legacyToken = JsonDocument.Parse(legacy.BodyText).RootElement.GetProperty("token").GetString()!;
+        Assert.False(HubTokenCredentialBinding.ContainsMetadata(store.FindIssuedToken(legacyToken)!.Metadata));
+
+        var request = RoyalRequest(stage, royal.SecretAccessKey);
+        var result = await handler.HandleAccountAsync("CreateHubToken", request);
+        Assert.Equal(200, result.StatusCode);
+        var token = JsonDocument.Parse(result.BodyText).RootElement.GetProperty("token").GetString()!;
+        var issued = Assert.IsType<CloudSession>(store.FindIssuedToken(token));
+        Assert.Equal(TrustedProtocolCredentialRegistry.StagingPairingDeviceId, issued.DeviceId);
+        Assert.True(HubTokenCredentialBinding.TryRead(issued.Metadata, out var binding));
+        Assert.True(binding!.StagingPairingCredential);
+        Assert.NotNull(await store.ReadHubPairingCredentialEvidenceAsync(token, binding, key));
+        Assert.Equal(401, (await handler.HandleAccountAsync("CreateHubToken", request)).StatusCode);
+        Assert.Equal(401, (await handler.HandleAccountAsync("CreateHubToken", RoyalRequest(stage, "different-rotated-secret"))).StatusCode);
+        Assert.Equal(401, (await handler.HandleAccountAsync("CreateHubToken", RoyalRequest("api.openjibo.com", royal.SecretAccessKey))).StatusCode);
+        var withoutReplay = new CloudAuthProtocolHandler(store, awsSigV4Verifier: new(store, trustedCredentials: registry),
+            pairingCredentialKey: key);
+        Assert.Equal(503, (await withoutReplay.HandleAccountAsync("CreateHubToken", request)).StatusCode);
+
+        ProtocolEnvelope RoyalRequest(string host, string secret)
+        {
+            var signed = AwsSigV4RequestVerifierTests.Sign(
+                new AccountProfile { AccessKeyId = royal.AccessKeyId, SecretAccessKey = secret },
+                "{\"deviceId\":\"different-device-from-request-body\"}", DateTimeOffset.UtcNow,
+                ["host", "x-amz-content-sha256", "x-amz-date"], region: "api",
+                target: "Account_20151111.CreateHubToken", host: host);
+            return new ProtocolEnvelope { HostName = host, Headers = signed.Headers, BodyText = signed.BodyText, BodyBytes = signed.BodyBytes };
+        }
+    }
+
     [Theory]
     [InlineData("empty")][InlineData("null-list")][InlineData("null-entry")]
     [InlineData("duplicate-id")][InlineData("shared-secret")][InlineData("short-secret")]

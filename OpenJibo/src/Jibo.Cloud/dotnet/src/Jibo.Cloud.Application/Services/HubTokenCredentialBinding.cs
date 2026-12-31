@@ -19,7 +19,8 @@ public sealed record HubTokenCredentialBinding
     public HubTokenCredentialBinding(
         string credentialFingerprint,
         DateTimeOffset signedAt,
-        bool operationAuthenticated)
+        bool operationAuthenticated,
+        bool stagingPairingCredential = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(credentialFingerprint);
         if (credentialFingerprint.Length != 16 ||
@@ -30,11 +31,13 @@ public sealed record HubTokenCredentialBinding
         CredentialFingerprint = credentialFingerprint;
         SignedAt = signedAt.ToUniversalTime();
         OperationAuthenticated = operationAuthenticated;
+        StagingPairingCredential = stagingPairingCredential;
     }
 
     public string CredentialFingerprint { get; }
     public DateTimeOffset SignedAt { get; }
     public bool OperationAuthenticated { get; }
+    public bool StagingPairingCredential { get; }
 
     public static HubTokenCredentialBinding? FromVerification(AwsSigV4Verification verification) =>
         verification.CredentialAuthenticated &&
@@ -43,12 +46,13 @@ public sealed record HubTokenCredentialBinding
             ? new HubTokenCredentialBinding(
                 fingerprint,
                 signedAt,
-                verification.OperationAuthenticated)
+                verification.OperationAuthenticated,
+                verification.StagingPairingCredential)
             : null;
 
     public void WriteTo(IDictionary<string, object?> metadata)
     {
-        metadata[VersionMetadataKey] = "1";
+        metadata[VersionMetadataKey] = StagingPairingCredential ? "2" : "1";
         metadata[FingerprintMetadataKey] = CredentialFingerprint;
         metadata[SignedAtMetadataKey] = SignedAt.ToString("O", CultureInfo.InvariantCulture);
         metadata[OperationAuthenticatedMetadataKey] = OperationAuthenticated ? "true" : "false";
@@ -63,7 +67,7 @@ public sealed record HubTokenCredentialBinding
         foreach (var pair in metadata)
             if (!values.TryAdd(pair.Key, ReadText(pair.Value)))
                 return false;
-        if (!values.TryGetValue(VersionMetadataKey, out var version) || version != "1" ||
+        if (!values.TryGetValue(VersionMetadataKey, out var version) || version is not ("1" or "2") ||
             !values.TryGetValue(FingerprintMetadataKey, out var fingerprint) ||
             !values.TryGetValue(SignedAtMetadataKey, out var signedAtText) ||
             !DateTimeOffset.TryParseExact(signedAtText, "O", CultureInfo.InvariantCulture,
@@ -78,7 +82,7 @@ public sealed record HubTokenCredentialBinding
         try
         {
             binding = new HubTokenCredentialBinding(fingerprint ?? string.Empty, signedAt,
-                operationAuthenticated);
+                operationAuthenticated, version == "2");
             return true;
         }
         catch (ArgumentException)

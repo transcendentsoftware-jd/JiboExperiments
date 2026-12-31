@@ -12,6 +12,7 @@ using Jibo.Cloud.Tests.WebSockets;
 using Jibo.Runtime.Abstractions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -19,6 +20,79 @@ namespace Jibo.Cloud.Tests.Api;
 
 public sealed partial class WebSocketRequestCoordinatorTests
 {
+    [Theory]
+    [InlineData("staging-neohub.openjibo.com", "staging-neohub.openjibo.com", "managed", true, false, false, true, true, true)]
+    [InlineData("staging-neohub.openjibo.com", "staging-neohub.openjibo.com", "managed", true, false, false, true, false, false)]
+    [InlineData("staging-neohub.openjibo.com", "staging-neohub.openjibo.com", "managed", true, false, false, false, true, false)]
+    [InlineData("staging-neohub.openjibo.com", "staging-neohub.openjibo.com", "managed", false, false, false, true, true, false)]
+    [InlineData("staging-neohub.openjibo.com", "staging-neohub.openjibo.com", "managed", true, true, false, true, true, false)]
+    [InlineData("staging-neohub.openjibo.com", "staging-neohub.openjibo.com", "managed", true, true, true, false, false, true)]
+    [InlineData("neohub.openjibo.com", "staging-neohub.openjibo.com", "managed", true, false, false, true, true, false)]
+    [InlineData("staging-neohub.openjibo.com", "neohub.openjibo.com", "managed", true, false, false, true, true, false)]
+    [InlineData("staging-neohub.openjibo.com", "staging-neohub.openjibo.com", "self-hosted", true, false, false, true, true, false)]
+    public void PairingDisplayRequiresStagingAndTheIntendedAuthority(string requestHost, string configuredHost,
+        string mode, bool enabled, bool managedAccess, bool hasAccessSession, bool hasApproval,
+        bool matchingBinding, bool expected)
+    {
+        var approvedBinding = new string('A', 43);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenJibo:Deployment:Mode"] = mode,
+            ["OpenJibo:CanonicalNeoHubHostname"] = configuredHost,
+            ["OpenJibo:ManagedPairingInitiation:DisplayEnabled"] = enabled.ToString(),
+            ["OpenJibo:ManagedPairingInitiation:InitialDisplayCredentialBinding"] = hasApproval ? approvedBinding : null
+        }).Build();
+
+        Assert.Equal(expected, WebSocketRequestCoordinator.CanDisplayPairingChallenge(configuration, requestHost,
+            managedAccess, hasAccessSession, matchingBinding ? approvedBinding : new string('B', 42) + "A"));
+    }
+
+    [Fact]
+    public async Task PairingDisplayTemplateIsOnlyMaterializedForTheWire()
+    {
+        var marker = IRuntimePairingDisplaySession.MarkerPrefix + Guid.NewGuid().ToString("N");
+        var plan = new ResponsePlan
+        {
+            IntentName = "managed_pairing_display",
+            Actions =
+            {
+                new SpeakAction { Sequence = 0, Text = "Look at my screen.", Voice = "griffin" },
+                new InvokeNativeSkillAction
+                {
+                    Sequence = 1, SkillName = "chitchat-skill",
+                    Payload = new Dictionary<string, object?> { ["managed_pairing_display_marker"] = marker }
+                }
+            }
+        };
+        var turn = new TurnContext
+        {
+            NormalizedTranscript = "show my pairing challenge",
+            Attributes = new Dictionary<string, object?> { ["messageType"] = "LISTEN", ["transID"] = "pairing-test" }
+        };
+        var replies = ResponsePlanToSocketMessagesMapper.Map(plan, turn, new CloudSession(), emitSkillActions: true);
+        var mapped = Assert.Single(replies, r => r.Text?.Contains("managed_pairing_challenge") == true);
+        var reply = new WebSocketReply { Text = mapped.Text };
+        Assert.Contains(marker, reply.Text!);
+
+        using var unguarded = new FakeWebSocket();
+        await WebSocketRequestCoordinator.SendRepliesAsync(unguarded, [reply], "neo-hub-listen",
+            NullTransportMetrics.Instance, default);
+        Assert.Empty(unguarded.SentPayloads);
+
+        using var guarded = new FakeWebSocket();
+        var checkedLease = false;
+        const string proof = "test-proof-only-on-wire";
+        await WebSocketRequestCoordinator.SendRepliesAsync(guarded, [reply], "neo-hub-listen",
+            NullTransportMetrics.Instance, default, _ => { checkedLease = true; return Task.CompletedTask; },
+            (template, _) =>
+            {
+                Assert.True(checkedLease);
+                return Task.FromResult<string?>(template.Replace(marker, proof, StringComparison.Ordinal));
+            });
+        Assert.Contains(proof, Encoding.UTF8.GetString(Assert.Single(guarded.SentPayloads)));
+        Assert.DoesNotContain(proof, reply.Text!);
+    }
+
     [Fact]
     public async Task IdleListenProbe_DrainsContinuationFramesBeforeFirstTranscriptCompletes()
     {

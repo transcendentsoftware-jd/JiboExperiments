@@ -1054,7 +1054,7 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
         return Task.FromResult(stored is not null && stored.Token == token && stored.Kind == "hub" &&
             stored.AccountId == _account.AccountId && stored.ExpiresUtc > DateTimeOffset.UtcNow &&
             HubTokenCredentialBinding.TryRead(stored.Metadata, out var original) && original == expected &&
-            evidence is not null && (_trustedCredentials?.Required == true ? _trustedCredentials.IsCurrentBinding(stored.Metadata, key) : key.MatchesCurrentCredential(evidence, _account.AccessKeyId, _account.SecretAccessKey))
+            evidence is not null && (UsesTrustedRegistry(expected) ? _trustedCredentials?.IsCurrentBinding(stored.Metadata, key) == true : key.MatchesCurrentCredential(evidence, _account.AccessKeyId, _account.SecretAccessKey))
                 ? evidence : null);
     }
 
@@ -1070,7 +1070,7 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
         return Task.FromResult(stored is not null && stored.Token == token && stored.DeviceId == expectedDeviceId && stored.Kind is ("hub" or "robot") &&
             stored.AccountId == _account.AccountId && stored.ExpiresUtc > DateTimeOffset.UtcNow &&
             HubTokenCredentialBinding.TryRead(stored.Metadata, out var original) && original == expected &&
-            evidence is not null && (_trustedCredentials?.Required == true ? _trustedCredentials.IsCurrentBinding(stored.Metadata, key) : key.MatchesCurrentCredential(evidence, _account.AccessKeyId, _account.SecretAccessKey))
+            evidence is not null && (UsesTrustedRegistry(expected) ? _trustedCredentials?.IsCurrentBinding(stored.Metadata, key) == true : key.MatchesCurrentCredential(evidence, _account.AccessKeyId, _account.SecretAccessKey))
                 ? evidence : null);
     }
 
@@ -1351,13 +1351,16 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
             return _trustedCredentials.IsCurrentBinding(metadata);
         if (!HubTokenCredentialBinding.ContainsMetadata(metadata))
             return true;
-        return HubTokenCredentialBinding.TryRead(metadata, out var binding) &&
-               binding is not null &&
-               string.Equals(
-                   binding.CredentialFingerprint,
-                   AwsSigV4RequestVerifier.CreateAccessKeyFingerprint(account.AccessKeyId),
-                   StringComparison.Ordinal);
+        if (!HubTokenCredentialBinding.TryRead(metadata, out var binding) || binding is null)
+            return false;
+        return binding.StagingPairingCredential
+            ? _trustedCredentials?.IsCurrentBinding(metadata) == true
+            : string.Equals(binding.CredentialFingerprint,
+                AwsSigV4RequestVerifier.CreateAccessKeyFingerprint(account.AccessKeyId), StringComparison.Ordinal);
     }
+
+    private bool UsesTrustedRegistry(HubTokenCredentialBinding binding) =>
+        binding.StagingPairingCredential || _trustedCredentials?.Required == true;
 
     public CloudSession? FindSessionByToken(string token)
     {

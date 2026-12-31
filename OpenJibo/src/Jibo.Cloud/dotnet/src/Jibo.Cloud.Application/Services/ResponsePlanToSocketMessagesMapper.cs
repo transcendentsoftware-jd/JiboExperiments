@@ -1070,7 +1070,12 @@ public sealed class ResponsePlanToSocketMessagesMapper
         // paints Idle's quoted "heard" Label. Attach that view on not-found or not-understood
         // speech instead.
         if ((isKnowledgeSearchNotFound || isNotUnderstood) && !string.IsNullOrWhiteSpace(heardTranscript))
-            AttachHeardTranscriptDisplay(jcpConfig, heardTranscript.Trim());
+            AttachTextDisplay(jcpConfig, "heardTranscript", "global_not_matched_text",
+                $"\"{heardTranscript.Trim()}\"", "120");
+
+        if (ReadPayloadString(skillPayload, "managed_pairing_display_marker") is { } pairingMarker &&
+            pairingMarker.StartsWith(IRuntimePairingDisplaySession.MarkerPrefix, StringComparison.Ordinal))
+            AttachTextDisplay(jcpConfig, "managedPairing", "managed_pairing_challenge", pairingMarker, "32");
 
         var weatherHiLoView = BuildWeatherHiLoView(skillPayload);
         var weeklyWeatherCards = BuildWeatherHiLoSequenceCards(skillPayload);
@@ -1684,9 +1689,9 @@ public sealed class ResponsePlanToSocketMessagesMapper
     /// Idle HJNoMatch Label — quoted ASR text centered on the face while speaking not-found.
     /// Nimbus ProcessCloud reads display.view.context as the MIM gui.
     /// </summary>
-    private static void AttachHeardTranscriptDisplay(IDictionary<string, object?> config, string transcript)
+    private static void AttachTextDisplay(IDictionary<string, object?> config, string viewName, string viewId,
+        string label, string fontSize)
     {
-        const string viewName = "heardTranscript";
         // FaceRenderer.WIDTH/HEIGHT on stock robot.
         const int faceWidth = 1280;
         const int faceHeight = 720;
@@ -1695,7 +1700,7 @@ public sealed class ResponsePlanToSocketMessagesMapper
             ["viewConfig"] = new
             {
                 type = "View",
-                id = "global_not_matched_text"
+                id = viewId
             },
             ["componentConfigs"] = new object[]
             {
@@ -1703,10 +1708,10 @@ public sealed class ResponsePlanToSocketMessagesMapper
                 {
                     id = "bottom",
                     type = "Label",
-                    text = $"\"{transcript}\"",
+                    text = label,
                     style = new
                     {
-                        fontSize = "120",
+                        fontSize,
                         fontFamily = "Proxima Nova Soft",
                         fontStyle = "bold",
                         fill = "#b6b6c2",

@@ -98,6 +98,38 @@ authentication model and is rejected on a listener with this profile enabled;
 its compatible authenticated integration remains a release gate. Tokenless LAN
 Hub compatibility is not an access-granted path under this profile.
 
+### Sandbox pairing display
+
+`OpenJibo:ManagedPairingInitiation:DisplayEnabled` defaults to false. The display
+requires the managed staging Neo Hub hostname, the original verified credential,
+and a current Listen channel lease. When runtime access is enabled, the normal
+access grant is mandatory. For initial registration in a dedicated staging
+runtime with runtime access disabled, the verified credential binding must match
+the private `OpenJibo:ManagedPairingInitiation:InitialDisplayCredentialBinding`
+setting. The managed pairing service must independently find a current registration
+for that binding. This setting controls only challenge display and confers no
+managed runtime grant or account search access. The exact
+spoken command is “Show my pairing challenge.” The turn plan carries only a
+one-use marker. The socket sender fills the screen label after rechecking the
+credential, lease, and challenge expiry. Jibo's speech contains no pairing values.
+
+The display is a prototype until Royal can render, clear, and dismiss it and the
+robot's own logs are checked for proof material. The browser still needs to
+submit the challenge privately and complete owner step-up. A display result does
+not grant ownership or paid access.
+
+For the Royal sandbox trial, enable
+`OpenJibo:Security:TrustedProtocolCredentials:StagingPairingOnly` with exactly
+one dedicated registry credential. Startup refuses this profile outside the
+managed sandbox API and Neo Hub hostnames or with paid runtime access enabled.
+A verified dedicated Hub request selects Royal's configured identity and must
+pass durable replay admission before issuance. Its token carries a registry
+binding that must still match when a Listen or Proactive channel connects.
+Dedicated channels require the current database lease. Other sandbox credentials
+retain their existing compatibility path and do not enter the managed pairing
+display flow. A failed signature for the reserved credential cannot fall back
+to compatibility issuance.
+
 Do not enable the profile on an existing robot until the selected provider,
 credential mapping, HTTP operations, both Hub channels, notification pushes,
 suspension, ownership transfer and reconnect have passed the intended hardware

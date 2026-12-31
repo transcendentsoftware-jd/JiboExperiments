@@ -586,8 +586,8 @@ public sealed partial class PostgreSqlCloudStateStore : ICloudStateStore
             !HubTokenCredentialBinding.TryRead(stored.Metadata, out var current) || current != expected)
             return false;
         var account = await _accounts.GetByIdAsync(stored.AccountId, cancellationToken);
-        return account is not null && (_trustedCredentials?.Required == true
-            ? _trustedCredentials.IsCurrentBinding(stored.Metadata)
+        return account is not null && (UsesTrustedRegistry(expected)
+            ? _trustedCredentials?.IsCurrentBinding(stored.Metadata) == true
             : string.Equals(expected.CredentialFingerprint,
                 AwsSigV4RequestVerifier.CreateAccessKeyFingerprint(account.AccessKeyId), StringComparison.Ordinal));
     }
@@ -606,7 +606,9 @@ public sealed partial class PostgreSqlCloudStateStore : ICloudStateStore
         if (evidence is null) return null;
         var account = await _accounts.GetByIdAsync(stored.AccountId, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        return stored.ExpiresUtc > DateTimeOffset.UtcNow && account is not null && (_trustedCredentials?.Required == true ? _trustedCredentials.IsCurrentBinding(stored.Metadata, key) : key.MatchesCurrentCredential(evidence, account.AccessKeyId, account.SecretAccessKey))
+        return stored.ExpiresUtc > DateTimeOffset.UtcNow && account is not null && (UsesTrustedRegistry(expected)
+            ? _trustedCredentials?.IsCurrentBinding(stored.Metadata, key) == true
+            : key.MatchesCurrentCredential(evidence, account.AccessKeyId, account.SecretAccessKey))
             ? evidence : null;
     }
 
@@ -624,12 +626,17 @@ public sealed partial class PostgreSqlCloudStateStore : ICloudStateStore
         if (evidence is null) return null;
         var account = await _accounts.GetByIdAsync(stored.AccountId, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        return stored.ExpiresUtc > DateTimeOffset.UtcNow && account is not null && (_trustedCredentials?.Required == true ? _trustedCredentials.IsCurrentBinding(stored.Metadata, key) : key.MatchesCurrentCredential(evidence, account.AccessKeyId, account.SecretAccessKey))
+        return stored.ExpiresUtc > DateTimeOffset.UtcNow && account is not null && (UsesTrustedRegistry(expected)
+            ? _trustedCredentials?.IsCurrentBinding(stored.Metadata, key) == true
+            : key.MatchesCurrentCredential(evidence, account.AccessKeyId, account.SecretAccessKey))
             ? evidence : null;
     }
 
     public CloudSession? FindSessionByToken(string token) =>
         string.IsNullOrWhiteSpace(token) ? null : _sessions.FindActive(token.Trim()) ?? FindIssuedToken(token);
+
+    private bool UsesTrustedRegistry(HubTokenCredentialBinding binding) =>
+        binding.StagingPairingCredential || _trustedCredentials?.Required == true;
 
     public bool BindSessionToDevice(string sessionId, string deviceId)
     {
@@ -754,8 +761,8 @@ public sealed partial class PostgreSqlCloudStateStore : ICloudStateStore
             return false;
 
         var account = Sync(_accounts.GetByIdAsync(accountId));
-        if (_trustedCredentials?.Required == true)
-            return account is not null && _trustedCredentials.IsCurrentBinding(metadata);
+        if (UsesTrustedRegistry(binding))
+            return account is not null && _trustedCredentials?.IsCurrentBinding(metadata) == true;
         return account is not null && string.Equals(
                    binding.CredentialFingerprint,
                    AwsSigV4RequestVerifier.CreateAccessKeyFingerprint(account.AccessKeyId),

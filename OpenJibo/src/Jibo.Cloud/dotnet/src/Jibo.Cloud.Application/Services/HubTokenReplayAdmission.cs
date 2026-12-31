@@ -59,10 +59,13 @@ public sealed class HubTokenReplayAdmission : IHubTokenReplayAdmission
         cancellationToken.ThrowIfCancellationRequested();
         var proof = verification.VerifiedProof;
         // Pin immutable proof classifications as well as the public observation record.
-        // A caller cannot upgrade credential-only proof by changing record flags or time.
-        if (!verification.OperationAuthenticated || proof is null || proof.AuthenticatedOperation != Operation ||
-            verification.SignedAt != proof.SignedAt ||
-            (_clock.GetUtcNow() - proof.SignedAt).Duration() > AwsSigV4RequestVerifier.MaximumClockSkew)
+        // The stage-only stock request can omit target or body from the signature.
+        // Its token subject is fixed by the server, so admission can consume that signature.
+        var stagingProof = verification.StagingPairingCredential && proof?.StagingPairingHubProof == true;
+        var ordinaryProof = verification.OperationAuthenticated && proof?.AuthenticatedOperation == Operation;
+        if (proof is null || !(ordinaryProof || stagingProof) || verification.SignedAt != proof.SignedAt ||
+            (_clock.GetUtcNow() - proof.SignedAt).Duration() >
+                (stagingProof ? TimeSpan.FromSeconds(30) : AwsSigV4RequestVerifier.MaximumClockSkew))
             return HubTokenReplayAdmissionOutcome.Rejected;
         var digests = _keys.Select(key => proof.CreateReplayDigest(key, Operation)).ToArray();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

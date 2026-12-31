@@ -11,6 +11,7 @@ public sealed class TrustedProtocolCredentialRegistryOptions
 {
     public const string SectionName = "OpenJibo:Security:TrustedProtocolCredentials";
     public bool Enabled { get; set; }
+    public bool StagingPairingOnly { get; set; }
     public List<TrustedProtocolCredentialEntry?>? Credentials { get; set; } = [];
     public override string ToString() => "TrustedProtocolCredentialRegistryOptions { redacted }";
 }
@@ -27,21 +28,29 @@ public sealed class TrustedProtocolCredentialRegistry
     private readonly RuntimePairingCredentialEvidenceKey _evidenceKey;
     private readonly bool _valid;
     public bool Required { get; }
-    public bool IsReady => Required && _valid && _evidenceKey.IsReady;
+    public bool StagingPairingOnly { get; }
+    public const string StagingPairingDeviceId = "Royal-Current-Sage-Canvas";
+    public const string StagingPairingApiHost = "staging-api.openjibo.com";
+    public const string StagingPairingNeoHubHost = "staging-neohub.openjibo.com";
+    private const string StagingKeyPrefix = "royal-staging-";
+    public bool IsReady => (Required || StagingPairingOnly) && _valid && _evidenceKey.IsReady;
 
     public TrustedProtocolCredentialRegistry(TrustedProtocolCredentialRegistryOptions options,
         RuntimePairingCredentialEvidenceKey evidenceKey)
     {
         ArgumentNullException.ThrowIfNull(options);
         _evidenceKey = evidenceKey ?? throw new ArgumentNullException(nameof(evidenceKey));
-        Required = options.Enabled;
-        if (!Required || options.Credentials is not { Count: > 0 and <= MaximumCredentials }) return;
+        Required = options.Enabled && !options.StagingPairingOnly;
+        StagingPairingOnly = options.Enabled && options.StagingPairingOnly;
+        if (!options.Enabled || options.Credentials is not { Count: > 0 and <= MaximumCredentials } ||
+            StagingPairingOnly && options.Credentials.Count != 1) return;
         var candidate = new Dictionary<string, AwsSigV4Credential>(StringComparer.Ordinal);
         var secrets = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in options.Credentials)
         {
             if (entry?.AccessKeyId is not { Length: > 0 and <= 128 } id ||
                 id.Any(c => c is < '!' or > '~' or '/' or ',') ||
+                StagingPairingOnly && !id.StartsWith(StagingKeyPrefix, StringComparison.Ordinal) ||
                 entry.SecretAccessKey is not { Length: >= 16 and <= 256 } secret ||
                 secret.Any(c => c is < '!' or > '~') ||
                 !candidate.TryAdd(id, new AwsSigV4Credential(id, secret)) || !secrets.Add(secret)) return;
@@ -52,6 +61,10 @@ public sealed class TrustedProtocolCredentialRegistry
 
     public AwsSigV4Credential? Resolve(string accessKeyId) => IsReady &&
         _credentials.TryGetValue(accessKeyId, out var credential) ? credential : null;
+
+    internal bool ReservesStagingAuthorization(string authorization) =>
+        StagingPairingOnly && authorization.StartsWith("AWS4-HMAC-SHA256 Credential=" + StagingKeyPrefix,
+            StringComparison.Ordinal);
 
     public bool IsCurrentBinding(IEnumerable<KeyValuePair<string, object?>> metadata,
         RuntimePairingCredentialEvidenceKey? key = null)
