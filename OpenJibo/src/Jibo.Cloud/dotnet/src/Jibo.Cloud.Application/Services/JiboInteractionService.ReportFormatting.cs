@@ -683,10 +683,11 @@ public sealed partial class JiboInteractionService
             if (snapshot.TomorrowEventSummaries.FirstOrDefault() is not { } next)
                 return "I don't see anything scheduled on your calendar tomorrow.";
 
-            var nextTime = snapshot.TomorrowEventTimesOnAt.FirstOrDefault();
-            return string.IsNullOrWhiteSpace(nextTime)
-                ? $"Tomorrow, your calendar says {next}."
-                : $"Tomorrow, your calendar says {next}, {nextTime}.";
+            var nextTime = snapshot.TomorrowEventTimesOnAt.FirstOrDefault()?.Trim().TrimEnd('.');
+            var detail = string.IsNullOrWhiteSpace(nextTime) ? next.TrimEnd('.') : $"{next.TrimEnd('.')}, {nextTime}";
+            return snapshot.TomorrowEventSummaries.Count == 1
+                ? $"Tomorrow, your calendar says {detail}."
+                : $"You have {snapshot.TomorrowEventSummaries.Count} items tomorrow. The first is {detail}.";
         }
 
         string? template;

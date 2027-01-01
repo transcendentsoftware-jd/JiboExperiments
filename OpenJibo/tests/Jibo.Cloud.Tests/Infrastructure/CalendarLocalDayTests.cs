@@ -50,23 +50,25 @@ public sealed class CalendarLocalDayTests
         Assert.Equal(2, fixture.Fetcher.Calls);
     }
 
-    [Fact]
-    public async Task ManualEventsAndHolidaysUseTheSameRobotLocalDay()
+    [Theory]
+    [InlineData("America/Chicago")]
+    [InlineData("-05:00")]
+    public async Task ManualEventsAndHolidaysUseTheSameRobotLocalDay(string zone)
     {
         using var fixture = new Fixture(new DateTimeOffset(2026, 7, 7, 0, 30, 0, TimeSpan.Zero), configureFeed: false);
         fixture.State.UpsertCalendarEvent(new CalendarEventRecord
         {
-            LoopId = fixture.LoopId, Date = new DateOnly(2026, 7, 6), Summary = "Manual today", TimeLabel = "all day"
+            LoopId = fixture.LoopId, MemberId = "calendar-member", Date = new DateOnly(2026, 7, 6), Summary = "Manual today", TimeLabel = "all day"
         });
         fixture.State.UpsertCalendarEvent(new CalendarEventRecord
         {
-            LoopId = fixture.LoopId, Date = new DateOnly(2026, 7, 7), Summary = "Manual tomorrow", TimeLabel = "all day"
+            LoopId = fixture.LoopId, MemberId = "calendar-member", Date = new DateOnly(2026, 7, 7), Summary = "Manual tomorrow", TimeLabel = "all day"
         });
         fixture.State.UpsertHoliday(new HolidayRecord
         {
             LoopId = fixture.LoopId, Date = new DateOnly(2026, 7, 6), Name = "Local birthday"
         });
-        var report = await fixture.Provider.GetReportAsync(fixture.Turn("America/Chicago"));
+        var report = await fixture.Provider.GetReportAsync(fixture.Turn(zone));
         Assert.Contains("Manual today", report!.EventSummaries);
         Assert.Contains("Local birthday", report.EventSummaries);
         Assert.DoesNotContain("Manual tomorrow", report.EventSummaries);

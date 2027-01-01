@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Jibo.Cloud.Application.Abstractions;
 using Jibo.Runtime.Abstractions;
@@ -207,17 +208,23 @@ public sealed partial class JiboInteractionService
         return snapshot with { LocationName = preferredLocationName.Trim() };
     }
 
-    internal const string PrivateReportRobotKey = "privateReportRobotId";
+    internal const string PrivateReportLoopKey = "privateReportLoopId";
 
     private TurnContext? ScopePrivateReportToSpeaker(TurnContext turn)
     {
         // The transport grants this turn access only for a fresh context on its issued robot session.
         if (cloudStateStore is null || ResolveGreetingPresenceProfile(turn).SpeakerId is not { } speaker ||
             string.Equals(speaker, "NOT_TRAINED", StringComparison.OrdinalIgnoreCase) ||
-            JiboIdentityResolver.FindRegisteredRobotLoop(
-                ReadTenantAttribute(turn, PrivateReportRobotKey), cloudStateStore) is not { } loop ||
-            JiboIdentityResolver.FindLoopMember(cloudStateStore, loop.LoopId, name: null, memberId: speaker) is not { } member)
+            ReadTenantAttribute(turn, PrivateReportLoopKey) is not { } loopId ||
+            !cloudStateStore.GetLoops().Any(loop => !loop.IsSuspended &&
+                loop.LoopId.Equals(loopId, StringComparison.OrdinalIgnoreCase)))
             return null;
+
+        // A roster name or self-reported account is not a membership link.
+        var members = cloudStateStore.GetLoopMembers(loopId).Where(member =>
+            JiboIdentityResolver.IsActiveHumanLoopMember(member) &&
+            member.Id.Equals(speaker, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if (members.Length != 1) return null;
 
         return new TurnContext
         {
@@ -241,8 +248,8 @@ public sealed partial class JiboInteractionService
             IsFollowUpEligible = turn.IsFollowUpEligible,
             Attributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["loopId"] = loop.LoopId,
-                ["personId"] = member.Id
+                ["loopId"] = loopId,
+                ["personId"] = members[0].Id
             }
         };
     }
@@ -254,12 +261,21 @@ public sealed partial class JiboInteractionService
         try
         {
             using var document = JsonDocument.Parse(context);
-            return document.RootElement.ValueKind == JsonValueKind.Object &&
-                   document.RootElement.TryGetProperty("runtime", out var runtime) &&
-                   runtime.ValueKind == JsonValueKind.Object &&
-                   runtime.TryGetProperty("location", out var location) &&
-                   location.ValueKind == JsonValueKind.Object
-                ? TryReadStringProperty(location, "timeZone", "timezone")
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("runtime", out var runtime) ||
+                runtime.ValueKind != JsonValueKind.Object ||
+                !runtime.TryGetProperty("location", out var location) ||
+                location.ValueKind != JsonValueKind.Object)
+                return null;
+
+            if (TryReadStringProperty(location, "timeZone", "timezone") is { } zone) return zone;
+
+            var iso = TryReadStringProperty(location, "iso");
+            if (iso is null || !DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var timestamp)) return null;
+            if (iso.EndsWith('Z')) return "UTC";
+            return iso.Length >= 6 && (iso[^6] is '+' or '-') && iso[^3] == ':'
+                ? timestamp.ToString("zzz", CultureInfo.InvariantCulture)
                 : null;
         }
         catch (JsonException)
@@ -275,7 +291,7 @@ public sealed partial class JiboInteractionService
     {
         if (ScopePrivateReportToSpeaker(turn) is not { } memberTurn)
             return new JiboInteractionDecision("commute",
-                "I need to recognize who's speaking before I share commute information.");
+                "I need to recognize who's speaking before I share commute information.") { ReportSourceFailed = true };
 
         var catalog = await contentCache.GetCatalogAsync(cancellationToken);
 
@@ -335,7 +351,7 @@ public sealed partial class JiboInteractionService
     {
         if (ScopePrivateReportToSpeaker(turn) is not { } memberTurn)
             return new JiboInteractionDecision("calendar",
-                "I need to recognize who's speaking before I share a calendar.");
+                "I need to recognize who's speaking before I share a calendar.") { ReportSourceFailed = true };
 
         var catalog = await contentCache.GetCatalogAsync(cancellationToken);
 

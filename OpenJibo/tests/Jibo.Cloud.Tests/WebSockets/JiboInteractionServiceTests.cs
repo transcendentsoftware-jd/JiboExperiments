@@ -2377,6 +2377,7 @@ public sealed class JiboInteractionServiceTests
         bool parsedGenericGreeting = false)
     {
         var cloudStateStore = new InMemoryCloudStateStore();
+        cloudStateStore.UpsertHoliday(new HolidayRecord { Name = "Christmas", Date = new DateOnly(2026, 12, 25) });
         var service = CreateService(cloudStateStore: cloudStateStore);
 
         var decision = await service.BuildDecisionAsync(new TurnContext
@@ -2404,7 +2405,9 @@ public sealed class JiboInteractionServiceTests
     [Fact]
     public async Task BuildDecisionAsync_CompoundHolidayGreeting_UsesTheCalendarAndKeepsTheOtherRequests()
     {
-        var service = CreateService(cloudStateStore: new InMemoryCloudStateStore(), randomizer: new FirstItemRandomizer());
+        var cloudStateStore = new InMemoryCloudStateStore();
+        cloudStateStore.UpsertHoliday(new HolidayRecord { Name = "Christmas", Date = new DateOnly(2026, 12, 25) });
+        var service = CreateService(cloudStateStore: cloudStateStore, randomizer: new FirstItemRandomizer());
         var attributes = new Dictionary<string, object?>
         {
             ["context"] = """{"runtime":{"location":{"iso":"2026-12-25T12:00:00-05:00"}}}"""
@@ -20953,13 +20956,18 @@ public sealed class JiboInteractionServiceTests
         {
             LoopId = loopId, MemberId = memberId, Date = today.AddDays(1), Summary = "Casey tomorrow", IsAllDay = true
         });
-        store.UpsertCommuteProfile(new CommuteProfileRecord
+        store.UpsertCalendarEvent(new CalendarEventRecord
         {
-            LoopId = loopId, MemberId = other.Id, TypicalDurationMinutes = 92
+            LoopId = loopId, Date = today, Summary = "Unassigned appointment", IsAllDay = true
         });
         store.UpsertCommuteProfile(new CommuteProfileRecord
         {
-            LoopId = loopId, MemberId = memberId, TypicalDurationMinutes = 31, WorkHour = 23, WorkMinute = 59
+            Id = "other-member-commute", LoopId = loopId, MemberId = other.Id, TypicalDurationMinutes = 92
+        });
+        store.UpsertCommuteProfile(new CommuteProfileRecord
+        {
+            Id = "recognized-member-commute", LoopId = loopId, MemberId = memberId,
+            TypicalDurationMinutes = 31, WorkHour = 23, WorkMinute = 59
         });
         attributes["clientIntent"] = clientIntent;
         attributes["personId"] = other.Id;
@@ -20977,6 +20985,7 @@ public sealed class JiboInteractionServiceTests
         Assert.Equal("report-skill", decision.SkillName);
         Assert.Contains(expected, decision.ReplyText);
         Assert.DoesNotContain("Jamie's private appointment", decision.ReplyText);
+        Assert.DoesNotContain("Unassigned appointment", decision.ReplyText);
         Assert.DoesNotContain("92", decision.ReplyText);
         if (expected == "Casey tomorrow") Assert.DoesNotContain("Casey appointment", decision.ReplyText);
         Assert.False(decision.SkillPayload!.ContainsKey("calendar_view_enabled"));
@@ -20998,7 +21007,7 @@ public sealed class JiboInteractionServiceTests
         var (loopId, memberId, attributes) = ArrangeVerifiedReportSpeaker(store);
         var otherLoop = store.AddLoop("Other household", "other-account", "other-robot", "other-robot");
         var otherMember = store.AddLoopMember(otherLoop.LoopId, null, null, "Jamie", null, null, null, false, "member");
-        if (!registered) attributes.Remove(JiboInteractionService.PrivateReportRobotKey);
+        if (!registered) attributes.Remove(JiboInteractionService.PrivateReportLoopKey);
         attributes["loopId"] = loopId;
         attributes["personId"] = memberId;
         attributes["speakerId"] = memberId;
@@ -21077,7 +21086,7 @@ public sealed class JiboInteractionServiceTests
         var decision = await service.BuildDecisionAsync(new TurnContext { RawTranscript = "yes", Attributes = attributes });
 
         Assert.Equal("personal_report_delivered", decision.IntentName);
-        Assert.Contains("recognize who's speaking", decision.ReplyText);
+        Assert.Equal("all", decision.ContextUpdates![PersonalReportOrchestrator.LastServiceErrorMetadataKey]);
         calendar.VerifyNoOtherCalls();
         commute.VerifyNoOtherCalls();
     }
@@ -21090,7 +21099,7 @@ public sealed class JiboInteractionServiceTests
         return (loop.LoopId, member.Id, new Dictionary<string, object?>
         {
             ["registeredRobotId"] = loop.RobotId,
-            [JiboInteractionService.PrivateReportRobotKey] = loop.RobotId,
+            [JiboInteractionService.PrivateReportLoopKey] = loop.LoopId,
             ["robotId"] = loop.RobotId,
             ["accountId"] = loop.OwnerAccountId,
             ["context"] = System.Text.Json.JsonSerializer.Serialize(new
@@ -21289,8 +21298,8 @@ public sealed class JiboInteractionServiceTests
         });
 
         Assert.Equal("personal_report_delivered", decision.IntentName);
-        Assert.Contains("Your calendar says get personal report from jibo, at 6:00 p.m.", decision.ReplyText,
-            StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("get personal report from jibo", decision.ReplyText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("6:00 p.m.", decision.ReplyText, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("calendar", decision.ReplyText, StringComparison.OrdinalIgnoreCase);
         var sections = Assert.IsAssignableFrom<IReadOnlyList<IDictionary<string, object?>>>(
             decision.SkillPayload!["personal_report_sections"]);

@@ -170,7 +170,8 @@ public sealed class ProtocolToTurnContextMapper
             if (data.TryGetProperty("entities", out var entities) && entities.ValueKind == JsonValueKind.Object)
                 attributes["clientEntities"] = entities.Clone();
 
-            if (data.TryGetProperty("text", out var transcript) && transcript.ValueKind == JsonValueKind.String)
+            if (data.TryGetProperty("text", out var transcript) && transcript.ValueKind == JsonValueKind.String &&
+                !string.IsNullOrWhiteSpace(transcript.GetString()))
                 return transcript.GetString();
 
             if (data.TryGetProperty("asr", out var asr) &&

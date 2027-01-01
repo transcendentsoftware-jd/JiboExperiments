@@ -19,8 +19,8 @@ public sealed class CloudStateCalendarReportProvider(ICloudStateStore cloudState
         var memberId = turn.Attributes.TryGetValue("personId", out var person) ? person as string : null;
         var calendarEvents = cloudStateStore.GetCalendarEvents(loopId)
             .Where(calendarEvent => calendarEvent.IsEnabled &&
-                (string.IsNullOrWhiteSpace(calendarEvent.MemberId) ||
-                 string.Equals(calendarEvent.MemberId, memberId, StringComparison.OrdinalIgnoreCase)))
+                !string.IsNullOrWhiteSpace(memberId) &&
+                string.Equals(calendarEvent.MemberId, memberId, StringComparison.OrdinalIgnoreCase))
             .Where(calendarEvent => calendarEvent.Date != default)
             .ToArray();
 

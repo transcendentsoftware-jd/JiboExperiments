@@ -748,6 +748,54 @@ public sealed class WebSocketTurnFinalizationService(
         }
     }
 
+    private LoopRecord? ResolvePrivateReportLoop(CloudSession session, string context)
+    {
+        if (cloudStateStore is null || string.IsNullOrWhiteSpace(session.IssuedTokenDeviceId)) return null;
+
+        // Session metadata and observed identity can change as CONTEXT arrives. Bind
+        // private reports to the current registration of the device that received the token.
+        var devices = cloudStateStore.FindVisibleIdentityCandidates(session.IssuedTokenDeviceId);
+        if (devices.Count != 1 || devices[0] is not { IsActive: true } robot ||
+            !string.Equals(robot.DeviceId, session.IssuedTokenDeviceId, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var loops = cloudStateStore.GetLoops().Where(loop => !loop.IsSuspended &&
+            string.Equals(loop.OwnerAccountId, session.AccountId, StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(loop.RobotId, robot.RobotId, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(loop.RobotId, robot.DeviceId, StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
+        if (loops.Length != 1) return null;
+        var loop = loops[0];
+
+        bool MatchesRobot(string? value) => string.IsNullOrWhiteSpace(value) ||
+            string.Equals(value, robot.DeviceId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, robot.RobotId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, JiboCloudProtocolService.StockOwnerPlaceholderId(loop.LoopId),
+                StringComparison.OrdinalIgnoreCase);
+
+        if (SessionRobotIdentityBinder.TryReadGeneralRobotIdentity(context, out var observed, out _) &&
+            !MatchesRobot(observed) && !string.Equals(observed, loop.LoopId, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        JsonDocument document;
+        try { document = JsonDocument.Parse(context); }
+        catch (JsonException) { return null; }
+        using var parsed = document;
+        if (parsed.RootElement is { ValueKind: JsonValueKind.Object } data &&
+            data.TryGetProperty("runtime", out var runtime) && runtime.ValueKind == JsonValueKind.Object &&
+            runtime.TryGetProperty("loop", out var reportedLoop) && reportedLoop.ValueKind == JsonValueKind.Object)
+        {
+            if (reportedLoop.TryGetProperty("loopId", out var loopId) &&
+                (loopId.ValueKind != JsonValueKind.String ||
+                 !string.Equals(loopId.GetString(), loop.LoopId, StringComparison.OrdinalIgnoreCase)))
+                return null;
+            if (reportedLoop.TryGetProperty("jibo", out var jibo) && jibo.ValueKind == JsonValueKind.Object &&
+                jibo.TryGetProperty("id", out var id) &&
+                (id.ValueKind != JsonValueKind.String || !MatchesRobot(id.GetString())))
+                return null;
+        }
+        return loop;
+    }
+
     private void ApplyProactiveLoopScope(string? registeredRobotId, TurnContext turn)
     {
         // Stock hubs may open a session with the bootstrap Loop in their metadata.
@@ -1949,17 +1997,14 @@ public sealed class WebSocketTurnFinalizationService(
             }
 
             if (!string.Equals(turnState.TransId, startingTransId, StringComparison.Ordinal)) return [];
-            if (turnState.HasUnusedReportContext && turnState.ContextPayload is { } reportContext &&
+            var reportContext = turnState.HasUnusedReportContext ? turnState.ContextPayload : null;
+            // Perception can authorize only this decision, even on a reused transaction.
+            turnState.HasUnusedReportContext = false;
+            if (reportContext is not null && messageType != "TRIGGER" &&
                 finalizedTurn.Attributes.TryGetValue("context", out var mappedContext) &&
                 string.Equals(mappedContext as string, reportContext, StringComparison.Ordinal) &&
-                session.IssuedTokenDeviceId is { Length: > 0 } issuedDeviceId &&
-                string.Equals(issuedDeviceId, session.DeviceId, StringComparison.OrdinalIgnoreCase) &&
-                session.Metadata.TryGetValue("registeredRobotId", out var registeredRobot) &&
-                registeredRobot is string reportRobot)
-                finalizedTurn.Attributes[JiboInteractionService.PrivateReportRobotKey] = reportRobot;
-            // The next request must provide its own perception context even if it reuses a transaction.
-            turnState.HasUnusedReportContext = false;
-
+                ResolvePrivateReportLoop(session, reportContext) is { } reportLoop)
+                finalizedTurn.Attributes[JiboInteractionService.PrivateReportLoopKey] = reportLoop.LoopId;
             AmbientTurnProgressPublisher.BindTurn(finalizedTurn, session);
             var plan = await MeasurePhaseAsync("plan", () =>
                 IntroductionsFollowUp.BuildPlan(finalizedTurn, NormalizeUsableTranscript) is { } localPlan

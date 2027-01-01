@@ -19,7 +19,8 @@ public sealed class CloudStateCommuteReportProvider(ICloudStateStore cloudStateS
         var loopId = ResolveLoopId(turn);
         var memberId = ResolveMemberId(turn);
         var commute = cloudStateStore.GetCommuteProfiles(loopId).FirstOrDefault(profile =>
-            profile.IsEnabled && string.Equals(profile.MemberId, memberId, StringComparison.OrdinalIgnoreCase));
+            profile.IsEnabled && !string.IsNullOrWhiteSpace(memberId) &&
+            string.Equals(profile.MemberId, memberId, StringComparison.OrdinalIgnoreCase));
 
         if (commute is null || !commute.IsComplete)
             return Task.FromResult<CommuteReportSnapshot?>(

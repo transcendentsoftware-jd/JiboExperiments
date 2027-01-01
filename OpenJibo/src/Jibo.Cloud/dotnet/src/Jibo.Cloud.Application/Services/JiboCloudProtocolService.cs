@@ -1768,17 +1768,44 @@ public sealed class JiboCloudProtocolService(
         var workHour = ReadLong(body, "workHour");
         var workMinute = ReadLong(body, "workMinute");
         var typicalDurationMinutes = ReadLong(body, "typicalDurationMinutes");
-        var loopIdForProfile = ReadString(body, "loopId") ?? string.Empty;
-        var memberId = ReadString(body, "memberId");
-        var profileId = ReadString(body, "id");
-        if (string.IsNullOrWhiteSpace(profileId) && !string.IsNullOrWhiteSpace(loopIdForProfile) &&
-            !string.IsNullOrWhiteSpace(memberId))
-            profileId = $"commute-{loopIdForProfile.Trim()}-{memberId.Trim()}";
+        var loopIdForProfile = ReadString(body, "loopId")?.Trim();
+        if (string.IsNullOrWhiteSpace(loopIdForProfile))
+        {
+            var loops = stateStore.GetLoops();
+            var accountId = stateStore.GetAccount().AccountId;
+            loopIdForProfile = loops.FirstOrDefault(loop => loop.OwnerAccountId.Equals(accountId,
+                StringComparison.OrdinalIgnoreCase))?.LoopId ?? loops.FirstOrDefault()?.LoopId;
+        }
+        if (string.IsNullOrWhiteSpace(loopIdForProfile))
+            return ProtocolDispatchResult.Raw(400, """{"error":"commute requires a Loop"}""", "application/json");
+
+        var profiles = stateStore.GetCommuteProfiles(loopIdForProfile);
+        var profileId = ReadString(body, "id")?.Trim();
+        var existing = string.IsNullOrWhiteSpace(profileId) ? null : profiles.FirstOrDefault(profile =>
+            profile.Id.Equals(profileId, StringComparison.OrdinalIgnoreCase));
+        var memberId = ReadString(body, "memberId")?.Trim() ?? existing?.MemberId;
+        var member = stateStore.GetLoopMembers(loopIdForProfile).FirstOrDefault(candidate =>
+            JiboIdentityResolver.IsActiveHumanLoopMember(candidate) &&
+            candidate.Id.Equals(memberId, StringComparison.OrdinalIgnoreCase));
+        if (member is null || (existing?.MemberId is { Length: > 0 } owner &&
+                               !owner.Equals(member.Id, StringComparison.OrdinalIgnoreCase)))
+            return ProtocolDispatchResult.Raw(400, """{"error":"commute requires its Loop member"}""",
+                "application/json");
+
+        if (string.IsNullOrWhiteSpace(profileId))
+        {
+            // Keep updating the old default when it already belongs to this member.
+            var legacyId = $"commute-{loopIdForProfile}";
+            profileId = profiles.Any(profile => profile.Id.Equals(legacyId, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(profile.MemberId, member.Id, StringComparison.OrdinalIgnoreCase))
+                ? legacyId
+                : $"{legacyId}-{member.Id}";
+        }
         var commute = new CommuteProfileRecord
         {
-            Id = profileId ?? string.Empty,
+            Id = profileId,
             LoopId = loopIdForProfile,
-            MemberId = memberId,
+            MemberId = member.Id,
             IsEnabled = !hasIsEnabled || ReadBool(body, "isEnabled"),
             IsComplete = !hasIsComplete || ReadBool(body, "isComplete"),
             Mode = ReadString(body, "mode") ?? "driving",

@@ -110,6 +110,7 @@ public sealed class IcalCalendarReportProviderTests
             cloudState.UpsertCalendarEvent(new CalendarEventRecord
             {
                 LoopId = loopId,
+                MemberId = "calendar-member",
                 Summary = "Manual event",
                 TimeLabel = "at 3 p.m.",
                 Date = DateOnly.FromDateTime(DateTime.UtcNow)
@@ -128,6 +129,7 @@ public sealed class IcalCalendarReportProviderTests
                 Attributes = new Dictionary<string, object?>
                 {
                     ["loopId"] = loopId,
+                    ["personId"] = "calendar-member",
                     ["personalReportUserName"] = "Nobody"
                 }
             });

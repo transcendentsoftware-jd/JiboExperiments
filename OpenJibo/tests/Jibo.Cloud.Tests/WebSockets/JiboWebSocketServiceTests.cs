@@ -11679,12 +11679,12 @@ public sealed class JiboWebSocketServiceTests
         {
             runtime = new
             {
-                loop = new { jibo = new { id = robot.RobotId }, users = new[] { new { id = member.Id, firstName = "Casey" } } },
+                loop = new { jibo = new { id = robot.RobotId } },
                 perception = new { speaker = member.Id },
-                location = new { timeZone = "UTC" }
+                location = new { iso = DateTimeOffset.UtcNow.ToString("O") }
             }
         });
-        var recognized = await SendAsync("CLIENT_ASR", "known", new { text = "What's on my calendar?" });
+        var recognized = await SendAsync("CLIENT_NLU", "known", new { intent = "requestCalendar", text = "" });
         var unknown = await SendAsync("CLIENT_ASR", nextTransaction, new { text = "What's on my calendar?" });
 
         var allowed = Assert.Single(recognized, reply => ReadReplyType(reply) == "SKILL_ACTION");
@@ -11694,10 +11694,17 @@ public sealed class JiboWebSocketServiceTests
         Assert.DoesNotContain("Private appointment", denied.Text);
     }
 
-    [Fact]
-    public async Task StandaloneReportSocket_RequiresTheIssuedRobotsBinding()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StandaloneReportSocket_RequiresTheIssuedRobotsBinding(bool registered)
     {
-        var issuedRobot = _store.GetOrCreateDevice("report-binding-first", "1.9.2", "1.0.21");
+        const string issuedDeviceId = "report-binding-first";
+        if (registered)
+        {
+            var issuedRobot = _store.GetOrCreateDevice(issuedDeviceId, "1.9.2", "1.0.21");
+            _store.AddLoop("Issued robot fixture", _store.GetAccount().AccountId, issuedRobot.RobotId, issuedRobot.RobotId);
+        }
         var otherRobot = _store.GetOrCreateDevice("report-binding-second", "1.9.2", "1.0.21");
         var loop = _store.AddLoop("Other report fixture", _store.GetAccount().AccountId, otherRobot.RobotId, otherRobot.RobotId);
         var member = _store.AddLoopMember(loop.LoopId, null, null, "Casey", null, null, null, false, "member");
@@ -11706,7 +11713,7 @@ public sealed class JiboWebSocketServiceTests
             LoopId = loop.LoopId, MemberId = member.Id, Summary = "Other Loop private appointment",
             Date = DateOnly.FromDateTime(DateTime.UtcNow)
         });
-        var token = _store.IssueHubToken(issuedRobot.DeviceId);
+        var token = _store.IssueHubToken(issuedDeviceId);
         var service = CreateService(_store,
             calendarReportProvider: new Jibo.Cloud.Infrastructure.Calendar.CloudStateCalendarReportProvider(_store),
             useCloudStateForInteraction: true);
@@ -11728,7 +11735,7 @@ public sealed class JiboWebSocketServiceTests
         var replies = await service.HandleMessageAsync(new WebSocketMessageEnvelope
         {
             HostName = "neo-hub.jibo.com", Path = "/listen", Kind = "neo-hub-listen", Token = token,
-            Text = """{"type":"CLIENT_NLU","transID":"report-binding","data":{"intent":"requestCalendar"}}"""
+            Text = """{"type":"CLIENT_NLU","transID":"report-binding","data":{"intent":"requestCalendar","text":""}}"""
         });
 
         var denied = Assert.Single(replies, reply => ReadReplyType(reply) == "SKILL_ACTION");
@@ -11823,13 +11830,13 @@ public sealed class JiboWebSocketServiceTests
         }
 
         Assert.Equal("SKILL_ACTION", ReadReplyType(identifyReplies[2]));
-        Assert.Contains("recognize who", identifyReplies[2].Text);
         Assert.DoesNotContain("<style", identifyReplies[2].Text);
 
         session = _store.FindSessionByToken(token);
         Assert.NotNull(session);
         Assert.True(session.Metadata.TryGetValue(stateKey, out stateValue));
         Assert.Equal("idle", stateValue?.ToString());
+        Assert.Equal("all", session.Metadata[PersonalReportOrchestrator.LastServiceErrorMetadataKey]);
     }
 
     [Fact]
@@ -12409,7 +12416,9 @@ public sealed class JiboWebSocketServiceTests
         return new JiboWebSocketService(
             stateStore,
             new NullWebSocketTelemetrySink(),
-            new WebSocketTurnFinalizationService(conversationBroker, sttSelector, sink));
+            new WebSocketTurnFinalizationService(conversationBroker, sttSelector, sink,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<WebSocketTurnFinalizationService>.Instance,
+                cloudStateStore: useCloudStateForInteraction ? stateStore : null));
     }
 
     [Fact]

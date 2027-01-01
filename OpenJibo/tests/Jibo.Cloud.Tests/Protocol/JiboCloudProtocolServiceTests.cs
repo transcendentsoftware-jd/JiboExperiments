@@ -19,21 +19,38 @@ public sealed class JiboCloudProtocolServiceTests
         var store = new InMemoryCloudStateStore();
         var loopId = store.GetLoops()[0].LoopId;
         var service = new JiboCloudProtocolService(store);
+        var first = store.AddLoopMember(loopId, null, null, "Casey", null, null, null, false, "member");
+        var second = store.AddLoopMember(loopId, null, null, "Jamie", null, null, null, false, "member");
+        var legacyId = $"commute-{loopId}";
+        store.UpsertCommuteProfile(new CommuteProfileRecord { Id = legacyId, LoopId = loopId, MemberId = first.Id });
 
-        foreach (var (memberId, duration) in new[] { ("member-a", 31), ("member-b", 92), ("member-a", 32) })
-            await service.DispatchAsync(new ProtocolEnvelope
+        foreach (var (memberId, duration) in new[] { (first.Id, 31), (second.Id, 92), (first.Id, 32) })
+        {
+            var result = await service.DispatchAsync(new ProtocolEnvelope
             {
                 Method = "POST",
                 HostName = "api.jibo.com",
                 ServicePrefix = "Person_20160715",
                 Operation = "UpsertCommute",
-                BodyText = JsonSerializer.Serialize(new { loopId, memberId, typicalDurationMinutes = duration })
+                BodyText = JsonSerializer.Serialize(new { memberId, typicalDurationMinutes = duration })
             });
+            Assert.Equal(200, result.StatusCode);
+        }
 
-        var profiles = store.GetCommuteProfiles(loopId).Where(profile => profile.MemberId is "member-a" or "member-b");
-        Assert.Collection(profiles.OrderBy(profile => profile.MemberId),
-            first => Assert.Equal(("member-a", 32), (first.MemberId, first.TypicalDurationMinutes)),
-            second => Assert.Equal(("member-b", 92), (second.MemberId, second.TypicalDurationMinutes)));
+        var profiles = store.GetCommuteProfiles(loopId);
+        var updated = Assert.Single(profiles, profile => profile.MemberId == first.Id);
+        Assert.Equal((legacyId, 32), (updated.Id, updated.TypicalDurationMinutes));
+        Assert.Equal(92, Assert.Single(profiles, profile => profile.MemberId == second.Id).TypicalDurationMinutes);
+
+        var denied = await service.DispatchAsync(new ProtocolEnvelope
+        {
+            Method = "POST",
+            HostName = "api.jibo.com",
+            ServicePrefix = "Person_20160715",
+            Operation = "UpsertCommute",
+            BodyText = """{"typicalDurationMinutes":12}"""
+        });
+        Assert.Equal(400, denied.StatusCode);
     }
 
     [Fact]
@@ -3230,7 +3247,10 @@ public sealed class JiboCloudProtocolServiceTests
     [Fact]
     public async Task PersonUpsertCommute_ThenListCommute_ReturnsPersistedLoopProfile()
     {
-        var service = new JiboCloudProtocolService(new InMemoryCloudStateStore());
+        var store = new InMemoryCloudStateStore();
+        var loopId = store.GetLoops()[0].LoopId;
+        var member = store.AddLoopMember(loopId, null, null, "Casey", null, null, null, false, "member");
+        var service = new JiboCloudProtocolService(store);
 
         var upsert = await service.DispatchAsync(new ProtocolEnvelope
         {
@@ -3239,12 +3259,12 @@ public sealed class JiboCloudProtocolServiceTests
             ServicePrefix = "Person_20160715",
             Operation = "UpsertCommute",
             BodyText =
-                """{"loopId":"loop-123","mode":"walking","workHour":8,"workMinute":15,"typicalDurationMinutes":22}"""
+                JsonSerializer.Serialize(new { loopId, memberId = member.Id, mode = "walking", workHour = 8, workMinute = 15, typicalDurationMinutes = 22 })
         });
 
         using var upsertPayload = JsonDocument.Parse(upsert.BodyText);
         Assert.Equal(200, upsert.StatusCode);
-        Assert.Equal("loop-123", upsertPayload.RootElement.GetProperty("loopId").GetString());
+        Assert.Equal(loopId, upsertPayload.RootElement.GetProperty("loopId").GetString());
         Assert.Equal("walking", upsertPayload.RootElement.GetProperty("mode").GetString());
 
         var listed = await service.DispatchAsync(new ProtocolEnvelope
@@ -3253,13 +3273,13 @@ public sealed class JiboCloudProtocolServiceTests
             Method = "POST",
             ServicePrefix = "Person_20160715",
             Operation = "ListCommute",
-            BodyText = """{"loopId":"loop-123"}"""
+            BodyText = JsonSerializer.Serialize(new { loopId })
         });
 
         using var listedPayload = JsonDocument.Parse(listed.BodyText);
         Assert.Equal(200, listed.StatusCode);
         Assert.Contains(listedPayload.RootElement.EnumerateArray(),
-            item => item.GetProperty("loopId").GetString() == "loop-123" &&
+            item => item.GetProperty("loopId").GetString() == loopId &&
                     item.GetProperty("mode").GetString() == "walking" &&
                     item.GetProperty("workHour").GetInt32() == 8);
     }
