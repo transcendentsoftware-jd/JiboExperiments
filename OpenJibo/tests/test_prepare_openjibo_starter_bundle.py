@@ -79,10 +79,16 @@ class StarterBundleTests(unittest.TestCase):
         tcp_check = '["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "openjibo", "-d", "openjibo_state"]'
         socket_check = '["CMD-SHELL", "pg_isready -U openjibo -d openjibo_state"]'
         self.assertEqual(source.count(tcp_check), 1)
-        legacy = source.replace('"127.0.0.1:5432:5432"', '"5432:5432"').replace(tcp_check, socket_check)
+        gain_setting = "      OpenJibo__Stt__WhisperInputGainDb: ${OPENJIBO_STT_INPUT_GAIN_DB:-8}\n"
+        self.assertEqual(source.count(gain_setting), 1)
+        previous_source = source.replace(gain_setting, "")
+        legacy = previous_source.replace('"127.0.0.1:5432:5432"', '"5432:5432"').replace(tcp_check, socket_check)
         current_compose = bundle.transform_compose(source, IMAGE)
+        previous_compose = bundle.transform_compose(previous_source, IMAGE)
         legacy_compose = bundle.transform_compose(legacy, IMAGE)
-        self.assertEqual(current_compose.replace(tcp_check, socket_check), legacy_compose)
+        self.assertEqual(current_compose.count(gain_setting), 1)
+        self.assertEqual(current_compose.replace(gain_setting, ""), previous_compose)
+        self.assertEqual(previous_compose.replace(tcp_check, socket_check), legacy_compose)
 
     def test_rejects_invalid_digest(self):
         for image in ("openjibo:latest", "registry.example/repo@sha256:" + "A" * 64, "repo@sha256:" + "a" * 64):

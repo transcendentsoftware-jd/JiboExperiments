@@ -48,6 +48,7 @@ API_PORTS = '    ports:\n      - "8080:8080"\n'
 POSTGRES_PORTS_BY_COMPOSE_SHA256 = {
     "cbadc3c1b6aabb0f49d4a49551512cea0e85ad2f9a9b16a04e705e4e4818a212": '    ports:\n      - "5432:5432"\n',
     "33cb4d3f6737d2b01f6968b8ccf40d13cb1ca931107fd4e41720f93f56818cf5": '    ports:\n      - "127.0.0.1:5432:5432"\n',
+    "b6a0039a503f7f873c0ce7a87e33570d36ad385ad8689404366170e9276a382d": '    ports:\n      - "127.0.0.1:5432:5432"\n',
 }
 
 

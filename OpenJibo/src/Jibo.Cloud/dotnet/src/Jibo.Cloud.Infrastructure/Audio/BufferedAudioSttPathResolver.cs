@@ -98,6 +98,7 @@ public static class BufferedAudioSttPathResolver
                 ["OPENJIBO_STT_WHISPER_BEAM_SIZE", "WHISPER_BEAM_SIZE"],
                 getEnvironmentVariable,
                 1),
+            WhisperInputGainDb = source.WhisperInputGainDb,
             TempDirectory = source.TempDirectory,
             CleanupTempFiles = source.CleanupTempFiles
         };

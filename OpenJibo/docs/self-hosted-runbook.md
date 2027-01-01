@@ -83,6 +83,7 @@ See [speech-to-text setup](#5-speech-to-text-local-whisper-vs-azure-speech) for 
 
 - `OPENJIBO_ENABLE_LOCAL_WHISPER` — defaults to `true`. Set to `false` if you only plan to use Azure Speech.
 - `OPENJIBO_WHISPER_MODEL` — defaults to `base.en`. Any model name accepted by whisper.cpp's `download-ggml-model.sh`.
+- `OPENJIBO_STT_INPUT_GAIN_DB` sets the whole-decibel gain after silence trimming for local Whisper. The default is `8`. After changing this runtime setting in `.env`, run `docker compose up -d api` to apply it. Outside Compose, use `OpenJibo__Stt__WhisperInputGainDb`.
 
 ## 3. Build and start the stack
 
