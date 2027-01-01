@@ -24,7 +24,8 @@ internal sealed class WebSocketRequestCoordinator(
     IRuntimePairingInitiationClient? pairingClient = null,
     RuntimePairingCredentialEvidenceKey? pairingCredentialKey = null,
     IRuntimeAccessClient? runtimeAccess = null,
-    IHostApplicationLifetime? applicationLifetime = null)
+    IHostApplicationLifetime? applicationLifetime = null,
+    IStockReportConfirmationPrompter? stockReportConfirmationPrompter = null)
 {
     private static readonly TimeSpan TurnWatchdogInterval = TimeSpan.FromMilliseconds(50);
     private const string ActiveConnectionIdMetadataKey = "openjibo.activeWebSocketConnectionId";
@@ -315,6 +316,13 @@ internal sealed class WebSocketRequestCoordinator(
         var isPrematureClose = false;
         var loopTransId = session.TurnState.TransId;
         var sessionStateOwnedOnClose = false;
+        using var stockReportContext = AmbientStockReportConfirmation.Bind(
+            kind == "neo-hub-listen" && stockReportConfirmationPrompter is not null &&
+            channelLease is not null && pairingEvidence is not null &&
+            AccessClient.ResolveIdentity(pairingEvidence) is { } stockIdentity
+                ? new StockReportListenAuthority(stockIdentity, channelLease.CreatePairingSessionBindingAsync,
+                    stockReportConfirmationPrompter)
+                : null);
         using var pairingContext = AmbientRuntimePairingSession.Bind(
             kind == "neo-hub-listen" && channelLease is not null && credentialBinding is not null && pairingEvidence is not null &&
             PairingClient.IsReady && PairingCredentialKey?.IsReady == true
@@ -833,7 +841,7 @@ internal sealed class WebSocketRequestCoordinator(
             var sent = socket is BorrowedAuthorizedWebSocket guarded
                 ? await guarded.SendReplyAsync(payload, reply, cancellationToken)
                 : await reply.SendAsync(() => socket.SendAsync(payload.AsMemory(), WebSocketMessageType.Text, true,
-                    cancellationToken));
+                    cancellationToken), cancellationToken);
             if (!sent) continue;
             transportMetrics.WebSocketMessage("out", socketKind, "text-json",
                 SocketMessageTypeReader.Read(reply.Text), payload.Length);

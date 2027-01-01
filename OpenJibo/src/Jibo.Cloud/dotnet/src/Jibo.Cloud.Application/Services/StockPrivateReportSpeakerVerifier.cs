@@ -29,6 +29,26 @@ public sealed class StockPrivateReportSpeakerVerifier(
 {
     public bool AcceptsCredentialOnly => true;
 
+    internal async Task RequestConfirmationAsync(string hubToken, string deviceId, string loopId, string speaker,
+        string turnId, Func<bool> isTurnCurrent, CancellationToken cancellationToken)
+    {
+        if (confirmations is not PortalStockReportConfirmationSource portal ||
+            AmbientStockReportConfirmation.Current is not { } listen || listen.Identity.DeviceId != deviceId ||
+            await portal.ReadAsync(hubToken, turnId, cancellationToken) is not null)
+            return;
+
+        var challenge = await portal.RequestAsync(hubToken, turnId, listen.Identity, loopId, speaker, isTurnCurrent,
+            listen.ReadListenBinding, cancellationToken);
+        if (challenge is not null && isTurnCurrent())
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var timeout = TimeSpan.FromSeconds(30);
+            deadline.CancelAfter(timeout);
+            await listen.Prompter.RequestOwnerConfirmationAsync(challenge, deadline.Token)
+                .WaitAsync(timeout, cancellationToken);
+        }
+    }
+
     public async Task<string?> ResolveMemberAsync(string hubToken, string deviceId, string loopId,
         string claimedSpeakerId, string requestId, CancellationToken cancellationToken = default)
     {

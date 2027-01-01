@@ -134,7 +134,7 @@ public sealed class ProtocolToTurnContextMapper
         };
     }
 
-    private static string? ExtractTranscript(string? text, IDictionary<string, object?> attributes)
+    internal static string? ExtractTranscript(string? text, IDictionary<string, object?> attributes)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
 
@@ -143,7 +143,7 @@ public sealed class ProtocolToTurnContextMapper
             using var document = JsonDocument.Parse(text);
             var root = document.RootElement;
 
-            if (!root.TryGetProperty("data", out var data)) return null;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return null;
 
             if (data.TryGetProperty("intent", out var intent) && intent.ValueKind == JsonValueKind.String)
                 attributes["clientIntent"] = intent.GetString();

@@ -44,7 +44,7 @@ public sealed class WebSocketTurnState
     }
 
     public ValueTask<bool> SendCurrentReplyAsync(long generation, string? transactionId,
-        ReportContext context, Func<ValueTask> startSend)
+        ReportContext? context, Func<ValueTask> startSend)
     {
         ValueTask send;
         lock (_replyOrder)
@@ -57,9 +57,9 @@ public sealed class WebSocketTurnState
         return AwaitSendAsync(send);
     }
 
-    private bool Matches(long generation, string? transactionId, ReportContext context) =>
+    private bool Matches(long generation, string? transactionId, ReportContext? context) =>
         generation == _requestGeneration && string.Equals(_transId, transactionId, StringComparison.Ordinal)
-        && ReferenceEquals(_reportContext, context);
+        && (context is null || ReferenceEquals(_reportContext, context));
 
     private static async ValueTask<bool> AwaitSendAsync(ValueTask send)
     {

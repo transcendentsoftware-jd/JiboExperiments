@@ -5,6 +5,9 @@ using Jibo.Cloud.Api.Hosting;
 using Jibo.Cloud.Tests.Api;
 using Jibo.Cloud.Domain.Models;
 using Jibo.Cloud.Infrastructure.Persistence;
+using Jibo.Cloud.Infrastructure.Content;
+using Jibo.Runtime.Abstractions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Jibo.Cloud.Tests.Protocol;
 using Microsoft.Extensions.Configuration;
 using Moq;
@@ -130,11 +133,71 @@ public sealed class PortalStockReportConfirmationSourceTests
         Assert.Null(await fixture.ResolveMemberAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StockReportUsesPortalApprovalAndChecksItAgainAtSend(bool revokeBeforeSend)
+    {
+        using var fixture = new Fixture();
+        var issued = Assert.IsType<CloudSession>(fixture.Store.FindIssuedToken(fixture.HubToken));
+        Assert.True(HubTokenCredentialBinding.TryRead(issued.Metadata, out var original));
+        fixture.Store.BindAwsCredentialFingerprint(fixture.Identity.DeviceId, original!.CredentialFingerprint,
+            "offline explicit device binding");
+
+        var calendar = new Mock<ICalendarReportProvider>(MockBehavior.Strict);
+        calendar.Setup(provider => provider.GetReportAsync(
+                It.Is<TurnContext>(turn => (string?)turn.Attributes["personId"] == fixture.Member.Id),
+                It.IsAny<CancellationToken>())).ReturnsAsync(new CalendarReportSnapshot(
+                    ["fixture-only appointment"], ["all day"], []));
+        var interaction = new JiboInteractionService(
+            new JiboExperienceContentCache(new InMemoryJiboExperienceContentRepository()),
+            new DefaultJiboRandomizer(), new InMemoryPersonalMemoryStore(), calendarReportProvider: calendar.Object,
+            cloudStateStore: fixture.Store, privateReportSpeakerVerifier: fixture.Verifier);
+        var finalizer = new WebSocketTurnFinalizationService(new DemoConversationBroker(interaction),
+            new DefaultSttStrategySelector([]), new NullTurnTelemetrySink(),
+            NullLogger<WebSocketTurnFinalizationService>.Instance, cloudStateStore: fixture.Store,
+            privateReportSpeakerVerifier: fixture.Verifier);
+        var service = new JiboWebSocketService(fixture.Store, new NullWebSocketTelemetrySink(), finalizer);
+        var prompt = new Mock<IStockReportConfirmationPrompter>(MockBehavior.Strict);
+        prompt.Setup(p => p.RequestOwnerConfirmationAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string id, CancellationToken cancellation) =>
+                Assert.True(await fixture.Source.ConfirmAsync(id, fixture.OwnerToken, cancellation)));
+
+        using var authority = AmbientStockReportConfirmation.Bind(new StockReportListenAuthority(fixture.Identity,
+            _ => Task.FromResult(fixture.ListenBinding), prompt.Object));
+        Task<IReadOnlyList<WebSocketReply>> SendAsync(string text) => service.HandleMessageAsync(new WebSocketMessageEnvelope
+        {
+            ConnectionId = "offline-stock-listen", HostName = "neohub.openjibo.com",
+            Kind = "neo-hub-listen", Path = "/listen", Token = fixture.HubToken, Text = text
+        });
+        await SendAsync(JsonSerializer.Serialize(new
+        {
+            type = "CONTEXT", transID = "stock-transaction",
+            data = new { runtime = new { perception = new { speaker = Fixture.Alias }, location = new { timeZone = "UTC" } } }
+        }));
+        var replies = await SendAsync("""
+            {"type":"CLIENT_NLU","transID":"stock-transaction","data":{"intent":"requestCalendar","text":""}}
+            """);
+        var report = Assert.Single(replies, reply => reply.Text?.Contains("fixture-only appointment") == true);
+        Assert.NotNull(report.RevalidateBeforeSendAsync);
+        if (revokeBeforeSend) fixture.Portal.RevokeSession(fixture.OwnerToken);
+
+        var sent = false;
+        Assert.Equal(!revokeBeforeSend, await report.SendAsync(() =>
+        {
+            sent = true;
+            return ValueTask.CompletedTask;
+        }));
+        Assert.Equal(!revokeBeforeSend, sent);
+        prompt.Verify(p => p.RequestOwnerConfirmationAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        calendar.VerifyAll();
+    }
+
     private sealed class Fixture : IDisposable
     {
         public const string Alias = "stock-enrolled-alias";
         private readonly RuntimePairingCredentialEvidenceKey _key = RuntimePairingCredentialEvidenceTests.Key();
-        private readonly StockPrivateReportSpeakerVerifier _verifier;
+        internal StockPrivateReportSpeakerVerifier Verifier { get; }
         public TestClock Clock { get; } = new();
         public InMemoryCloudStateStore Store { get; }
         public PortalSessionService Portal { get; }
@@ -193,7 +256,7 @@ public sealed class PortalStockReportConfirmationSourceTests
                 .ReturnsAsync(() => Clock.GetUtcNow().AddSeconds(10));
             Source = new PortalStockReportConfirmationSource(Store, Portal, _key, registry, access.Object, Clock);
             Assert.True(Source.EnrollOwner(OwnerToken, Identity, Loop.LoopId, Alias, Member.Id));
-            _verifier = new StockPrivateReportSpeakerVerifier(Store, registry, _key, access.Object, Source, Clock);
+            Verifier = new StockPrivateReportSpeakerVerifier(Store, registry, _key, access.Object, Source, Clock);
         }
 
         public Task<string?> RequestAsync(string? alias = null, string? token = null, string? turnId = null,
@@ -207,7 +270,7 @@ public sealed class PortalStockReportConfirmationSourceTests
                 });
 
         public Task<string?> ResolveMemberAsync() =>
-            _verifier.ResolveMemberAsync(HubToken, Identity.DeviceId, Loop.LoopId, Alias, TurnId);
+            Verifier.ResolveMemberAsync(HubToken, Identity.DeviceId, Loop.LoopId, Alias, TurnId);
 
         public void Dispose() => _key.Dispose();
     }

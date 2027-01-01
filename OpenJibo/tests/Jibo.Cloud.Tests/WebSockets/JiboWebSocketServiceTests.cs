@@ -11900,8 +11900,7 @@ public sealed class JiboWebSocketServiceTests
             ? "reports are unavailable" : "recognize who";
         if (replaceDuringReport)
         {
-            if (replaceFromProactive) Assert.Empty(recognized);
-            else Assert.Contains(recognized, reply => ReadReplyType(reply) == "EOS");
+            Assert.Contains(recognized, reply => ReadReplyType(reply) == "EOS");
             Assert.All(recognized, reply => Assert.DoesNotContain(expected, reply.Text));
         }
         else
@@ -11947,6 +11946,16 @@ public sealed class JiboWebSocketServiceTests
             return ValueTask.CompletedTask;
         }));
         Assert.True(sent);
+
+        await service.HandleMessageAsync(new WebSocketMessageEnvelope
+        {
+            ConnectionId = envelope.ConnectionId, HostName = envelope.HostName, Kind = envelope.Kind,
+            Path = envelope.Path, Token = token,
+            Text = """{"type":"CLIENT_NLU","transID":"completed","data":{"intent":"requestWeather","text":""}}"""
+        });
+        Assert.NotEqual(generation, state.CurrentRequestGeneration);
+        Assert.False(await state.SendCurrentReplyAsync(generation, "completed", recognition,
+            () => throw new InvalidOperationException("The replacement invalidates the old reply.")));
     }
 
     [Fact]
@@ -11962,6 +11971,74 @@ public sealed class JiboWebSocketServiceTests
         Assert.True(state.TryBeginFinalization(state.BufferedRequestGeneration));
         Assert.Equal("reused", state.CurrentReportContext.ConsumeTransactionId());
         state.EndFinalization();
+    }
+
+    [Fact]
+    public async Task HeldProactiveTriggerDoesNotReplaceTheListenCapture()
+    {
+        var token = _store.IssueHubToken("held-proactive-fixture");
+        var service = CreateService(_store);
+        Task<IReadOnlyList<WebSocketReply>> SendAsync(string kind, string? text = null, byte[]? audio = null) =>
+            service.HandleMessageAsync(new WebSocketMessageEnvelope
+            {
+                ConnectionId = kind, HostName = "neohub.openjibo.com", Kind = kind,
+                Path = kind == "neo-hub-proactive" ? "/proactive" : "/listen", Token = token,
+                Text = text, Binary = audio
+            });
+        await SendAsync("neo-hub-listen", """{"type":"LISTEN","transID":"stock-listen","data":{"rules":["launch"]}}""");
+        await SendAsync("neo-hub-listen", audio: new byte[3000]);
+        var state = Assert.IsType<CloudSession>(_store.FindActiveSessionByToken(token)).TurnState;
+        var generation = state.CurrentRequestGeneration;
+        await SendAsync("neo-hub-proactive",
+            """{"type":"TRIGGER","transID":"held-only","data":{"triggerSource":"presence"}}""");
+        Assert.Equal(generation, state.CurrentRequestGeneration);
+        Assert.Equal("stock-listen", state.TransId);
+        Assert.Equal(3000, state.BufferedAudioBytes);
+        Assert.True(state.AwaitingTurnCompletion);
+    }
+
+    [Fact]
+    public async Task ReplacementListenWithSameTransactionQuarantinesOldBufferedAudio()
+    {
+        var token = _store.IssueHubToken("replace-buffered-listen");
+        var stt = new BlockingBufferedAudioSttStrategy("What is on my calendar?");
+        var calendar = new Mock<ICalendarReportProvider>(MockBehavior.Strict);
+        var service = CreateService(_store, calendarReportProvider: calendar.Object, sttStrategies: [stt]);
+        Task<IReadOnlyList<WebSocketReply>> SendAsync(string? text = null, byte[]? audio = null) =>
+            service.HandleMessageAsync(new WebSocketMessageEnvelope
+            {
+                ConnectionId = "replace-listen-socket", HostName = "neohub.openjibo.com", Kind = "neo-hub-listen",
+                Path = "/listen", Token = token, Text = text, Binary = audio
+            });
+
+        const string listen = """{"type":"LISTEN","transID":"same","data":{"rules":["launch"]}}""";
+        await SendAsync(listen);
+        await SendAsync("""{"type":"CONTEXT","transID":"same","data":{"runtime":{"perception":{"speaker":"first"}}}}""");
+        await SendAsync(audio: new byte[3000]);
+        await SendAsync(audio: new byte[3000]);
+        var session = Assert.IsType<CloudSession>(_store.FindActiveSessionByToken(token));
+        session.TurnState.FirstAudioReceivedUtc = DateTimeOffset.UtcNow.AddSeconds(-2);
+        session.TurnState.LastAudioReceivedUtc = DateTimeOffset.UtcNow.AddMilliseconds(-600);
+        var old = SendAsync(audio: new byte[3000]);
+        Task<IReadOnlyList<WebSocketReply>> replacement;
+        try
+        {
+            await stt.Started.WaitAsync(TimeSpan.FromSeconds(5));
+            replacement = SendAsync(listen);
+            Assert.False(replacement.IsCompleted);
+        }
+        finally
+        {
+            stt.Release();
+        }
+
+        Assert.Empty(await old);
+        Assert.Empty(await replacement);
+        Assert.True(session.TurnState.AwaitingTurnCompletion);
+        Assert.Empty(session.TurnState.BufferedAudioFrames);
+        Assert.Null(session.TurnState.AudioTranscriptHint);
+        Assert.Null(session.TurnState.ContextPayload);
+        calendar.VerifyNoOtherCalls();
     }
 
     [Theory]

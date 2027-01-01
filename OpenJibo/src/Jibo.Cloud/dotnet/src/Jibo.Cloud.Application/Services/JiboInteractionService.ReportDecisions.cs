@@ -216,6 +216,8 @@ public sealed partial class JiboInteractionService
         internal string? Token { get; init; }
         internal HubTokenCredentialBinding? Credential { get; init; }
         internal Func<bool>? IsCurrent { get; init; }
+        internal Func<CancellationToken, Task<bool>>? RevalidateAsync { get; set; }
+        internal string? AuthorizedMemberId { get; set; }
     }
 
     private async Task<(TurnContext? MemberTurn, bool VerifierUnavailable)> ScopePrivateReportToSpeakerAsync(
@@ -238,6 +240,10 @@ public sealed partial class JiboInteractionService
         string? memberId;
         try
         {
+            if (privateReportSpeakerVerifier is StockPrivateReportSpeakerVerifier stock && recognition.IsCurrent is { } currentTurn)
+                await stock.RequestConfirmationAsync(token, recognition.DeviceId, loop.LoopId, speaker, turn.TurnId,
+                    currentTurn, cancellationToken);
+
             memberId = await privateReportSpeakerVerifier.ResolveMemberAsync(
                 token, recognition.DeviceId, loop.LoopId, speaker, turn.TurnId, cancellationToken);
         }
@@ -258,7 +264,20 @@ public sealed partial class JiboInteractionService
             JiboIdentityResolver.IsActiveHumanLoopMember(member) &&
             (member.FaceEnrolled || member.VoiceEnrolled) &&
             member.Id.Equals(memberId, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        if (members.Length != 1) return (null, false);
+        if (members.Length != 1 ||
+            (recognition.AuthorizedMemberId is { } earlier && earlier != members[0].Id)) return (null, false);
+
+        var canonicalMemberId = members[0].Id;
+        recognition.AuthorizedMemberId = canonicalMemberId;
+        recognition.RevalidateAsync ??= async cancellation =>
+            recognition.IsCurrent?.Invoke() != false &&
+            string.Equals(await privateReportSpeakerVerifier.ResolveMemberAsync(token, recognition.DeviceId, loop.LoopId,
+                speaker, turn.TurnId, cancellation), canonicalMemberId, StringComparison.Ordinal) &&
+            await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellation) &&
+            ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint)?.LoopId == loop.LoopId &&
+            cloudStateStore.GetLoopMembers(loop.LoopId).Count(member => member.Id == canonicalMemberId &&
+                JiboIdentityResolver.IsActiveHumanLoopMember(member) && (member.FaceEnrolled || member.VoiceEnrolled)) == 1 &&
+            recognition.IsCurrent?.Invoke() != false;
 
         return (new TurnContext
         {
@@ -295,8 +314,13 @@ public sealed partial class JiboInteractionService
             !string.Equals(boundRobot.DeviceId, robot.DeviceId, StringComparison.OrdinalIgnoreCase))
             return null;
 
+        var owner = privateReportSpeakerVerifier is StockPrivateReportSpeakerVerifier
+            ? cloudStateStore.GetUserDeviceLink(robot.DeviceId)?.UserId
+            : recognition.AccountId;
+        if (string.IsNullOrWhiteSpace(owner)) return null;
+
         var accountLoops = cloudStateStore.GetLoops().Where(loop => !loop.IsSuspended &&
-            string.Equals(loop.OwnerAccountId, recognition.AccountId, StringComparison.OrdinalIgnoreCase))
+            string.Equals(loop.OwnerAccountId, owner, StringComparison.OrdinalIgnoreCase))
             .ToArray();
         var canonical = string.IsNullOrWhiteSpace(robot.RobotId)
             ? []

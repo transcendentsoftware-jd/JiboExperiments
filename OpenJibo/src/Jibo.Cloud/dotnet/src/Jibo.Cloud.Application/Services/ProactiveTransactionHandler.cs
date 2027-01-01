@@ -34,7 +34,6 @@ public sealed class ProactiveTransactionHandler(
         CancellationToken cancellationToken = default)
     {
         RemoveExpired();
-        session.TurnState.AcceptRequest();
         var connectionKey = ResolveConnectionKey(envelope);
         var pending = new PendingTrigger(
             ReadStringProperty(envelope.Text, "transID"),
@@ -62,7 +61,8 @@ public sealed class ProactiveTransactionHandler(
         var contextPayload = ExtractDataPayload(envelope.Text) ?? envelope.Text ?? "{}";
         session.TurnState.SawContext = true;
         session.TurnState.ReplaceReportContext(null, contextPayload);
-        if (!string.IsNullOrWhiteSpace(pending.TransId))
+        if (!session.TurnState.AwaitingTurnCompletion && !session.TurnState.IsFinalizing &&
+            !string.IsNullOrWhiteSpace(pending.TransId))
         {
             session.TurnState.TransId = pending.TransId;
             session.LastTransId = pending.TransId;

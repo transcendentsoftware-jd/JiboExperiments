@@ -508,6 +508,43 @@ public sealed partial class WebSocketRequestCoordinatorTests
         Assert.Equal("end of stream", Encoding.UTF8.GetString(Assert.Single(socket.SentPayloads)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DelayedBatchHonorsReplacementAndRevocationAfterTheLeaseCheck(bool replaceRequest)
+    {
+        using var socket = new FakeWebSocket();
+        var state = new WebSocketTurnState { TransId = "reused" };
+        var generation = state.AcceptRequest();
+        state.ReplaceReportContext("reused", "speaker");
+        var reportContext = state.CurrentReportContext;
+        var confirmed = true;
+        using var guarded = new BorrowedAuthorizedWebSocket(socket, async _ =>
+        {
+            await Task.Yield();
+            if (replaceRequest) state.AcceptRequest();
+            else confirmed = false;
+        });
+
+        await WebSocketRequestCoordinator.SendRepliesAsync(guarded,
+            [
+                new WebSocketReply
+                {
+                    Text = "private fixture details",
+                    RevalidateBeforeSendAsync = _ => Task.FromResult(confirmed),
+                    SendIfCurrentAsync = start => state.SendCurrentReplyAsync(generation, "reused", reportContext, start)
+                },
+                new WebSocketReply
+                {
+                    Text = "EOS",
+                    SendIfCurrentAsync = start => state.SendCurrentReplyAsync(generation, "reused", null, start)
+                }
+            ], "neo-hub-listen", NullTransportMetrics.Instance, default);
+
+        if (replaceRequest) Assert.Empty(socket.SentPayloads);
+        else Assert.Equal("EOS", Encoding.UTF8.GetString(Assert.Single(socket.SentPayloads)));
+    }
+
     private static string IssueLeaseBoundToken(InMemoryCloudStateStore store, bool bound = true) =>
         store.IssueHubToken("lease-robot", useDefaultRobot: false, credentialBinding: bound
             ? new HubTokenCredentialBinding(AwsSigV4RequestVerifier.CreateAccessKeyFingerprint(store.GetAccount().AccessKeyId), DateTimeOffset.UtcNow, false) : null);
