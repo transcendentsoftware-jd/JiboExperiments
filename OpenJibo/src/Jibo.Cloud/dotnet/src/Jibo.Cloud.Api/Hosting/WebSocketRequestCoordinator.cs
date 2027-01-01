@@ -293,7 +293,8 @@ internal sealed class WebSocketRequestCoordinator(
         using var connectionLifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         var connectionCancellation = connectionLifetime.Token;
         WebSocket socket=rawSocket;
-        using var guardedSocket=accessSession is null?null:new BorrowedAuthorizedWebSocket(rawSocket,GuardLeaseAsync);
+        using var guardedSocket = accessSession is null ? null :
+            new BorrowedAuthorizedWebSocket(rawSocket, GuardLeaseAsync, EnsureCurrentGrant);
         if(guardedSocket is not null)socket=guardedSocket;
         transportMetrics.WebSocketConnectionOpened(kind);
         var connectionId = Guid.NewGuid().ToString("N");
@@ -395,8 +396,21 @@ internal sealed class WebSocketRequestCoordinator(
             if (channelLease is null) return;
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, connectionCancellation);
             var current = idle ? await channelLease.CheckIdleAsync(linked.Token) : await channelLease.CheckAsync(linked.Token);
-            if (current) return;
-            connectionLifetime.Cancel(); socket.Abort();
+            if (!current)
+            {
+                connectionLifetime.Cancel();
+                socket.Abort();
+                throw new OperationCanceledException(connectionCancellation);
+            }
+            EnsureCurrentGrant();
+        }
+
+        void EnsureCurrentGrant()
+        {
+            connectionCancellation.ThrowIfCancellationRequested();
+            if (accessSession?.HasCurrentGrant != false) return;
+            connectionLifetime.Cancel();
+            socket.Abort();
             throw new OperationCanceledException(connectionCancellation);
         }
 

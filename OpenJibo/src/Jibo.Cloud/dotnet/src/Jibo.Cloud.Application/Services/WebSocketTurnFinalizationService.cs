@@ -526,10 +526,11 @@ public sealed class WebSocketTurnFinalizationService(
                 turnState.AwaitingTurnCompletion,
                 turnState.BufferedAudioBytes,
                 turnState.BufferedAudioChunkCount);
+            var contextTransaction = TryReadTransId(envelope.Text, out var incoming) ? incoming : null;
+            if (turnState.HasAmbiguousListenRecognition(contextTransaction)) return [];
+
             turnState.SawContext = true;
-            turnState.ReplaceReportContext(
-                TryReadTransId(envelope.Text, out var contextTransaction) ? contextTransaction : null,
-                ExtractDataPayload(envelope.Text));
+            turnState.ReplaceReportContext(contextTransaction, ExtractDataPayload(envelope.Text));
             session.Metadata["context"] = turnState.ContextPayload;
             var previouslyObservedDeviceId = session.Metadata.TryGetValue("registeredDeviceId", out var registeredValue)
                 ? registeredValue?.ToString()

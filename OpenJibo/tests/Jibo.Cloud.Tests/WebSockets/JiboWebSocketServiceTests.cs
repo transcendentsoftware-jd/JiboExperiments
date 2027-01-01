@@ -12001,6 +12001,19 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Fact]
+    public void ReplacedTransactionRemainsQuarantinedBeyondThirtyTwoTurns()
+    {
+        var state = new WebSocketTurnState();
+        state.AcceptRequest("old");
+        for (var index = 0; index < 40; index++)
+            state.AcceptRequest($"next-{index}");
+
+        Assert.True(state.ClassifyIncomingTransaction("old").Superseded);
+        state.AcceptListenRequest("old", false, out _);
+        Assert.True(state.HasAmbiguousListenRecognition("old"));
+    }
+
+    [Fact]
     public void PendingListenReplyKeepsItsGenerationUntilDeliveryOrAbandonment()
     {
         var state = new WebSocketTurnState { TransId = "listen" };
@@ -12117,6 +12130,9 @@ public sealed class JiboWebSocketServiceTests
         Assert.Empty(await SendAsync("""{"type":"CLIENT_ASR","transID":"same","data":{"text":"What is on my calendar?"}}"""));
         Assert.True(session.TurnState.AwaitingTurnCompletion);
         Assert.Empty(await SendAsync(audio: new byte[3000]));
+        Assert.Equal(3000, session.TurnState.BufferedAudioBytes);
+        Assert.Empty(await SendAsync("""{"type":"CONTEXT","transID":"same","data":{"runtime":{"perception":{"speaker":"previous"}}}}"""));
+        Assert.Null(session.TurnState.ContextPayload);
         Assert.Equal(3000, session.TurnState.BufferedAudioBytes);
 
         Assert.Empty(await SendAsync("""{"type":"LISTEN","transID":"fresh","data":{"rules":["launch"]}}"""));

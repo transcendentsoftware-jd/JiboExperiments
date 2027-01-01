@@ -224,7 +224,10 @@ public sealed partial class JiboInteractionService
     private async Task<(TurnContext? MemberTurn, bool VerifierUnavailable)> ScopePrivateReportToSpeakerAsync(
         TurnContext turn, CancellationToken cancellationToken)
     {
-        if (privateReportSpeakerVerifier is null) return (null, true);
+        if (privateReportSpeakerVerifier is null ||
+            (privateReportSpeakerVerifier is StockPrivateReportSpeakerVerifier &&
+             cloudStateStore?.SupportsLocalReportCommitChecks != true))
+            return (null, true);
 
         if (cloudStateStore is null ||
             !turn.Attributes.TryGetValue(PrivateReportRecognitionKey, out var value) ||

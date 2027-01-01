@@ -11,7 +11,9 @@ public sealed class WebSocketTurnState
     private long _replyReservationGeneration;
     private int _replyReservations;
     private bool _finalizingBufferedListen;
-    private readonly LinkedList<string> _supersededTransactions = new();
+    private const int MaximumRetiredTransactions = 4096;
+    private readonly HashSet<string> _supersededTransactions = new(StringComparer.Ordinal);
+    private bool _transactionHistorySaturated;
     private CancellationTokenSource? _finalizationCancellation;
     private long _finalizingGeneration;
     private Task? _finalizationCancellationCompletion;
@@ -53,7 +55,7 @@ public sealed class WebSocketTurnState
         {
             var current = _hasAcceptedRequest ? _acceptedTransaction : _transId;
             return (current, transaction is not null && transaction != current &&
-                _supersededTransactions.Contains(transaction));
+                (_transactionHistorySaturated || _supersededTransactions.Contains(transaction)));
         }
     }
 
@@ -70,7 +72,8 @@ public sealed class WebSocketTurnState
                 (SawListen || AwaitingTurnCompletion || _finalization is not null ||
                  (_replyReservationGeneration == _requestGeneration && _replyReservations > 0));
             _ambiguousListenTransaction = transaction is not null &&
-                (reusesCurrent || _acceptedTransaction == transaction || _supersededTransactions.Contains(transaction))
+                (reusesCurrent || _acceptedTransaction == transaction ||
+                 _transactionHistorySaturated || _supersededTransactions.Contains(transaction))
                 ? transaction : null;
             return AcceptReplyRequest(transaction, reserve, out reservation);
         }
@@ -148,11 +151,13 @@ public sealed class WebSocketTurnState
         _hasAcceptedRequest = true;
         _acceptedTransaction = transaction;
         if (_ambiguousListenTransaction != transaction) _ambiguousListenTransaction = null;
-        if (transaction is not null) _supersededTransactions.Remove(transaction);
         if (previous is not null && previous != transaction)
         {
-            _supersededTransactions.AddLast(previous);
-            if (_supersededTransactions.Count > 32) _supersededTransactions.RemoveFirst();
+            if (_supersededTransactions.Count < MaximumRetiredTransactions)
+                _supersededTransactions.Add(previous);
+            else
+                // Preserve the rejection boundary until the session ends, even at capacity.
+                _transactionHistorySaturated = true;
         }
         return ++_requestGeneration;
     }

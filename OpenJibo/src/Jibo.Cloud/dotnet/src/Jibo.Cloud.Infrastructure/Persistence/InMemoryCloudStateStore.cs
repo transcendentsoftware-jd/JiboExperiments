@@ -1922,10 +1922,11 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
 
     public IReadOnlyList<LoopMemberRecord> GetLoopMembers(string loopId)
     {
-        return _loopMembers
-            .Where(m => m.LoopId.Equals(loopId, StringComparison.OrdinalIgnoreCase) &&
-                        !m.Status.Equals("removed", StringComparison.OrdinalIgnoreCase))
-            .ToArray();
+        lock (_syncRoot)
+            return _loopMembers
+                .Where(m => m.LoopId.Equals(loopId, StringComparison.OrdinalIgnoreCase) &&
+                            !m.Status.Equals("removed", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
     }
 
     public IdentityGraphSnapshot GetIdentityGraph(string? loopId = null, DeviceRegistration? scopedRobot = null)
