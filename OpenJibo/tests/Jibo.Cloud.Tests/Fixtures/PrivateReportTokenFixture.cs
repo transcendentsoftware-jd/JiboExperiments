@@ -1,3 +1,4 @@
+using Jibo.Cloud.Application.Abstractions;
 using Jibo.Cloud.Application.Services;
 using Jibo.Cloud.Infrastructure.Persistence;
 
@@ -5,6 +6,13 @@ namespace Jibo.Cloud.Tests.Fixtures;
 
 internal static class PrivateReportTokenFixture
 {
+    public sealed class SyntheticSpeakerVerifier : IPrivateReportSpeakerVerifier
+    {
+        public Task<string?> ResolveMemberAsync(string hubToken, string deviceId, string loopId,
+            string claimedSpeakerId, string requestId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>(claimedSpeakerId);
+    }
+
     public static (string Token, HubTokenCredentialBinding Credential) Issue(
         InMemoryCloudStateStore store, string registeredDeviceId, string? observedDeviceId = null)
     {

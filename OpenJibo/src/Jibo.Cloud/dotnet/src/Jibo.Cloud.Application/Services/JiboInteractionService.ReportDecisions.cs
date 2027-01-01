@@ -220,7 +220,7 @@ public sealed partial class JiboInteractionService
     private async Task<TurnContext?> ScopePrivateReportToSpeakerAsync(
         TurnContext turn, CancellationToken cancellationToken)
     {
-        if (cloudStateStore is null ||
+        if (cloudStateStore is null || privateReportSpeakerVerifier is null ||
             !turn.Attributes.TryGetValue(PrivateReportRecognitionKey, out var value) ||
             value is not PrivateReportRecognition recognition ||
             ResolveGreetingPresenceProfile(turn, recognition.Context).SpeakerId is not { } speaker ||
@@ -231,12 +231,16 @@ public sealed partial class JiboInteractionService
             !await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellationToken))
             return null;
 
-        // Roster discovery cannot enroll a member; only an explicitly enrolled identity
-        // can read these records. Never infer ownership from a name or an account hint.
+        var memberId = await privateReportSpeakerVerifier.ResolveMemberAsync(
+            token, recognition.DeviceId, loop.LoopId, speaker, turn.RequestId ?? turn.TurnId, cancellationToken);
+        if (string.IsNullOrWhiteSpace(memberId)) return null;
+
+        // Roster discovery cannot enroll a member. Require an active, enrolled member
+        // even when the verifier returns an owner-approved alias.
         var members = cloudStateStore.GetLoopMembers(loop.LoopId).Where(member =>
             JiboIdentityResolver.IsActiveHumanLoopMember(member) &&
             (member.FaceEnrolled || member.VoiceEnrolled) &&
-            member.Id.Equals(speaker, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            member.Id.Equals(memberId, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         if (members.Length != 1) return null;
 
         return new TurnContext

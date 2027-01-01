@@ -26,7 +26,8 @@ public sealed partial class JiboInteractionService(
     HomeAssistantCommandService? homeAssistantCommandService = null,
     HomeAssistantPendingClimateStore? homeAssistantPendingClimateStore = null,
     RepeatLastCommandStore? repeatLastCommandStore = null,
-    ILogger<JiboInteractionService>? logger = null)
+    ILogger<JiboInteractionService>? logger = null,
+    IPrivateReportSpeakerVerifier? privateReportSpeakerVerifier = null)
 {
     private const string GreetingRouteMetadataKey = "greetingsRoute";
     private const string GreetingSpeakerMetadataKey = "greetingsSpeaker";

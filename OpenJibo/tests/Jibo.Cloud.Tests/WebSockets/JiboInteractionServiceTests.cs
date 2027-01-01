@@ -27132,7 +27132,8 @@ public sealed class JiboInteractionServiceTests
             measurementConversionCatalog,
             knowledgeSearchService,
             turnProgressPublisher,
-            cloudStateStore);
+            cloudStateStore,
+            privateReportSpeakerVerifier: new PrivateReportTokenFixture.SyntheticSpeakerVerifier());
     }
 
     private static string StripMarkup(string text)

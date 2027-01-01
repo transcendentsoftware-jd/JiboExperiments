@@ -885,6 +885,7 @@ public sealed class WebSocketTurnFinalizationService(
 
         // Keep the websocket receive loop draining audio while STT/NLU runs.
         var transId = session.TurnState.TransId;
+        var requestGeneration = session.TurnState.RequestGeneration;
         _ = Task.Run(async () =>
         {
             try
@@ -900,7 +901,8 @@ public sealed class WebSocketTurnFinalizationService(
                         envelope,
                         messageType,
                         allowFallbackOnMissingTranscript,
-                        cancellationToken);
+                        cancellationToken,
+                        requestGeneration);
                     foreach (var reply in replies)
                     {
                         // Match WebSocketRequestCoordinator.SendRepliesAsync: Nimbus needs a beat
@@ -1333,7 +1335,8 @@ public sealed class WebSocketTurnFinalizationService(
         WebSocketMessageEnvelope envelope,
         string messageType,
         bool allowFallbackOnMissingTranscript,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        long? scheduledRequestGeneration = null)
     {
         var turnState = session.TurnState;
         if (!turnState.TryBeginFinalization())
@@ -1351,7 +1354,9 @@ public sealed class WebSocketTurnFinalizationService(
         var finalizeOutcome = "success";
         var startingTransId = turnState.TransId;
         var recognitionContext = turnState.CurrentReportContext;
-        bool IsReportContextCurrent() => ReferenceEquals(turnState.CurrentReportContext, recognitionContext) &&
+        var requestGeneration = scheduledRequestGeneration ?? turnState.RequestGeneration;
+        bool IsReportContextCurrent() => turnState.RequestGeneration == requestGeneration &&
+            ReferenceEquals(turnState.CurrentReportContext, recognitionContext) &&
             string.Equals(turnState.TransId, startingTransId, StringComparison.Ordinal);
         _metrics.ActiveTurnsChanged(1);
 

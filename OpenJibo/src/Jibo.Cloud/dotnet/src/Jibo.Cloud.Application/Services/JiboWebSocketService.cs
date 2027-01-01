@@ -70,6 +70,8 @@ public sealed class JiboWebSocketService(
         }
 
         var parsedType = ReadMessageType(envelope.Text);
+        if (parsedType is "LISTEN" or "CLIENT_NLU" or "CLIENT_ASR" or "TRIGGER")
+            session.TurnState.AdvanceRequestGeneration();
         session.LastMessageType = parsedType;
         logger.LogDebug("WebSocket parsed message session={SessionId} messageType={MessageType} glsmPhase={GlsmPhase}",
             session.SessionId,
