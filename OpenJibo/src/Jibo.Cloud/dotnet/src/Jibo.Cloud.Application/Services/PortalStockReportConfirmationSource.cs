@@ -163,6 +163,7 @@ public sealed class PortalStockReportConfirmationSource(
             issued.Token != challenge.ExactHubToken || issued.ExpiresUtc <= clock.GetUtcNow() ||
             issued.DeviceId != enrolledRobot.DeviceId ||
             !HubTokenCredentialBinding.TryRead(issued.Metadata, out var binding) ||
+            !credentialRegistry.IsCurrentBinding(issued.Metadata, evidenceKey) ||
             RuntimePairingCredentialEvidence.Read(issued.Metadata) is not { } evidence ||
             runtimeAccess.ResolveIdentity(evidence) != enrolledRobot)
             return false;

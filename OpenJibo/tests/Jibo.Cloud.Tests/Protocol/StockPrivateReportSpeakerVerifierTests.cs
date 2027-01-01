@@ -20,6 +20,7 @@ public sealed class StockPrivateReportSpeakerVerifierTests
     [InlineData("confirmation-revoked-during-check", false)]
     [InlineData("unassigned-credential", false)]
     [InlineData("no-dedicated-credentials", false)]
+    [InlineData("unrelated-ready-registry", false)]
     public async Task StockHubCredentialAndIndependentConfirmationAreBothRequired(string scenario, bool allowed)
     {
         using var key = RuntimePairingCredentialEvidenceTests.Key();
@@ -70,8 +71,14 @@ public sealed class StockPrivateReportSpeakerVerifierTests
                 if (scenario == "confirmation-revoked-during-check") confirmation.RevokeTurn(token, turn);
                 return Task.FromResult<DateTimeOffset?>(scenario == "revoked-access" ? null : now.AddMinutes(1));
             });
-        var verifier = new StockPrivateReportSpeakerVerifier(store,
-            scenario == "no-dedicated-credentials" ? TrustedProtocolCredentialRegistryTests.Registry(key) : registry,
+        var verificationRegistry = scenario switch
+        {
+            "no-dedicated-credentials" => TrustedProtocolCredentialRegistryTests.Registry(key),
+            "unrelated-ready-registry" => TrustedProtocolCredentialRegistryTests.Registry(key,
+                TrustedProtocolCredentialRegistryTests.B),
+            _ => registry
+        };
+        var verifier = new StockPrivateReportSpeakerVerifier(store, verificationRegistry,
             key, access.Object, confirmation, TimeProvider.System);
         var resolved = await verifier.ResolveMemberAsync(token,
             scenario == "other-device" ? "other-device" : device,

@@ -39,6 +39,7 @@ public sealed class StockPrivateReportSpeakerVerifier(
             !string.Equals(issued.Token, hubToken, StringComparison.Ordinal) ||
             !string.Equals(issued.DeviceId, deviceId, StringComparison.Ordinal) ||
             !HubTokenCredentialBinding.TryRead(issued.Metadata, out var binding) ||
+            !credentialRegistry.IsCurrentBinding(issued.Metadata, evidenceKey) ||
             RuntimePairingCredentialEvidence.Read(issued.Metadata) is not { } presented ||
             runtimeAccess.ResolveIdentity(presented) is not { } identity ||
             !string.Equals(identity.DeviceId, deviceId, StringComparison.Ordinal))
