@@ -478,6 +478,36 @@ public sealed partial class WebSocketRequestCoordinatorTests
         Assert.Equal("end of stream", Encoding.UTF8.GetString(Assert.Single(socket.SentPayloads)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ManagedPrivateReplyChecksTheSameTurnAfterTheLastLeaseAwait(bool replaceContext)
+    {
+        using var socket = new FakeWebSocket();
+        var state = new WebSocketTurnState { TransId = "stock-reused-id" };
+        state.ReplaceReportContext(state.TransId, "first speaker");
+        var generation = state.AcceptRequest();
+        var transaction = state.TransId;
+        var recognition = state.CurrentReportContext;
+        using var guarded = new BorrowedAuthorizedWebSocket(socket, async cancellation =>
+        {
+            await Task.Yield();
+            cancellation.ThrowIfCancellationRequested();
+            if (replaceContext) state.ReplaceReportContext(transaction, "different speaker");
+            else state.AcceptRequest();
+        });
+        var privateReply = new WebSocketReply
+        {
+            Text = "private fixture reply",
+            SendIfCurrentAsync = start => state.SendCurrentReplyAsync(generation, transaction, recognition, start)
+        };
+
+        await WebSocketRequestCoordinator.SendRepliesAsync(guarded,
+            [privateReply, new WebSocketReply { Text = "end of stream" }], "neo-hub-listen",
+            NullTransportMetrics.Instance, default);
+        Assert.Equal("end of stream", Encoding.UTF8.GetString(Assert.Single(socket.SentPayloads)));
+    }
+
     private static string IssueLeaseBoundToken(InMemoryCloudStateStore store, bool bound = true) =>
         store.IssueHubToken("lease-robot", useDefaultRobot: false, credentialBinding: bound
             ? new HubTokenCredentialBinding(AwsSigV4RequestVerifier.CreateAccessKeyFingerprint(store.GetAccount().AccessKeyId), DateTimeOffset.UtcNow, false) : null);

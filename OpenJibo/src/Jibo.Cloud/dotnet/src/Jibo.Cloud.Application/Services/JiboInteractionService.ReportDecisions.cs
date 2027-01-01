@@ -215,6 +215,7 @@ public sealed partial class JiboInteractionService
     {
         internal string? Token { get; init; }
         internal HubTokenCredentialBinding? Credential { get; init; }
+        internal Func<bool>? IsCurrent { get; init; }
     }
 
     private async Task<(TurnContext? MemberTurn, bool VerifierUnavailable)> ScopePrivateReportToSpeakerAsync(
@@ -224,11 +225,12 @@ public sealed partial class JiboInteractionService
 
         if (cloudStateStore is null ||
             !turn.Attributes.TryGetValue(PrivateReportRecognitionKey, out var value) ||
-            value is not PrivateReportRecognition recognition ||
+            value is not PrivateReportRecognition recognition || recognition.IsCurrent?.Invoke() == false ||
             ResolveGreetingPresenceProfile(turn, recognition.Context).SpeakerId is not { } speaker ||
             string.Equals(speaker, "NOT_TRAINED", StringComparison.OrdinalIgnoreCase) ||
             recognition.Token is not { Length: > 0 } token ||
-            recognition.Credential is not { OperationAuthenticated: true } credential ||
+            recognition.Credential is not { } credential ||
+            (!credential.OperationAuthenticated && !privateReportSpeakerVerifier.AcceptsCredentialOnly) ||
             ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint) is not { } loop ||
             !await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellationToken))
             return (null, false);
@@ -243,7 +245,12 @@ public sealed partial class JiboInteractionService
         {
             return (null, true);
         }
-        if (string.IsNullOrWhiteSpace(memberId)) return (null, false);
+        if (string.IsNullOrWhiteSpace(memberId) ||
+            !await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellationToken) ||
+            ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint) is not { } currentLoop ||
+            !string.Equals(currentLoop.LoopId, loop.LoopId, StringComparison.Ordinal) ||
+            recognition.IsCurrent?.Invoke() == false)
+            return (null, false);
 
         // Roster discovery cannot enroll a member. Require an active, enrolled member
         // even when the verifier returns an owner-approved alias.

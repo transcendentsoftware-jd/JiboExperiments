@@ -11900,7 +11900,8 @@ public sealed class JiboWebSocketServiceTests
             ? "reports are unavailable" : "recognize who";
         if (replaceDuringReport)
         {
-            Assert.Contains(recognized, reply => ReadReplyType(reply) == "EOS");
+            if (replaceFromProactive) Assert.Empty(recognized);
+            else Assert.Contains(recognized, reply => ReadReplyType(reply) == "EOS");
             Assert.All(recognized, reply => Assert.DoesNotContain(expected, reply.Text));
         }
         else
@@ -11916,6 +11917,120 @@ public sealed class JiboWebSocketServiceTests
             allowed && isCalendar ? Times.Once() : Times.Never());
         commute.Verify(provider => provider.GetReportAsync(It.IsAny<TurnContext>(), It.IsAny<CancellationToken>()),
             allowed && !isCalendar ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task TrailingEmptyAsrDoesNotInvalidateACompletedReply()
+    {
+        var token = _store.IssueHubToken("late-frame-fixture");
+        var service = CreateService(_store, queueVerifiedDirectTurns: true);
+        var envelope = new WebSocketMessageEnvelope
+        {
+            ConnectionId = "late-frame-test", HostName = "neo-hub.jibo.com", Kind = "neo-hub-listen",
+            Path = "/listen", Token = token,
+            Text = """{"type":"CLIENT_ASR","transID":"completed","data":{"text":""}}"""
+        };
+        var session = service.GetOrCreateSession(envelope);
+        session.LastTransId = "completed";
+        session.LastIntent = "calendar";
+        var state = session.TurnState;
+        state.TransId = "completed";
+        state.ReplaceReportContext("completed", "test recognition");
+        var generation = state.AcceptRequest();
+        var recognition = state.CurrentReportContext;
+        var sent = false;
+
+        Assert.Empty(await service.HandleMessageAsync(envelope));
+        Assert.True(await state.SendCurrentReplyAsync(generation, "completed", recognition, () =>
+        {
+            sent = true;
+            return ValueTask.CompletedTask;
+        }));
+        Assert.True(sent);
+    }
+
+    [Fact]
+    public void QueuedAudioCannotStartUnderAReplacementListenWithTheSameId()
+    {
+        var state = new WebSocketTurnState { TransId = "reused" };
+        state.BufferedRequestGeneration = state.AcceptRequest();
+        var previous = state.BufferedRequestGeneration;
+        state.BufferedRequestGeneration = state.AcceptRequest();
+        state.ReplaceReportContext("reused", "replacement recognition");
+
+        Assert.False(state.TryBeginFinalization(previous));
+        Assert.True(state.TryBeginFinalization(state.BufferedRequestGeneration));
+        Assert.Equal("reused", state.CurrentReportContext.ConsumeTransactionId());
+        state.EndFinalization();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReplacementDirectRequestSuppressesOldPrivateReplyAndIsProcessed(bool reuseTransaction)
+    {
+        var robot = _store.GetOrCreateDevice("ordered-report-fixture", "1.9.2", "1.0.21");
+        var loop = _store.AddLoop("Ordering fixture", _store.GetAccount().AccountId, robot.RobotId, robot.RobotId);
+        var member = _store.AddLoopMember(loop.LoopId, null, null, "Casey", null, null, null, false, "member");
+        _store.SetMemberEnrollment(loop.LoopId, member.Id, null, true);
+        var token = PrivateReportTokenFixture.Issue(_store, robot.DeviceId).Token;
+        var providerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseProvider = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replacementReplied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var published = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var calendar = new Mock<ICalendarReportProvider>(MockBehavior.Strict);
+        calendar.Setup(p => p.GetReportAsync(It.IsAny<TurnContext>(), It.IsAny<CancellationToken>()))
+            .Returns(async (TurnContext _, CancellationToken cancellationToken) =>
+            {
+                providerEntered.SetResult();
+                await releaseProvider.Task.WaitAsync(cancellationToken);
+                return new CalendarReportSnapshot(["old private fixture"], ["all day"], []);
+            });
+        var service = CreateService(_store, calendarReportProvider: calendar.Object,
+            useCloudStateForInteraction: true, queueVerifiedDirectTurns: true);
+        Task<IReadOnlyList<WebSocketReply>> SendAsync(object frame) =>
+            service.HandleMessageAsync(new WebSocketMessageEnvelope
+            {
+                ConnectionId = "ordered-report-test", HostName = "neo-hub.jibo.com",
+                Kind = "neo-hub-listen", Path = "/listen", Token = token,
+                Text = JsonSerializer.Serialize(frame)
+            });
+        using var progress = AmbientTurnProgressPublisher.Begin(async (reply, _) =>
+        {
+            await reply.SendAsync(() =>
+            {
+                published.Enqueue(reply.Text ?? string.Empty);
+                if (ReadReplyType(reply) == "SKILL_ACTION")
+                    replacementReplied.TrySetResult();
+                return ValueTask.CompletedTask;
+            });
+        });
+        await SendAsync(new
+        {
+            type = "CONTEXT", transID = "reusable",
+            data = new { runtime = new { perception = new { speaker = member.Id } } }
+        });
+        Assert.Empty(await SendAsync(new
+        {
+            type = "CLIENT_NLU", transID = "reusable", data = new { intent = "requestCalendar", text = "" }
+        }));
+        try
+        {
+            await providerEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var replacement = new Dictionary<string, object?>
+            {
+                ["type"] = "CLIENT_ASR", ["data"] = new { text = "Tell me a riddle" }
+            };
+            if (reuseTransaction) replacement["transID"] = "reusable";
+            Assert.Empty(await SendAsync(replacement));
+        }
+        finally
+        {
+            releaseProvider.TrySetResult();
+        }
+
+        await replacementReplied.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.DoesNotContain(published, reply => reply.Contains("old private fixture", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -12628,7 +12743,7 @@ public sealed class JiboWebSocketServiceTests
         IReadOnlyList<ISttStrategy>? sttStrategies = null,
         IJiboRandomizer? randomizer = null,
         bool useCloudStateForInteraction = false, bool verifyPrivateReportSpeaker = true,
-        bool privateReportVerifierUnavailable = false)
+        bool privateReportVerifierUnavailable = false, bool queueVerifiedDirectTurns = false)
     {
         var contentRepository = new InMemoryJiboExperienceContentRepository();
         var contentCache = new JiboExperienceContentCache(contentRepository);
@@ -12652,7 +12767,9 @@ public sealed class JiboWebSocketServiceTests
             new NullWebSocketTelemetrySink(),
             new WebSocketTurnFinalizationService(conversationBroker, sttSelector, sink,
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<WebSocketTurnFinalizationService>.Instance,
-                cloudStateStore: useCloudStateForInteraction ? stateStore : null));
+                cloudStateStore: useCloudStateForInteraction ? stateStore : null,
+                privateReportSpeakerVerifier: queueVerifiedDirectTurns
+                    ? new PrivateReportTokenFixture.SyntheticSpeakerVerifier() : null));
     }
 
     [Fact]

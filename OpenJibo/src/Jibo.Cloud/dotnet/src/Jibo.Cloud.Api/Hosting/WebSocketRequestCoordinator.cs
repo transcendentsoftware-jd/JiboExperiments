@@ -830,8 +830,11 @@ internal sealed class WebSocketRequestCoordinator(
 
             if (beforeSend is not null) await beforeSend(cancellationToken);
             var payload = Encoding.UTF8.GetBytes(reply.Text);
-            if (reply.CanSend?.Invoke() == false) continue;
-            await socket.SendAsync(payload, WebSocketMessageType.Text, true, cancellationToken);
+            var sent = socket is BorrowedAuthorizedWebSocket guarded
+                ? await guarded.SendReplyAsync(payload, reply, cancellationToken)
+                : await reply.SendAsync(() => socket.SendAsync(payload.AsMemory(), WebSocketMessageType.Text, true,
+                    cancellationToken));
+            if (!sent) continue;
             transportMetrics.WebSocketMessage("out", socketKind, "text-json",
                 SocketMessageTypeReader.Read(reply.Text), payload.Length);
         }

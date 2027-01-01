@@ -34,6 +34,7 @@ public sealed class ProactiveTransactionHandler(
         CancellationToken cancellationToken = default)
     {
         RemoveExpired();
+        session.TurnState.AcceptRequest();
         var connectionKey = ResolveConnectionKey(envelope);
         var pending = new PendingTrigger(
             ReadStringProperty(envelope.Text, "transID"),
