@@ -21048,6 +21048,27 @@ public sealed class JiboInteractionServiceTests
     }
 
     [Fact]
+    public async Task StandaloneCalendar_AnEmptyTodayDoesNotReadOutTomorrowsEvents()
+    {
+        var store = new InMemoryCloudStateStore();
+        var (_, _, attributes) = ArrangeVerifiedReportSpeaker(store);
+        var calendar = new Mock<ICalendarReportProvider>();
+        calendar.Setup(provider => provider.GetReportAsync(It.IsAny<TurnContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CalendarReportSnapshot([], [], ["Tomorrow appointment"]));
+        var service = CreateService(cloudStateStore: store, calendarReportProvider: calendar.Object);
+
+        var result = await service.BuildDecisionAsync(new TurnContext
+        {
+            RawTranscript = "What's on my calendar today?",
+            Attributes = attributes
+        });
+
+        Assert.Equal("calendar", result.IntentName);
+        Assert.Contains("scheduled on your calendar today", result.ReplyText);
+        Assert.DoesNotContain("Tomorrow appointment", result.ReplyText);
+    }
+
+    [Fact]
     public async Task StandaloneCalendar_DeniesALoopWithoutARobotAssignment()
     {
         const string deviceId = "registered-device";
@@ -21105,7 +21126,8 @@ public sealed class JiboInteractionServiceTests
         Assert.Equal("commute_setup", missingProfile.IntentName);
         Assert.DoesNotContain("92", missingProfile.ReplyText);
 
-        store.UpsertCommuteProfile(new CommuteProfileRecord { LoopId = loopId, MemberId = memberId, WorkHour = 23 });
+        store.UpsertCommuteProfile(new CommuteProfileRecord
+            { Id = "casey-commute", LoopId = loopId, MemberId = memberId, WorkHour = 23 });
         var snapshot = await commute.GetReportAsync(new TurnContext
         {
             Attributes = new Dictionary<string, object?> { ["loopId"] = loopId, ["personId"] = memberId }

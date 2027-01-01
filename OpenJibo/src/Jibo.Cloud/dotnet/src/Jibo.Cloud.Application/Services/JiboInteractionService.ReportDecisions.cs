@@ -401,7 +401,8 @@ public sealed partial class JiboInteractionService
     private async Task<JiboInteractionDecision> BuildCalendarReportDecisionAsync(
         TurnContext turn,
         CancellationToken cancellationToken,
-        bool standalone = false)
+        bool standalone = false,
+        bool todayOnly = false)
     {
         if (ScopePrivateReportToSpeaker(turn) is not { } memberTurn)
             return new JiboInteractionDecision("calendar",
@@ -433,9 +434,11 @@ public sealed partial class JiboInteractionService
                 "report-skill",
                 BuildCalendarSkillPayload(null)) { ReportSourceFailed = true };
 
-        var request = NormalizeCommandPhrase(turn.NormalizedTranscript ?? turn.RawTranscript ?? string.Empty);
-        var tomorrowOnly = standalone && request.Split(' ').Contains("tomorrow", StringComparer.Ordinal);
-        var calendarReply = BuildCalendarSpokenReply(snapshot, catalog, tomorrowOnly);
+        var requestWords = NormalizeCommandPhrase(turn.NormalizedTranscript ?? turn.RawTranscript ?? string.Empty)
+            .Split(' ');
+        var tomorrowOnly = standalone && requestWords.Contains("tomorrow", StringComparer.Ordinal);
+        var onlyToday = todayOnly || (standalone && requestWords.Contains("today", StringComparer.Ordinal));
+        var calendarReply = BuildCalendarSpokenReply(snapshot, catalog, tomorrowOnly, onlyToday);
         return new JiboInteractionDecision(
             "calendar",
             calendarReply,

@@ -676,7 +676,7 @@ public sealed partial class JiboInteractionService
     }
 
     private string BuildCalendarSpokenReply(
-        CalendarReportSnapshot snapshot, JiboExperienceCatalog catalog, bool tomorrowOnly = false)
+        CalendarReportSnapshot snapshot, JiboExperienceCatalog catalog, bool tomorrowOnly, bool todayOnly)
     {
         if (tomorrowOnly)
         {
@@ -689,6 +689,9 @@ public sealed partial class JiboInteractionService
                 ? $"Tomorrow, your calendar says {detail}."
                 : $"You have {snapshot.TomorrowEventSummaries.Count} items tomorrow. One is {detail}.";
         }
+
+        if (todayOnly && snapshot.EventSummaries.Count == 0)
+            return "I don't see anything scheduled on your calendar today.";
 
         string? template;
         if (snapshot.EventSummaries.Count > 0)
