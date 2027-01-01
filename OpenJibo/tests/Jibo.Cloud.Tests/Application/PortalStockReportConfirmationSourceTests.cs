@@ -135,6 +135,7 @@ public sealed class PortalStockReportConfirmationSourceTests
 
     [Theory]
     [InlineData("none", true)]
+    [InlineData("refresh-grant", true)]
     [InlineData("logout", false)]
     [InlineData("transfer-during-transport", false)]
     [InlineData("unenroll-during-transport", false)]
@@ -183,6 +184,7 @@ public sealed class PortalStockReportConfirmationSourceTests
         var report = Assert.Single(replies, reply => reply.Text?.Contains("fixture-only appointment") == true);
         Assert.NotNull(report.RevalidateBeforeSendAsync);
         if (revocation == "logout") fixture.Portal.RevokeSession(fixture.OwnerToken);
+        if (revocation == "refresh-grant") fixture.Clock.Now += TimeSpan.FromSeconds(12);
 
         Task FinalTransportCheck(CancellationToken _)
         {

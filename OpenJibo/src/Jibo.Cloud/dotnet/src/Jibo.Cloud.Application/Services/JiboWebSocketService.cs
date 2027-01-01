@@ -126,6 +126,9 @@ public sealed class JiboWebSocketService(
 
         var heldProactive = string.Equals(envelope.Kind, "neo-hub-proactive", StringComparison.OrdinalIgnoreCase) &&
             (parsedType == "TRIGGER" || (parsedType == "CONTEXT" && proactiveTransactionHandler.HasPendingTrigger(envelope)));
+        if (!heldProactive && parsedType == "CONTEXT" &&
+            WebSocketTurnFinalizationService.ShouldIgnoreListenContext(session, envelope.Text)) return [];
+
         if (!heldProactive && parsedType is not ("LISTEN" or "CLIENT_NLU" or "CLIENT_ASR" or "TRIGGER"))
             WebSocketTurnFinalizationService.ObserveIncomingMessage(session, envelope.Text);
 
@@ -250,6 +253,9 @@ public sealed class JiboWebSocketService(
         WebSocketMessageEnvelope envelope,
         CancellationToken cancellationToken = default)
     {
+        if (string.Equals(envelope.Kind, "neo-hub-proactive", StringComparison.OrdinalIgnoreCase))
+            return [];
+
         var replies = await turnFinalizationService.HandleIdleAsync(session, envelope, cancellationToken);
         if (replies.Count > 0)
             logger.LogInformation(

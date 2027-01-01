@@ -312,6 +312,14 @@ public sealed class WebSocketTurnFinalizationService(
     {
     }
 
+    public static bool ShouldIgnoreListenContext(CloudSession session, string? text)
+    {
+        var transaction = TryReadTransId(text, out var incoming) ? incoming : null;
+        var state = session.TurnState;
+        return state.HasAmbiguousListenRecognition(transaction) ||
+            state.ClassifyIncomingTransaction(transaction).Superseded;
+    }
+
     public static void ObserveIncomingMessage(CloudSession session, string? text)
     {
         if (!TryReadTransId(text, out var nextTransId) || string.IsNullOrWhiteSpace(nextTransId)) return;
@@ -461,7 +469,7 @@ public sealed class WebSocketTurnFinalizationService(
 
             if (generation != turnState.CurrentRequestGeneration) return [];
             LogAutoFinalizeDecision("binary_audio", session, turnState);
-            if (await TryCloseStalledListenAsNoInputAsync(session, envelope, "binary_audio", cancellationToken) is
+            if (await TryCloseStalledListenAsNoInputAsync(session, envelope, "binary_audio", generation, cancellationToken) is
                 { } stalledListenReplies)
                 return stalledListenReplies;
 
@@ -527,7 +535,8 @@ public sealed class WebSocketTurnFinalizationService(
                 turnState.BufferedAudioBytes,
                 turnState.BufferedAudioChunkCount);
             var contextTransaction = TryReadTransId(envelope.Text, out var incoming) ? incoming : null;
-            if (turnState.HasAmbiguousListenRecognition(contextTransaction)) return [];
+            if (turnState.HasAmbiguousListenRecognition(contextTransaction) ||
+                turnState.ClassifyIncomingTransaction(contextTransaction).Superseded) return [];
 
             turnState.SawContext = true;
             turnState.ReplaceReportContext(contextTransaction, ExtractDataPayload(envelope.Text));
@@ -577,7 +586,7 @@ public sealed class WebSocketTurnFinalizationService(
             }
 
             LogAutoFinalizeDecision("context", session, turnState);
-            if (await TryCloseStalledListenAsNoInputAsync(session, envelope, "context", cancellationToken) is
+            if (await TryCloseStalledListenAsNoInputAsync(session, envelope, "context", generation, cancellationToken) is
                 { } stalledListenReplies)
                 return stalledListenReplies;
 
@@ -762,7 +771,8 @@ public sealed class WebSocketTurnFinalizationService(
                 .Select(map => new WebSocketReply { Text = map.Text, DelayMs = map.DelayMs })
                 .ToArray();
 
-        if (string.IsNullOrWhiteSpace(transaction)) transaction = null;
+        if (string.IsNullOrWhiteSpace(transaction) || transaction.Length > WebSocketTurnState.MaximumTransactionIdLength)
+            transaction = null;
         var turnState = session.TurnState;
         var generation = turnState.CurrentRequestGeneration;
         using var finalizationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1007,7 +1017,7 @@ public sealed class WebSocketTurnFinalizationService(
         var generation = turnState.BufferedRequestGeneration;
         if (!turnState.AwaitingTurnCompletion || turnState.IsFinalizing) return [];
 
-        if (await TryCloseStalledListenAsNoInputAsync(session, envelope, "socket_idle", cancellationToken) is
+        if (await TryCloseStalledListenAsNoInputAsync(session, envelope, "socket_idle", generation, cancellationToken) is
             { } stalledListenReplies)
             return stalledListenReplies;
 
@@ -1311,7 +1321,7 @@ public sealed class WebSocketTurnFinalizationService(
             if (root.TryGetProperty("transID", out var transId) && transId.ValueKind == JsonValueKind.String)
             {
                 var nextTransId = transId.GetString();
-                if (!string.IsNullOrWhiteSpace(nextTransId) &&
+                if (!string.IsNullOrWhiteSpace(nextTransId) && nextTransId.Length <= WebSocketTurnState.MaximumTransactionIdLength &&
                     !string.Equals(turnState.TransId, nextTransId, StringComparison.Ordinal))
                 {
                     ResetBufferedAudio(session);
@@ -2775,53 +2785,86 @@ public sealed class WebSocketTurnFinalizationService(
         CloudSession session,
         WebSocketMessageEnvelope envelope,
         string phase,
+        long generation,
         CancellationToken cancellationToken)
     {
-        if (!ShouldCloseStalledListenAsNoInput(session, out var listenAge, out var pageCounts))
-            return null;
-
         var turnState = session.TurnState;
-        logger.LogWarning(
-            "Turn stalled listen closing as no-input phase={Phase} session={SessionId} transId={TransId} listenAgeMs={ListenAgeMs} bufferedBytes={BufferedBytes} rawFrames={RawFrames} audioPages={AudioPages} metadataPages={MetadataPages}",
-            phase,
-            session.SessionId,
-            turnState.TransId,
-            (int)listenAge.TotalMilliseconds,
-            turnState.BufferedAudioBytes,
-            pageCounts.RawFrameCount,
-            pageCounts.AudioBearingPageCount,
-            pageCounts.MetadataPageCount);
+        if (!ShouldCloseStalledListenAsNoInput(session, out _, out _)) return null;
 
-        await sink.RecordTurnDiagnosticAsync(
-            "auto_finalize_stalled_listen_no_input",
-            BuildTurnDiagnosticSnapshot(session, envelope, new Dictionary<string, object?>
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (!turnState.TryBeginFinalization(generation, linked)) return [];
+        IDisposable? reservation = null;
+        try
+        {
+            if (!ShouldCloseStalledListenAsNoInput(session, out var listenAge, out var pageCounts))
+                return null;
+
+            var transaction = turnState.TransId;
+            if (AmbientTurnProgressPublisher.TryGetSendAsync() is not null)
+                reservation = turnState.ReserveReplies(generation);
+            logger.LogWarning(
+                "Turn stalled listen closing as no-input phase={Phase} session={SessionId} transId={TransId} listenAgeMs={ListenAgeMs} bufferedBytes={BufferedBytes} rawFrames={RawFrames} audioPages={AudioPages} metadataPages={MetadataPages}",
+                phase,
+                session.SessionId,
+                turnState.TransId,
+                (int)listenAge.TotalMilliseconds,
+                turnState.BufferedAudioBytes,
+                pageCounts.RawFrameCount,
+                pageCounts.AudioBearingPageCount,
+                pageCounts.MetadataPageCount);
+
+            await sink.RecordTurnDiagnosticAsync(
+                "auto_finalize_stalled_listen_no_input",
+                BuildTurnDiagnosticSnapshot(session, envelope, new Dictionary<string, object?>
+                {
+                    ["phase"] = phase,
+                    ["listenAgeMs"] = (int)listenAge.TotalMilliseconds,
+                    ["bufferedAudioBytes"] = turnState.BufferedAudioBytes,
+                    ["bufferedAudioChunks"] = turnState.BufferedAudioChunkCount,
+                    ["bufferedAudioRawFrames"] = pageCounts.RawFrameCount,
+                    ["bufferedAudioMetadataPages"] = pageCounts.MetadataPageCount,
+                    ["bufferedAudioAudioBearingPages"] = pageCounts.AudioBearingPageCount,
+                    ["sawListen"] = turnState.SawListen,
+                    ["sawContext"] = turnState.SawContext
+                }),
+                linked.Token);
+
+
+            WebSocketReply[] replies = [];
+            if (!turnState.TryMutateCurrentRequest(generation, transaction, () =>
             {
-                ["phase"] = phase,
-                ["listenAgeMs"] = (int)listenAge.TotalMilliseconds,
-                ["bufferedAudioBytes"] = turnState.BufferedAudioBytes,
-                ["bufferedAudioChunks"] = turnState.BufferedAudioChunkCount,
-                ["bufferedAudioRawFrames"] = pageCounts.RawFrameCount,
-                ["bufferedAudioMetadataPages"] = pageCounts.MetadataPageCount,
-                ["bufferedAudioAudioBearingPages"] = pageCounts.AudioBearingPageCount,
-                ["sawListen"] = turnState.SawListen,
-                ["sawContext"] = turnState.SawContext
-            }),
-            cancellationToken);
+                turnState.AwaitingTurnCompletion = false;
+                session.LastTranscript = string.Empty;
+                session.LastIntent = null;
+                session.LastListenType = "no-input";
+                replies = ResponsePlanToSocketMessagesMapper.MapNoInput(
+                        transaction ?? session.LastTransId ?? string.Empty, turnState.ListenRules)
+                    .Select(map => new WebSocketReply
+                    {
+                        Text = map.Text,
+                        DelayMs = map.DelayMs,
+                        SendIfCurrentAsync = start => turnState.SendCurrentReplyAsync(generation, transaction, null, start)
+                    })
+                    .ToArray();
+                ResetBufferedAudio(session);
+                ClearListenTracking(turnState);
+            }))
+                return [];
 
-        turnState.AwaitingTurnCompletion = false;
-        session.LastTranscript = string.Empty;
-        session.LastIntent = null;
-        session.LastListenType = "no-input";
-
-        var replies = ResponsePlanToSocketMessagesMapper.MapNoInput(
-                turnState.TransId ?? session.LastTransId ?? string.Empty,
-                turnState.ListenRules)
-            .Select(map => new WebSocketReply { Text = map.Text, DelayMs = map.DelayMs })
-            .ToArray();
-
-        ResetBufferedAudio(session);
-        ClearListenTracking(turnState);
-        return replies;
+            if (reservation is null) return replies;
+            var batch = new ReservedWebSocketReplies(replies, reservation);
+            reservation = null;
+            return batch;
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return [];
+        }
+        finally
+        {
+            reservation?.Dispose();
+            await turnState.ReleaseFinalization();
+        }
     }
 
     private static bool ShouldCloseStalledListenAsNoInput(
@@ -3218,8 +3261,11 @@ public sealed class WebSocketTurnFinalizationService(
                 transIdProperty.ValueKind != JsonValueKind.String)
                 return false;
 
-            transId = transIdProperty.GetString();
-            return !string.IsNullOrWhiteSpace(transId);
+            var candidate = transIdProperty.GetString();
+            if (string.IsNullOrWhiteSpace(candidate) || candidate.Length > WebSocketTurnState.MaximumTransactionIdLength)
+                return false;
+            transId = candidate;
+            return true;
         }
         catch
         {

@@ -280,6 +280,7 @@ public sealed partial class JiboInteractionService
             ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint)?.LoopId == loop.LoopId &&
             FindEligibleMembers(canonicalMemberId) is [var current] && current == canonicalMemberId;
 
+        var latestApproval = approval;
         async Task<bool> IsSpeakerStillApprovedAsync(CancellationToken cancellation)
         {
             if (stockVerifier is null)
@@ -288,7 +289,9 @@ public sealed partial class JiboInteractionService
 
             var current = await stockVerifier.ResolveApprovalAsync(token, recognition.DeviceId, loop.LoopId, speaker,
                 turn.TurnId, cancellation);
-            return approval?.Proof.Matches(current?.Proof) == true;
+            if (approval?.Proof.Matches(current?.Proof) != true) return false;
+            Volatile.Write(ref latestApproval, current);
+            return true;
         }
 
         async Task<bool> RevalidateAsync(CancellationToken cancellation) =>
@@ -310,9 +313,10 @@ public sealed partial class JiboInteractionService
 
         recognition.AuthorizedMemberId = canonicalMemberId;
         recognition.RevalidateAsync ??= RevalidateAsync;
-        if (stockVerifier is not null && approval is { } approved)
+        if (stockVerifier is not null && approval is not null)
             recognition.StartAuthorizedSend ??= start => cloudStateStore.TryStartLocalReportSend(() =>
-                IsMemberEligible() ? stockVerifier.TryStartApprovedSend(token, turn.TurnId, approved, start)
+                IsMemberEligible() && Volatile.Read(ref latestApproval) is { } approved
+                    ? stockVerifier.TryStartApprovedSend(token, turn.TurnId, approved, start)
                     : ValueTask.FromResult(false));
 
         return (new TurnContext

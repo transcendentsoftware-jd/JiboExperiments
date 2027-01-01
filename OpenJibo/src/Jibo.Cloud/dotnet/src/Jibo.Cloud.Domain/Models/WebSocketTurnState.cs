@@ -1,3 +1,7 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Jibo.Cloud.Domain.Models;
 
 public sealed class WebSocketTurnState
@@ -11,9 +15,10 @@ public sealed class WebSocketTurnState
     private long _replyReservationGeneration;
     private int _replyReservations;
     private bool _finalizingBufferedListen;
-    private const int MaximumRetiredTransactions = 4096;
-    private readonly HashSet<string> _supersededTransactions = new(StringComparer.Ordinal);
-    private bool _transactionHistorySaturated;
+    public const int MaximumTransactionIdLength = 128;
+    // Fixed-size history. A collision can refuse a fresh text frame, but a retired ID is never forgotten.
+    private const int RetiredTransactionBitCount = 1 << 16;
+    private uint[]? _retiredTransactionBits;
     private CancellationTokenSource? _finalizationCancellation;
     private long _finalizingGeneration;
     private Task? _finalizationCancellationCompletion;
@@ -55,7 +60,7 @@ public sealed class WebSocketTurnState
         {
             var current = _hasAcceptedRequest ? _acceptedTransaction : _transId;
             return (current, transaction is not null && transaction != current &&
-                (_transactionHistorySaturated || _supersededTransactions.Contains(transaction)));
+                IsRetiredTransaction(transaction));
         }
     }
 
@@ -73,7 +78,7 @@ public sealed class WebSocketTurnState
                  (_replyReservationGeneration == _requestGeneration && _replyReservations > 0));
             _ambiguousListenTransaction = transaction is not null &&
                 (reusesCurrent || _acceptedTransaction == transaction ||
-                 _transactionHistorySaturated || _supersededTransactions.Contains(transaction))
+                 IsRetiredTransaction(transaction))
                 ? transaction : null;
             return AcceptReplyRequest(transaction, reserve, out reservation);
         }
@@ -151,15 +156,44 @@ public sealed class WebSocketTurnState
         _hasAcceptedRequest = true;
         _acceptedTransaction = transaction;
         if (_ambiguousListenTransaction != transaction) _ambiguousListenTransaction = null;
-        if (previous is not null && previous != transaction)
-        {
-            if (_supersededTransactions.Count < MaximumRetiredTransactions)
-                _supersededTransactions.Add(previous);
-            else
-                // Preserve the rejection boundary until the session ends, even at capacity.
-                _transactionHistorySaturated = true;
-        }
+        if (previous is not null && previous != transaction) RememberRetiredTransaction(previous);
         return ++_requestGeneration;
+    }
+
+    private bool IsRetiredTransaction(string transaction)
+    {
+        if (_retiredTransactionBits is not { } bits) return false;
+        return VisitRetiredTransactionBits(bits, transaction, insert: false);
+    }
+
+    private void RememberRetiredTransaction(string transaction)
+    {
+        _retiredTransactionBits ??= new uint[RetiredTransactionBitCount / 32];
+        VisitRetiredTransactionBits(_retiredTransactionBits, transaction, insert: true);
+    }
+
+    private static bool VisitRetiredTransactionBits(uint[] bits, string transaction, bool insert)
+    {
+        Span<byte> digest = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(transaction), digest);
+        for (var offset = 0; offset < 8; offset += 2)
+        {
+            var bit = BinaryPrimitives.ReadUInt16LittleEndian(digest[offset..]);
+            var mask = 1u << (bit % 32);
+            if (insert) bits[bit / 32] |= mask;
+            else if ((bits[bit / 32] & mask) == 0) return false;
+        }
+        return true;
+    }
+
+    public bool TryMutateCurrentRequest(long generation, string? transaction, Action mutate)
+    {
+        lock (_replyOrder)
+        {
+            if (!Matches(generation, transaction, null)) return false;
+            mutate();
+            return true;
+        }
     }
 
     public Task CancelSupersededFinalizationAsync(long generation)

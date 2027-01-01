@@ -12001,16 +12001,20 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Fact]
-    public void ReplacedTransactionRemainsQuarantinedBeyondThirtyTwoTurns()
+    public void ReplacedTransactionRemainsQuarantinedWithoutBlockingFreshIdsAfter4096Turns()
     {
         var state = new WebSocketTurnState();
         state.AcceptRequest("old");
-        for (var index = 0; index < 40; index++)
+        for (var index = 0; index < 4120; index++)
             state.AcceptRequest($"next-{index}");
 
         Assert.True(state.ClassifyIncomingTransaction("old").Superseded);
         state.AcceptListenRequest("old", false, out _);
         Assert.True(state.HasAmbiguousListenRecognition("old"));
+
+        const string freshId = "fresh-never-used-test";
+        state.AcceptListenRequest(freshId, false, out _);
+        Assert.False(state.HasAmbiguousListenRecognition(freshId));
     }
 
     [Fact]
@@ -12136,6 +12140,10 @@ public sealed class JiboWebSocketServiceTests
         Assert.Equal(3000, session.TurnState.BufferedAudioBytes);
 
         Assert.Empty(await SendAsync("""{"type":"LISTEN","transID":"fresh","data":{"rules":["launch"]}}"""));
+        Assert.Empty(await SendAsync(audio: new byte[3000]));
+        Assert.Empty(await SendAsync("""{"type":"CONTEXT","transID":"same","data":{"runtime":{"perception":{"speaker":"previous"}}}}"""));
+        Assert.Equal("fresh", session.TurnState.TransId);
+        Assert.Equal(3000, session.TurnState.BufferedAudioBytes);
         var fresh = await SendAsync("""{"type":"CLIENT_ASR","transID":"fresh","data":{"text":"What time is it?"}}""");
         Assert.NotEmpty(fresh);
 

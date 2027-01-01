@@ -301,18 +301,22 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
 
     public DeviceRegistration UpsertDevice(DeviceRegistration registration)
     {
-        ArgumentNullException.ThrowIfNull(registration);
-        if (string.IsNullOrWhiteSpace(registration.DeviceId))
-            throw new ArgumentException("DeviceId is required.", nameof(registration));
-        if ((RobotRegistrationSources.IsDeploymentSmokeNamespace(registration.DeviceId) ||
-             RobotRegistrationSources.Normalize(registration.RegistrationSource, registration.DeviceId) ==
-             RobotRegistrationSources.DeploymentSmoke) &&
-            !_devices.ContainsKey(registration.DeviceId.Trim()))
-            throw new InvalidOperationException("Deployment-smoke devices require authenticated smoke registration.");
 
-        _devices[registration.DeviceId.Trim()] = registration;
-        TouchState();
-        return registration;
+        lock (_syncRoot)
+        {
+            ArgumentNullException.ThrowIfNull(registration);
+            if (string.IsNullOrWhiteSpace(registration.DeviceId))
+                throw new ArgumentException("DeviceId is required.", nameof(registration));
+            if ((RobotRegistrationSources.IsDeploymentSmokeNamespace(registration.DeviceId) ||
+                 RobotRegistrationSources.Normalize(registration.RegistrationSource, registration.DeviceId) ==
+                 RobotRegistrationSources.DeploymentSmoke) &&
+                !_devices.ContainsKey(registration.DeviceId.Trim()))
+                throw new InvalidOperationException("Deployment-smoke devices require authenticated smoke registration.");
+
+            _devices[registration.DeviceId.Trim()] = registration;
+            TouchState();
+            return registration;
+        }
     }
 
     public DeviceRegistration UpsertDeviceForAdministration(DeviceRegistration registration) => UpsertDevice(registration);
@@ -482,64 +486,68 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
 
     public RobotMergeResult MergeRobotRecords(string sourceDeviceId, string targetDeviceId)
     {
-        if (string.IsNullOrWhiteSpace(sourceDeviceId) || string.IsNullOrWhiteSpace(targetDeviceId) ||
-            sourceDeviceId.Equals(targetDeviceId, StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Choose two different robot records.");
-        if (sourceDeviceId.Equals(_robot.DeviceId, StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("The active robot record must be the canonical target, not the merge source.");
-        if (!_devices.TryGetValue(sourceDeviceId, out var source) ||
-            !_devices.TryGetValue(targetDeviceId, out var target))
-            throw new KeyNotFoundException("Robot record was not found.");
-        if (source.IsHidden || source.ArchivedUtc is not null || target.IsHidden || target.ArchivedUtc is not null)
-            throw new InvalidOperationException("Robot merge requires two visible, unarchived records.");
 
-        var migratedSessions = 0;
-        foreach (var session in _sessions.Values.Where(session =>
-                     source.DeviceId.Equals(session.DeviceId, StringComparison.OrdinalIgnoreCase)))
+        lock (_syncRoot)
         {
-            // Keep connection-scoped observed identities intact. The explicit
-            // inventory binding is the durable merge result; retaining these raw
-            // IDs lets future reconnects inherit it instead of recreating the
-            // archived record. Stable issued robot tokens can be migrated directly.
-            if (!string.IsNullOrWhiteSpace(session.Token) &&
-                !session.Token.StartsWith("conn:", StringComparison.OrdinalIgnoreCase))
-                session.DeviceId = targetDeviceId;
-            session.Metadata["registeredDeviceId"] = targetDeviceId;
-            session.Metadata["registeredRobotId"] = targetDeviceId;
-            migratedSessions++;
+            if (string.IsNullOrWhiteSpace(sourceDeviceId) || string.IsNullOrWhiteSpace(targetDeviceId) ||
+                sourceDeviceId.Equals(targetDeviceId, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Choose two different robot records.");
+            if (sourceDeviceId.Equals(_robot.DeviceId, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("The active robot record must be the canonical target, not the merge source.");
+            if (!_devices.TryGetValue(sourceDeviceId, out var source) ||
+                !_devices.TryGetValue(targetDeviceId, out var target))
+                throw new KeyNotFoundException("Robot record was not found.");
+            if (source.IsHidden || source.ArchivedUtc is not null || target.IsHidden || target.ArchivedUtc is not null)
+                throw new InvalidOperationException("Robot merge requires two visible, unarchived records.");
+
+            var migratedSessions = 0;
+            foreach (var session in _sessions.Values.Where(session =>
+                         source.DeviceId.Equals(session.DeviceId, StringComparison.OrdinalIgnoreCase)))
+            {
+                // Keep connection-scoped observed identities intact. The explicit
+                // inventory binding is the durable merge result; retaining these raw
+                // IDs lets future reconnects inherit it instead of recreating the
+                // archived record. Stable issued robot tokens can be migrated directly.
+                if (!string.IsNullOrWhiteSpace(session.Token) &&
+                    !session.Token.StartsWith("conn:", StringComparison.OrdinalIgnoreCase))
+                    session.DeviceId = targetDeviceId;
+                session.Metadata["registeredDeviceId"] = targetDeviceId;
+                session.Metadata["registeredRobotId"] = targetDeviceId;
+                migratedSessions++;
+            }
+
+            var migratedBindings = 0;
+            foreach (var binding in _robotCredentialBindings.Values.Where(binding =>
+                         source.DeviceId.Equals(binding.DeviceId, StringComparison.OrdinalIgnoreCase)).ToArray())
+            {
+                _robotCredentialBindings[binding.AccessKeyFingerprint] = binding with { DeviceId = targetDeviceId };
+                migratedBindings++;
+            }
+
+            _devices[source.DeviceId] = new DeviceRegistration
+            {
+                DeviceId = source.DeviceId,
+                RobotId = source.RobotId,
+                FriendlyName = source.FriendlyName,
+                FirmwareVersion = source.FirmwareVersion,
+                ApplicationVersion = source.ApplicationVersion,
+                IsActive = false,
+                CertificateThumbprint = source.CertificateThumbprint,
+                IssuedIdentityId = source.IssuedIdentityId,
+                BuildHash = source.BuildHash,
+                ConfigHash = source.ConfigHash,
+                VerifiedSerialNumber = source.VerifiedSerialNumber,
+                SerialEvidenceSource = source.SerialEvidenceSource,
+                SerialEvidenceVerifiedUtc = source.SerialEvidenceVerifiedUtc,
+                RegistrationSource = source.RegistrationSource,
+                IsHidden = true,
+                ArchivedUtc = DateTimeOffset.UtcNow,
+                HostMappings = new Dictionary<string, string>(source.HostMappings, StringComparer.OrdinalIgnoreCase)
+            };
+            _devices[source.DeviceId].HostMappings["openjibo.mergedIntoDeviceId"] = targetDeviceId;
+            TouchState();
+            return new RobotMergeResult(source.DeviceId, targetDeviceId, migratedSessions, migratedBindings, DateTimeOffset.UtcNow);
         }
-
-        var migratedBindings = 0;
-        foreach (var binding in _robotCredentialBindings.Values.Where(binding =>
-                     source.DeviceId.Equals(binding.DeviceId, StringComparison.OrdinalIgnoreCase)).ToArray())
-        {
-            _robotCredentialBindings[binding.AccessKeyFingerprint] = binding with { DeviceId = targetDeviceId };
-            migratedBindings++;
-        }
-
-        _devices[source.DeviceId] = new DeviceRegistration
-        {
-            DeviceId = source.DeviceId,
-            RobotId = source.RobotId,
-            FriendlyName = source.FriendlyName,
-            FirmwareVersion = source.FirmwareVersion,
-            ApplicationVersion = source.ApplicationVersion,
-            IsActive = false,
-            CertificateThumbprint = source.CertificateThumbprint,
-            IssuedIdentityId = source.IssuedIdentityId,
-            BuildHash = source.BuildHash,
-            ConfigHash = source.ConfigHash,
-            VerifiedSerialNumber = source.VerifiedSerialNumber,
-            SerialEvidenceSource = source.SerialEvidenceSource,
-            SerialEvidenceVerifiedUtc = source.SerialEvidenceVerifiedUtc,
-            RegistrationSource = source.RegistrationSource,
-            IsHidden = true,
-            ArchivedUtc = DateTimeOffset.UtcNow,
-            HostMappings = new Dictionary<string, string>(source.HostMappings, StringComparer.OrdinalIgnoreCase)
-        };
-        _devices[source.DeviceId].HostMappings["openjibo.mergedIntoDeviceId"] = targetDeviceId;
-        TouchState();
-        return new RobotMergeResult(source.DeviceId, targetDeviceId, migratedSessions, migratedBindings, DateTimeOffset.UtcNow);
     }
 
     public RobotMergeResult MergeRobotRecordsForAdministration(string sourceDeviceId, string targetDeviceId) =>
