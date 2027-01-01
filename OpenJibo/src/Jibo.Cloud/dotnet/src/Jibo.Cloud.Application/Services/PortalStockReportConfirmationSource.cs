@@ -141,8 +141,12 @@ public sealed class PortalStockReportConfirmationSource(
         ReferenceEquals(current, challenge.Enrollment);
 
     private bool IsAccountCurrent(string accountToken, Enrollment enrollment) =>
+        HasOwnerSession(accountToken, enrollment.OwnerUserId) && IsEnrollmentCurrent(enrollment) &&
+        HasOwnerSession(accountToken, enrollment.OwnerUserId);
+
+    private bool HasOwnerSession(string accountToken, string ownerUserId) =>
         portalSessions.TryGetSession(accountToken) is { Kind: PortalSessionService.AccountSessionKind, UserId: { } userId } &&
-        userId == enrollment.OwnerUserId && IsEnrollmentCurrent(enrollment);
+        userId == ownerUserId;
 
     private async Task<bool> IsAuthorityCurrentAsync(Challenge challenge, CancellationToken cancellationToken)
     {

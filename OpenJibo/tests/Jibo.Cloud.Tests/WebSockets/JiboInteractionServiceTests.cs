@@ -21465,7 +21465,7 @@ public sealed class JiboInteractionServiceTests
         });
         var calendarProvider = new CloudStateCalendarReportProvider(cloudStateStore);
         var commuteProvider = new CloudStateCommuteReportProvider(cloudStateStore);
-        var commuteTime = referenceTime.AddHours(3);
+        var commuteTime = referenceTime.AddHours(1);
         cloudStateStore.UpsertCommuteProfile(new CommuteProfileRecord
         {
             LoopId = loopId,
@@ -21480,7 +21480,11 @@ public sealed class JiboInteractionServiceTests
             weatherReportProvider: weatherProvider,
             calendarReportProvider: calendarProvider,
             commuteReportProvider: commuteProvider,
-            cloudStateStore: cloudStateStore);
+            cloudStateStore: cloudStateStore,
+            contentRepository: new StaticCatalogRepository(new JiboExperienceCatalog
+            {
+                CommuteDriveNormalReplies = ["Your drive should take about ${skill.commute.durationMins} minutes."]
+            }));
 
         var decision = await service.BuildDecisionAsync(new TurnContext
         {
@@ -21491,7 +21495,8 @@ public sealed class JiboInteractionServiceTests
             Attributes = new Dictionary<string, object?>(attributes)
             {
                 [PersonalReportStateKey] = "awaiting_identity_confirmation",
-                [PersonalReportUserNameKey] = "alex"
+                [PersonalReportUserNameKey] = "alex",
+                [PersonalReportNewsEnabledKey] = false
             }
         });
 

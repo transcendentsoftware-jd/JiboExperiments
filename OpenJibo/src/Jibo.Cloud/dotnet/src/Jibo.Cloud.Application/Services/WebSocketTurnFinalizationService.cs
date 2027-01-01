@@ -689,7 +689,7 @@ public sealed class WebSocketTurnFinalizationService(
         var hasIntent = attributes.TryGetValue("clientIntent", out var intent) && intent is string name &&
             !string.IsNullOrWhiteSpace(name);
         var state = session.TurnState;
-        TryReadTransId(envelope.Text, out var transaction);
+        var transaction = TryReadTransId(envelope.Text, out var incoming) ? incoming : null;
         var (currentTransaction, superseded, previous) = state.ClassifyIncomingTransaction(transaction);
         var clientRecognition = messageType is "CLIENT_ASR" or "CLIENT_NLU";
         // Stock grocery follow-up ASR may echo the immediately preceding transaction.
@@ -775,6 +775,7 @@ public sealed class WebSocketTurnFinalizationService(
                 .Select(map => new WebSocketReply { Text = map.Text, DelayMs = map.DelayMs })
                 .ToArray();
 
+        if (string.IsNullOrWhiteSpace(transaction)) transaction = null;
         var turnState = session.TurnState;
         var generation = turnState.CurrentRequestGeneration;
         using var finalizationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -787,18 +788,16 @@ public sealed class WebSocketTurnFinalizationService(
         try
         {
             if (turnState.AwaitingTurnCompletion ||
-                !turnState.TryAdvanceFinalizingRequest(generation, out generation))
+                !turnState.TryAcceptProactiveRequest(generation, transaction, out generation, out var replyTransaction))
             {
                 ObserveProactiveSpeakerChange(turnState, contextPayload);
                 return NoAction();
             }
             turnState.SawContext = true;
             turnState.ReplaceReportContext(null, contextPayload);
-            if (!string.IsNullOrWhiteSpace(transaction))
-            {
-                turnState.TransId = transaction;
-                session.LastTransId = transaction;
-            }
+            if (transaction is not null) session.LastTransId = transaction;
+            bool IsProactiveCurrent() => generation == turnState.CurrentRequestGeneration &&
+                string.Equals(replyTransaction, turnState.TransId, StringComparison.Ordinal);
 
             session.Metadata["context"] = contextPayload;
             session.Metadata.TryGetValue("registeredRobotId", out var registeredRobotId);
@@ -808,7 +807,7 @@ public sealed class WebSocketTurnFinalizationService(
             ApplyProactiveLoopScope(registeredRobotId as string, turn);
             AmbientTurnProgressPublisher.BindTurn(turn, session);
             var plan = await conversationBroker.HandleTurnAsync(turn, finalizationCancellation.Token);
-            if (generation != turnState.CurrentRequestGeneration) return NoAction();
+            if (!IsProactiveCurrent()) return NoAction();
             session.LastTranscript = turn.NormalizedTranscript ?? turn.RawTranscript;
             session.LastIntent = plan.IntentName;
             session.LastListenType = null;
@@ -819,7 +818,7 @@ public sealed class WebSocketTurnFinalizationService(
                 envelope,
                 plan.IntentName,
                 finalizationCancellation.Token);
-            if (generation != turnState.CurrentRequestGeneration) return NoAction();
+            if (!IsProactiveCurrent()) return NoAction();
             PersistInvokedSkillId(
                 session,
                 plan.Actions.OfType<InvokeNativeSkillAction>().FirstOrDefault(),
@@ -827,7 +826,6 @@ public sealed class WebSocketTurnFinalizationService(
             session.FollowUpExpiresUtc = null;
             turnState.AwaitingTurnCompletion = false;
 
-            var replyTransaction = turnState.TransId;
             var replies = ResponsePlanToSocketMessagesMapper.MapProactive(plan, turn, session)
                 .Select(map => new WebSocketReply
                 {
@@ -902,7 +900,7 @@ public sealed class WebSocketTurnFinalizationService(
         WebSocketMessageEnvelope envelope, CancellationToken cancellationToken = default)
     {
         var turnState = session.TurnState;
-        TryReadTransId(envelope.Text, out var transaction);
+        var transaction = TryReadTransId(envelope.Text, out var incoming) ? incoming : null;
         var generation = turnState.AcceptRequest(transaction);
         await turnState.CancelSupersededFinalizationAsync(generation);
         while (!turnState.TryBeginFinalization(generation))

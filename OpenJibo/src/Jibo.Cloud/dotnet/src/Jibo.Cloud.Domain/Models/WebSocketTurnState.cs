@@ -6,6 +6,7 @@ public sealed class WebSocketTurnState
     private TaskCompletionSource? _finalization;
     private long _requestGeneration;
     private string? _acceptedTransaction;
+    private bool _hasAcceptedRequest;
     private readonly LinkedList<string> _supersededTransactions = new();
     private CancellationTokenSource? _finalizationCancellation;
     private long _finalizingGeneration;
@@ -46,7 +47,7 @@ public sealed class WebSocketTurnState
     {
         lock (_replyOrder)
         {
-            var current = _acceptedTransaction ?? _transId;
+            var current = _hasAcceptedRequest ? _acceptedTransaction : _transId;
             return (current, transaction is not null && transaction != current &&
                 _supersededTransactions.Contains(transaction), transaction is not null &&
                 transaction == _supersededTransactions.Last?.Value);
@@ -55,18 +56,21 @@ public sealed class WebSocketTurnState
 
     public long AcceptRequest(string? transaction = null)
     {
-        lock (_replyOrder)
+        lock (_replyOrder) return RecordAcceptedRequest(transaction);
+    }
+
+    private long RecordAcceptedRequest(string? transaction)
+    {
+        var previous = _hasAcceptedRequest ? _acceptedTransaction : _transId;
+        _hasAcceptedRequest = true;
+        _acceptedTransaction = transaction;
+        if (transaction is not null) _supersededTransactions.Remove(transaction);
+        if (previous is not null && previous != transaction)
         {
-            var previous = _acceptedTransaction ?? _transId;
-            _acceptedTransaction = transaction ?? previous;
-            if (_acceptedTransaction is not null) _supersededTransactions.Remove(_acceptedTransaction);
-            if (previous is not null && previous != _acceptedTransaction)
-            {
-                _supersededTransactions.AddLast(previous);
-                if (_supersededTransactions.Count > 32) _supersededTransactions.RemoveFirst();
-            }
-            return ++_requestGeneration;
+            _supersededTransactions.AddLast(previous);
+            if (_supersededTransactions.Count > 32) _supersededTransactions.RemoveFirst();
         }
+        return ++_requestGeneration;
     }
 
     public Task CancelSupersededFinalizationAsync(long generation)
@@ -78,15 +82,18 @@ public sealed class WebSocketTurnState
                 : Task.CompletedTask;
     }
 
-    public bool TryAdvanceFinalizingRequest(long expectedGeneration, out long generation)
+    public bool TryAcceptProactiveRequest(long expectedGeneration, string? transaction,
+        out long generation, out string? replyTransaction)
     {
         lock (_replyOrder)
         {
             generation = _requestGeneration;
+            replyTransaction = _transId;
             if (_finalization is null || _finalizingGeneration != expectedGeneration ||
                 _requestGeneration != expectedGeneration) return false;
-            generation = ++_requestGeneration;
+            generation = RecordAcceptedRequest(transaction);
             _finalizingGeneration = generation;
+            _transId = replyTransaction = transaction ?? _transId;
             return true;
         }
     }

@@ -11947,7 +11947,7 @@ public sealed class JiboWebSocketServiceTests
         var state = session.TurnState;
         state.TransId = "completed";
         state.ReplaceReportContext("completed", "test recognition");
-        var generation = state.AcceptRequest();
+        var generation = state.AcceptRequest("completed");
         var recognition = state.CurrentReportContext;
         var sent = false;
 
@@ -11981,6 +11981,23 @@ public sealed class JiboWebSocketServiceTests
         Assert.Empty(await service.HandleMessageAsync(envelope));
         Assert.Equal(replacementGeneration, state.CurrentRequestGeneration);
         Assert.Equal("new-empty", state.TransId);
+    }
+
+    [Fact]
+    public void ProactiveAndAnonymousRequestsRetireThePreviousRecognitionTransaction()
+    {
+        var state = new WebSocketTurnState { TransId = "listen" };
+        var listen = state.AcceptRequest("listen");
+        Assert.True(state.TryBeginFinalization(listen));
+        Assert.True(state.TryAcceptProactiveRequest(listen, "proactive", out var proactive, out var replyTransaction));
+        state.EndFinalization();
+        Assert.Equal("proactive", replyTransaction);
+        Assert.NotEqual(listen, proactive);
+        Assert.True(state.ClassifyIncomingTransaction("listen").Superseded);
+
+        state.AcceptRequest();
+        Assert.Equal("proactive", state.TransId);
+        Assert.True(state.ClassifyIncomingTransaction("proactive").Superseded);
     }
 
     [Fact]
