@@ -51,6 +51,25 @@ public sealed class JiboCloudProtocolServiceTests
             BodyText = """{"typicalDurationMinutes":12}"""
         });
         Assert.Equal(400, denied.StatusCode);
+
+        async Task<int> SaveProfileAsync(string? memberId, bool enabled)
+        {
+            var result = await service.DispatchAsync(new ProtocolEnvelope
+            {
+                Method = "POST",
+                HostName = "api.jibo.com",
+                ServicePrefix = "Person_20160715",
+                Operation = "UpsertCommute",
+                BodyText = JsonSerializer.Serialize(new { id = legacyId, memberId, isEnabled = enabled })
+            });
+            return result.StatusCode;
+        }
+
+        Assert.Equal(200, await SaveProfileAsync(first.Id, false));
+        Assert.Equal(400, await SaveProfileAsync(second.Id, true));
+        Assert.Equal(200, await SaveProfileAsync(null, true));
+        var restored = Assert.Single(store.GetCommuteProfiles(loopId), profile => profile.Id == legacyId);
+        Assert.Equal(first.Id, restored.MemberId);
     }
 
     [Fact]

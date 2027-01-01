@@ -308,12 +308,16 @@ internal static partial class PersonalReportOrchestrator
         var sequenceSections = new List<IDictionary<string, object?>>();
         var serviceError = string.Empty;
         var anySourceSucceeded = false;
+        var recognitionRequired = false;
+        const string recognitionPrompt = "I need to recognize who's speaking before I share private report details.";
         IDictionary<string, object?>? weatherSkillPayload = null;
         IDictionary<string, object?>? newsSkillPayload = null;
 
         void TrackSource(JiboInteractionDecision decision, string source)
         {
-            if (!decision.ReportSourceFailed)
+            if (decision.ReportRecognitionRequired)
+                recognitionRequired = true;
+            else if (!decision.ReportSourceFailed)
                 anySourceSucceeded = true;
             else if (serviceError.Length == 0)
                 serviceError = source;
@@ -352,7 +356,7 @@ internal static partial class PersonalReportOrchestrator
             var calendarDecision = await buildCalendarDecisionAsync(turn, cancellationToken);
             TrackSource(calendarDecision, "calendar");
             var calendarReply = calendarDecision.ReplyText;
-            if (!string.IsNullOrWhiteSpace(calendarReply))
+            if (!calendarDecision.ReportRecognitionRequired && !string.IsNullOrWhiteSpace(calendarReply))
             {
                 // Full-report calendar never plays CalendarOutro (Pegasus single-skill only).
                 // Skip calendar GUI/hold for now — missing views.calendarEvents freezes the robot.
@@ -366,7 +370,7 @@ internal static partial class PersonalReportOrchestrator
             var commuteDecision = await buildCommuteDecisionAsync(turn, cancellationToken);
             TrackSource(commuteDecision, "commute");
             var commuteReply = commuteDecision.ReplyText;
-            if (!string.IsNullOrWhiteSpace(commuteReply))
+            if (!commuteDecision.ReportRecognitionRequired && !string.IsNullOrWhiteSpace(commuteReply))
             {
                 spokenSections.Add(commuteReply.Trim());
                 var animMeta = commuteDecision.SkillPayload is not null &&
@@ -403,7 +407,15 @@ internal static partial class PersonalReportOrchestrator
             }
         }
 
-        if (!anySourceSucceeded && serviceError.Length > 0)
+        if (!anySourceSucceeded && recognitionRequired)
+        {
+            spokenSections = [recognitionPrompt];
+            sequenceSections = [BuildReportSequenceSection("outro", recognitionPrompt)];
+            weatherSkillPayload = null;
+            newsSkillPayload = null;
+            serviceError = "recognition";
+        }
+        else if (!anySourceSucceeded && serviceError.Length > 0)
         {
             var template = catalog.MimReplies.TryGetValue("PersonalReportAllServicesDown", out var replies) &&
                            replies.Count > 0
@@ -418,6 +430,11 @@ internal static partial class PersonalReportOrchestrator
         }
         else
         {
+            if (recognitionRequired)
+            {
+                spokenSections.Add(recognitionPrompt);
+                sequenceSections.Add(BuildReportSequenceSection("recognition", recognitionPrompt));
+            }
             var outro = RenderPersonalReportTemplate(
                 ChoosePersonalReportOutroTemplate(catalog.PersonalReportOutroReplies, toggles),
                 userName);

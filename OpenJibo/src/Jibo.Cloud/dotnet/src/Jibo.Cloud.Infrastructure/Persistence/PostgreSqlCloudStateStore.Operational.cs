@@ -55,7 +55,7 @@ public sealed partial class PostgreSqlCloudStateStore
             .Where(item => item.IsEnabled).ToArray();
     public HolidayRecord UpsertHoliday(HolidayRecord holiday) =>
         Sync(Required(_holidays, nameof(UpsertHoliday)).UpsertAsync(GetAccount().AccountId, holiday));
-    public IReadOnlyList<CommuteProfileRecord> GetCommuteProfiles(string? loopId = null) =>
+    public IReadOnlyList<CommuteProfileRecord> GetCommuteProfiles(string? loopId = null, bool includeDisabled = false) =>
         Sync(Required(_commutes, nameof(GetCommuteProfiles)).ListAsync(GetAccount().AccountId,
             OperationalLoop(loopId), 1000));
     public CommuteProfileRecord UpsertCommuteProfile(CommuteProfileRecord commuteProfile) =>

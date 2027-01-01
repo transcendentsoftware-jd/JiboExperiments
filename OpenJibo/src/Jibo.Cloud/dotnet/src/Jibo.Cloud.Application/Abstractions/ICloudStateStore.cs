@@ -91,6 +91,7 @@ public interface ICloudStateStore
     bool BindSessionToDevice(string sessionId, string deviceId);
     bool BindObservedIdentityToDevice(string observedDeviceId, string deviceId);
     IReadOnlyList<string> GetLinkedObservedDeviceIds(string registeredDeviceId);
+    DeviceRegistration? ResolveRegisteredDevice(string? observedDeviceId);
     bool ClearSessionDeviceBinding(string sessionId);
     /// <summary>
     /// Copies dialog-continuation metadata from other sessions that share this session's DeviceId
@@ -162,7 +163,7 @@ public interface ICloudStateStore
     IReadOnlyList<KeyRequestRecord> GetBinaryRequests();
     IReadOnlyList<HolidayRecord> GetHolidays(string? loopId = null);
     HolidayRecord UpsertHoliday(HolidayRecord holiday);
-    IReadOnlyList<CommuteProfileRecord> GetCommuteProfiles(string? loopId = null);
+    IReadOnlyList<CommuteProfileRecord> GetCommuteProfiles(string? loopId = null, bool includeDisabled = false);
     CommuteProfileRecord UpsertCommuteProfile(CommuteProfileRecord commuteProfile);
     IReadOnlyList<CalendarEventRecord> GetCalendarEvents(string? loopId = null);
     CalendarEventRecord UpsertCalendarEvent(CalendarEventRecord calendarEvent);

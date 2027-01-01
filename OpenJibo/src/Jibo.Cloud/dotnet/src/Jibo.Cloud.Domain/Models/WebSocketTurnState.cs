@@ -11,7 +11,7 @@ public sealed class WebSocketTurnState
 
     public string? TransId { get; set; }
     public string? ContextPayload { get; set; }
-    public bool HasUnusedReportContext { get; set; }
+    public string? PendingReportContextTransactionId { get; set; }
     public DateTimeOffset? ListenOpenedUtc { get; set; }
     public bool ListenHotphrase { get; set; }
     public int HotphraseEmptyTurnCount { get; set; }

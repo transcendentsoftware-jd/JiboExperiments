@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Jibo.Cloud.Application.Abstractions;
+using Jibo.Cloud.Domain.Models;
 using Jibo.Runtime.Abstractions;
 
 namespace Jibo.Cloud.Application.Services;
@@ -208,21 +209,25 @@ public sealed partial class JiboInteractionService
         return snapshot with { LocationName = preferredLocationName.Trim() };
     }
 
-    internal const string PrivateReportLoopKey = "privateReportLoopId";
+    internal const string PrivateReportRecognitionKey = "privateReportRecognition";
+
+    internal sealed record PrivateReportRecognition(string DeviceId, string AccountId, string Context);
 
     private TurnContext? ScopePrivateReportToSpeaker(TurnContext turn)
     {
-        // The transport grants this turn access only for a fresh context on its issued robot session.
-        if (cloudStateStore is null || ResolveGreetingPresenceProfile(turn).SpeakerId is not { } speaker ||
+        if (cloudStateStore is null ||
+            !turn.Attributes.TryGetValue(PrivateReportRecognitionKey, out var value) ||
+            value is not PrivateReportRecognition recognition ||
+            ResolveGreetingPresenceProfile(turn, recognition.Context).SpeakerId is not { } speaker ||
             string.Equals(speaker, "NOT_TRAINED", StringComparison.OrdinalIgnoreCase) ||
-            ReadTenantAttribute(turn, PrivateReportLoopKey) is not { } loopId ||
-            !cloudStateStore.GetLoops().Any(loop => !loop.IsSuspended &&
-                loop.LoopId.Equals(loopId, StringComparison.OrdinalIgnoreCase)))
+            ResolvePrivateReportLoop(recognition) is not { } loop)
             return null;
 
-        // A roster name or self-reported account is not a membership link.
-        var members = cloudStateStore.GetLoopMembers(loopId).Where(member =>
+        // Roster discovery cannot enroll a member; only an explicitly enrolled identity
+        // can read these records. Never infer ownership from a name or an account hint.
+        var members = cloudStateStore.GetLoopMembers(loop.LoopId).Where(member =>
             JiboIdentityResolver.IsActiveHumanLoopMember(member) &&
+            (member.FaceEnrolled || member.VoiceEnrolled) &&
             member.Id.Equals(speaker, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         if (members.Length != 1) return null;
 
@@ -244,20 +249,67 @@ public sealed partial class JiboInteractionService
             FirmwareVersion = turn.FirmwareVersion,
             ApplicationVersion = turn.ApplicationVersion,
             Locale = turn.Locale,
-            TimeZone = turn.TimeZone ?? ReadPrivateReportTimeZone(turn),
+            TimeZone = turn.TimeZone ?? ReadPrivateReportTimeZone(recognition.Context),
             IsFollowUpEligible = turn.IsFollowUpEligible,
             Attributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["loopId"] = loopId,
+                ["loopId"] = loop.LoopId,
                 ["personId"] = members[0].Id
             }
         };
     }
 
-    private static string? ReadPrivateReportTimeZone(TurnContext turn)
+    private LoopRecord? ResolvePrivateReportLoop(PrivateReportRecognition recognition)
     {
-        var context = ReadTenantAttribute(turn, "context");
-        if (context is null) return null;
+        if (cloudStateStore?.ResolveRegisteredDevice(recognition.DeviceId) is not { IsActive: true } robot)
+            return null;
+
+        var accountLoops = cloudStateStore.GetLoops().Where(loop => !loop.IsSuspended &&
+            string.Equals(loop.OwnerAccountId, recognition.AccountId, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        var canonical = accountLoops.Where(loop =>
+            string.Equals(loop.RobotId, robot.RobotId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(loop.RobotFriendlyId, robot.RobotId, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var matches = canonical.Length > 0 ? canonical : accountLoops.Where(loop =>
+            string.Equals(loop.RobotId, robot.DeviceId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(loop.RobotFriendlyId, robot.DeviceId, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (matches.Length != 1) return null;
+        var loop = matches[0];
+        var context = recognition.Context;
+
+        bool MatchesRobot(string? value) => string.IsNullOrWhiteSpace(value) ||
+            string.Equals(value, recognition.DeviceId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, robot.DeviceId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, robot.RobotId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, JiboCloudProtocolService.StockOwnerPlaceholderId(loop.LoopId),
+                StringComparison.OrdinalIgnoreCase);
+
+        if (SessionRobotIdentityBinder.TryReadGeneralRobotIdentity(context, out var observed, out _) &&
+            !MatchesRobot(observed) && !string.Equals(observed, loop.LoopId, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        JsonDocument document;
+        try { document = JsonDocument.Parse(context); }
+        catch (JsonException) { return null; }
+        using var parsed = document;
+        if (parsed.RootElement is { ValueKind: JsonValueKind.Object } data &&
+            data.TryGetProperty("runtime", out var runtime) && runtime.ValueKind == JsonValueKind.Object &&
+            runtime.TryGetProperty("loop", out var reportedLoop) && reportedLoop.ValueKind == JsonValueKind.Object)
+        {
+            if (reportedLoop.TryGetProperty("loopId", out var loopId) &&
+                (loopId.ValueKind != JsonValueKind.String ||
+                 !string.Equals(loopId.GetString(), loop.LoopId, StringComparison.OrdinalIgnoreCase)))
+                return null;
+            if (reportedLoop.TryGetProperty("jibo", out var jibo) && jibo.ValueKind == JsonValueKind.Object &&
+                jibo.TryGetProperty("id", out var id) &&
+                (id.ValueKind != JsonValueKind.String || !MatchesRobot(id.GetString())))
+                return null;
+        }
+        return loop;
+    }
+
+    private static string? ReadPrivateReportTimeZone(string context)
+    {
         try
         {
             using var document = JsonDocument.Parse(context);
@@ -291,7 +343,7 @@ public sealed partial class JiboInteractionService
     {
         if (ScopePrivateReportToSpeaker(turn) is not { } memberTurn)
             return new JiboInteractionDecision("commute",
-                "I need to recognize who's speaking before I share commute information.") { ReportSourceFailed = true };
+                "I need to recognize who's speaking before I share commute information.") { ReportRecognitionRequired = true };
 
         var catalog = await contentCache.GetCatalogAsync(cancellationToken);
 
@@ -351,7 +403,7 @@ public sealed partial class JiboInteractionService
     {
         if (ScopePrivateReportToSpeaker(turn) is not { } memberTurn)
             return new JiboInteractionDecision("calendar",
-                "I need to recognize who's speaking before I share a calendar.") { ReportSourceFailed = true };
+                "I need to recognize who's speaking before I share a calendar.") { ReportRecognitionRequired = true };
 
         var catalog = await contentCache.GetCatalogAsync(cancellationToken);
 

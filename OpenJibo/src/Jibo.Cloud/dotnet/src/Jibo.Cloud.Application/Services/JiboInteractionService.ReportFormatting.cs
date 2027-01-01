@@ -687,7 +687,7 @@ public sealed partial class JiboInteractionService
             var detail = string.IsNullOrWhiteSpace(nextTime) ? next.TrimEnd('.') : $"{next.TrimEnd('.')}, {nextTime}";
             return snapshot.TomorrowEventSummaries.Count == 1
                 ? $"Tomorrow, your calendar says {detail}."
-                : $"You have {snapshot.TomorrowEventSummaries.Count} items tomorrow. The first is {detail}.";
+                : $"You have {snapshot.TomorrowEventSummaries.Count} items tomorrow. One is {detail}.";
         }
 
         string? template;

@@ -21000,6 +21000,8 @@ public sealed class JiboInteractionServiceTests
     [InlineData("How's my commute?", "different-member", true)]
     [InlineData("What's on my calendar?", "recognized", false)]
     [InlineData("How's my commute?", "recognized", false)]
+    [InlineData("What's on my calendar?", "unenrolled", true)]
+    [InlineData("How's my commute?", "unenrolled", true)]
     public async Task StandaloneReport_DoesNotCallPrivateProvidersWithoutAVerifiedSpeaker(
         string transcript, string? speaker, bool registered)
     {
@@ -21007,7 +21009,8 @@ public sealed class JiboInteractionServiceTests
         var (loopId, memberId, attributes) = ArrangeVerifiedReportSpeaker(store);
         var otherLoop = store.AddLoop("Other household", "other-account", "other-robot", "other-robot");
         var otherMember = store.AddLoopMember(otherLoop.LoopId, null, null, "Jamie", null, null, null, false, "member");
-        if (!registered) attributes.Remove(JiboInteractionService.PrivateReportLoopKey);
+        if (!registered) attributes.Remove(JiboInteractionService.PrivateReportRecognitionKey);
+        if (speaker == "unenrolled") store.SetMemberEnrollment(loopId, memberId, false, false);
         attributes["loopId"] = loopId;
         attributes["personId"] = memberId;
         attributes["speakerId"] = memberId;
@@ -21019,12 +21022,18 @@ public sealed class JiboInteractionServiceTests
             {
                 perception = new
                 {
-                    speaker = speaker switch { "recognized" => memberId, "different-member" => otherMember.Id, _ => speaker },
+                    speaker = speaker switch { "recognized" or "unenrolled" => memberId, "different-member" => otherMember.Id, _ => speaker },
                     peoplePresent = new[] { memberId }
                 },
                 loop = new { users = new[] { new { id = memberId, firstName = "Casey" } } }
             }
         });
+        if (registered && attributes[JiboInteractionService.PrivateReportRecognitionKey] is
+            JiboInteractionService.PrivateReportRecognition recognition)
+            attributes[JiboInteractionService.PrivateReportRecognitionKey] = recognition with
+            {
+                Context = Assert.IsType<string>(attributes["context"])
+            };
         var calendar = new Mock<ICalendarReportProvider>(MockBehavior.Strict);
         var commute = new Mock<ICommuteReportProvider>(MockBehavior.Strict);
         var service = CreateService(cloudStateStore: store, calendarReportProvider: calendar.Object,
@@ -21076,6 +21085,7 @@ public sealed class JiboInteractionServiceTests
         var store = new InMemoryCloudStateStore();
         var (_, _, attributes) = ArrangeVerifiedReportSpeaker(store);
         attributes.Remove("context");
+        attributes.Remove(JiboInteractionService.PrivateReportRecognitionKey);
         attributes[PersonalReportStateKey] = "awaiting_identity_confirmation";
         attributes[PersonalReportUserNameKey] = "Casey";
         var calendar = new Mock<ICalendarReportProvider>(MockBehavior.Strict);
@@ -21086,7 +21096,7 @@ public sealed class JiboInteractionServiceTests
         var decision = await service.BuildDecisionAsync(new TurnContext { RawTranscript = "yes", Attributes = attributes });
 
         Assert.Equal("personal_report_delivered", decision.IntentName);
-        Assert.Equal("all", decision.ContextUpdates![PersonalReportOrchestrator.LastServiceErrorMetadataKey]);
+        Assert.Equal("recognition", decision.ContextUpdates![PersonalReportOrchestrator.LastServiceErrorMetadataKey]);
         calendar.VerifyNoOtherCalls();
         commute.VerifyNoOtherCalls();
     }
@@ -21094,18 +21104,23 @@ public sealed class JiboInteractionServiceTests
     private static (string LoopId, string MemberId, Dictionary<string, object?> Attributes) ArrangeVerifiedReportSpeaker(
         InMemoryCloudStateStore store)
     {
-        var loop = store.AddLoop("Report test", "report-account", "report-robot", "report-robot");
+        var accountId = store.GetAccount().AccountId;
+        var robot = store.GetOrCreateDevice("report-fixture-device", "1.9.2", "1.0.21");
+        var loop = store.AddLoop("Report test", accountId, robot.RobotId, robot.RobotId);
         var member = store.AddLoopMember(loop.LoopId, null, null, "Casey", null, null, null, false, "member");
+        store.SetMemberEnrollment(loop.LoopId, member.Id, null, true);
+        var context = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            runtime = new { perception = new { speaker = member.Id } }
+        });
         return (loop.LoopId, member.Id, new Dictionary<string, object?>
         {
             ["registeredRobotId"] = loop.RobotId,
-            [JiboInteractionService.PrivateReportLoopKey] = loop.LoopId,
+            [JiboInteractionService.PrivateReportRecognitionKey] =
+                new JiboInteractionService.PrivateReportRecognition(robot.DeviceId, accountId, context),
             ["robotId"] = loop.RobotId,
-            ["accountId"] = loop.OwnerAccountId,
-            ["context"] = System.Text.Json.JsonSerializer.Serialize(new
-            {
-                runtime = new { perception = new { speaker = member.Id } }
-            })
+            ["accountId"] = accountId,
+            ["context"] = context
         });
     }
 

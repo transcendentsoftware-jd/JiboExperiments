@@ -621,16 +621,14 @@ public sealed partial class JiboInteractionService
         }
     }
 
-    private static GreetingPresenceProfile ResolveGreetingPresenceProfile(TurnContext turn)
+    private static GreetingPresenceProfile ResolveGreetingPresenceProfile(TurnContext turn, string? recognitionContext = null)
     {
-        if (!turn.Attributes.TryGetValue("context", out var contextValue) ||
-            contextValue is null ||
-            string.IsNullOrWhiteSpace(contextValue.ToString()))
-            return GreetingPresenceProfile.Empty;
+        var context = recognitionContext ?? ReadTenantAttribute(turn, "context");
+        if (string.IsNullOrWhiteSpace(context)) return GreetingPresenceProfile.Empty;
 
         try
         {
-            using var document = JsonDocument.Parse(contextValue.ToString()!);
+            using var document = JsonDocument.Parse(context);
             if (!document.RootElement.TryGetProperty("runtime", out var runtime) ||
                 runtime.ValueKind != JsonValueKind.Object)
                 return GreetingPresenceProfile.Empty;

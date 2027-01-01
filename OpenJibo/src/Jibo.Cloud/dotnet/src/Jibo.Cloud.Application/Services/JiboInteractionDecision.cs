@@ -8,4 +8,5 @@ public sealed record JiboInteractionDecision(
     IDictionary<string, object?>? ContextUpdates = null)
 {
     internal bool ReportSourceFailed { get; init; }
+    internal bool ReportRecognitionRequired { get; init; }
 }

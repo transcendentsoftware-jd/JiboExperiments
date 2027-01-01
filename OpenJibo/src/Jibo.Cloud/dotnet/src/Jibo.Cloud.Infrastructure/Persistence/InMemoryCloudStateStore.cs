@@ -1429,6 +1429,22 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
         return true;
     }
 
+    public DeviceRegistration? ResolveRegisteredDevice(string? observedDeviceId)
+    {
+        if (string.IsNullOrWhiteSpace(observedDeviceId)) return null;
+        lock (_syncRoot)
+        {
+            var observed = _devices.GetValueOrDefault(observedDeviceId.Trim());
+            var registered = observed is not null &&
+                             observed.HostMappings.TryGetValue("openjibo.boundRegisteredDeviceId", out var binding)
+                ? _devices.GetValueOrDefault(binding)
+                : observed;
+            return registered is { IsActive: true, IsHidden: false, ArchivedUtc: null }
+                ? CloneDeviceRegistration(registered)
+                : null;
+        }
+    }
+
     public IReadOnlyList<string> GetLinkedObservedDeviceIds(string registeredDeviceId)
     {
         lock (_syncRoot)
@@ -1849,7 +1865,7 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
         };
 
         // Prefer the robot's looper id as the stable member id (Pegasus personId).
-        if (index >= 0 &&
+        if (index >= 0 && !member.FaceEnrolled && !member.VoiceEnrolled &&
             !member.Id.Equals(personId, StringComparison.OrdinalIgnoreCase) &&
             !_loopMembers.Any(existingMember =>
                 existingMember.LoopId.Equals(loopId, StringComparison.OrdinalIgnoreCase) &&
@@ -2693,15 +2709,16 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
             .ToArray();
     }
 
-    public IReadOnlyList<CommuteProfileRecord> GetCommuteProfiles(string? loopId = null)
+    public IReadOnlyList<CommuteProfileRecord> GetCommuteProfiles(string? loopId = null, bool includeDisabled = false)
     {
         var resolvedLoopId = string.IsNullOrWhiteSpace(loopId) ? ResolveDefaultLoopId() : loopId.Trim();
-        return _commuteProfiles
-            .Where(commute => commute.IsEnabled)
-            .Where(commute => string.Equals(commute.LoopId, resolvedLoopId, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(static commute => commute.IsComplete)
-            .ThenByDescending(static commute => commute.Updated)
-            .ToArray();
+        lock (_syncRoot)
+            return _commuteProfiles
+                .Where(commute => includeDisabled || commute.IsEnabled)
+                .Where(commute => string.Equals(commute.LoopId, resolvedLoopId, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(static commute => commute.IsComplete)
+                .ThenByDescending(static commute => commute.Updated)
+                .ToArray();
     }
 
     public CommuteProfileRecord UpsertCommuteProfile(CommuteProfileRecord commuteProfile)
@@ -2734,13 +2751,22 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
             Updated = DateTimeOffset.UtcNow
         };
 
-        var existingIndex = _commuteProfiles.FindIndex(existing =>
-            string.Equals(existing.Id, normalizedId, StringComparison.OrdinalIgnoreCase));
-
-        if (existingIndex >= 0)
-            _commuteProfiles[existingIndex] = resolvedProfile;
-        else
-            _commuteProfiles.Add(resolvedProfile);
+        lock (_syncRoot)
+        {
+            var existingIndex = _commuteProfiles.FindIndex(existing =>
+                string.Equals(existing.Id, normalizedId, StringComparison.OrdinalIgnoreCase));
+            if (existingIndex >= 0)
+            {
+                var existing = _commuteProfiles[existingIndex];
+                if (!string.Equals(existing.LoopId, resolvedLoopId, StringComparison.OrdinalIgnoreCase) ||
+                    (!string.IsNullOrWhiteSpace(existing.MemberId) &&
+                     !string.Equals(existing.MemberId, resolvedProfile.MemberId, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("Commute profile scope changed.");
+                _commuteProfiles[existingIndex] = resolvedProfile;
+            }
+            else
+                _commuteProfiles.Add(resolvedProfile);
+        }
 
         TouchState();
         return resolvedProfile;

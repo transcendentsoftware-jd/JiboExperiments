@@ -1803,7 +1803,7 @@ public sealed partial class JiboInteractionService
             var clause = clauses[index];
             var intent = clause.Intent;
             if (intent is "calendar" or "robot_explains_appointment_report")
-                return FromDecision(await BuildCalendarReportDecisionAsync(turn, cancellationToken, standalone: true));
+                return FromDecision(await BuildCalendarReportDecisionAsync(turn, cancellationToken));
             if (intent is "commute" or "robot_explains_commute_report")
                 return FromDecision(await BuildCommuteReportDecisionAsync(turn, cancellationToken, standalone: true));
             if (clause.SpellingTarget is { } spelling)

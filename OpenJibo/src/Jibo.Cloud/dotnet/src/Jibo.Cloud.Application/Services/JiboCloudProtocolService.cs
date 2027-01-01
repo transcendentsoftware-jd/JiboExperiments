@@ -1779,11 +1779,12 @@ public sealed class JiboCloudProtocolService(
         if (string.IsNullOrWhiteSpace(loopIdForProfile))
             return ProtocolDispatchResult.Raw(400, """{"error":"commute requires a Loop"}""", "application/json");
 
-        var profiles = stateStore.GetCommuteProfiles(loopIdForProfile);
+        var profiles = stateStore.GetCommuteProfiles(loopIdForProfile, includeDisabled: true);
         var profileId = ReadString(body, "id")?.Trim();
         var existing = string.IsNullOrWhiteSpace(profileId) ? null : profiles.FirstOrDefault(profile =>
             profile.Id.Equals(profileId, StringComparison.OrdinalIgnoreCase));
-        var memberId = ReadString(body, "memberId")?.Trim() ?? existing?.MemberId;
+        var memberId = ReadString(body, "memberId")?.Trim();
+        if (string.IsNullOrWhiteSpace(memberId)) memberId = existing?.MemberId;
         var member = stateStore.GetLoopMembers(loopIdForProfile).FirstOrDefault(candidate =>
             JiboIdentityResolver.IsActiveHumanLoopMember(candidate) &&
             candidate.Id.Equals(memberId, StringComparison.OrdinalIgnoreCase));
@@ -1817,7 +1818,14 @@ public sealed class JiboCloudProtocolService(
                 ? (int)typicalDurationMinutes.Value
                 : 25
         };
-        return ProtocolDispatchResult.Ok(MapCommute(stateStore.UpsertCommuteProfile(commute)));
+        try
+        {
+            return ProtocolDispatchResult.Ok(MapCommute(stateStore.UpsertCommuteProfile(commute)));
+        }
+        catch (InvalidOperationException)
+        {
+            return ProtocolDispatchResult.Raw(409, """{"error":"commute profile scope changed"}""", "application/json");
+        }
     }
 
     private ProtocolDispatchResult HandleBackup(string operation, ProtocolEnvelope envelope)

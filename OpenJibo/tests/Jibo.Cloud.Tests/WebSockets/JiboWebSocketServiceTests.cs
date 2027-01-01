@@ -11648,20 +11648,27 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Theory]
-    [InlineData("unknown")]
-    [InlineData("known")]
-    [InlineData(null)]
-    public async Task StandaloneReportSocket_DoesNotReuseThePreviousTurnsRecognizedSpeaker(string? nextTransaction)
+    [InlineData("unknown", false)]
+    [InlineData("known", false)]
+    [InlineData(null, false)]
+    [InlineData("unknown", true)]
+    public async Task StandaloneReportSocket_DoesNotReuseThePreviousTurnsRecognizedSpeaker(
+        string? nextTransaction, bool useApprovedLink)
     {
         var robot = _store.GetOrCreateDevice("report-fixture-robot", "1.9.2", "1.0.21");
         var loop = _store.AddLoop("Report test", _store.GetAccount().AccountId, robot.RobotId, robot.RobotId);
         var member = _store.AddLoopMember(loop.LoopId, null, null, "Casey", null, null, null, false, "member");
+        _store.SetMemberEnrollment(loop.LoopId, member.Id, null, true);
         _store.UpsertCalendarEvent(new CalendarEventRecord
         {
             LoopId = loop.LoopId, MemberId = member.Id, Summary = "Private appointment",
             Date = DateOnly.FromDateTime(DateTime.UtcNow)
         });
-        var token = _store.IssueHubToken(robot.DeviceId);
+        var issuedRobot = useApprovedLink
+            ? _store.GetOrCreateDevice("observed-report-fixture-robot", "1.9.2", "1.0.21")
+            : robot;
+        if (useApprovedLink) Assert.True(_store.BindObservedIdentityToDevice(issuedRobot.DeviceId, robot.DeviceId));
+        var token = _store.IssueHubToken(issuedRobot.DeviceId);
         var service = CreateService(_store,
             calendarReportProvider: new Jibo.Cloud.Infrastructure.Calendar.CloudStateCalendarReportProvider(_store),
             useCloudStateForInteraction: true);
@@ -11692,6 +11699,15 @@ public sealed class JiboWebSocketServiceTests
         Assert.Contains("Private appointment", allowed.Text);
         Assert.Contains("recognize who", denied.Text);
         Assert.DoesNotContain("Private appointment", denied.Text);
+
+        await SendAsync("CONTEXT", "pending-recognition", new
+        {
+            runtime = new { perception = new { speaker = member.Id }, location = new { timeZone = "UTC" } }
+        });
+        var uncorrelated = await SendAsync("CLIENT_NLU", null, new { intent = "requestCalendar", text = "" });
+        var uncorrelatedReply = Assert.Single(uncorrelated, reply => ReadReplyType(reply) == "SKILL_ACTION");
+        Assert.Contains("recognize who", uncorrelatedReply.Text);
+        Assert.DoesNotContain("Private appointment", uncorrelatedReply.Text);
     }
 
     [Theory]
@@ -11708,6 +11724,7 @@ public sealed class JiboWebSocketServiceTests
         var otherRobot = _store.GetOrCreateDevice("report-binding-second", "1.9.2", "1.0.21");
         var loop = _store.AddLoop("Other report fixture", _store.GetAccount().AccountId, otherRobot.RobotId, otherRobot.RobotId);
         var member = _store.AddLoopMember(loop.LoopId, null, null, "Casey", null, null, null, false, "member");
+        _store.SetMemberEnrollment(loop.LoopId, member.Id, null, true);
         _store.UpsertCalendarEvent(new CalendarEventRecord
         {
             LoopId = loop.LoopId, MemberId = member.Id, Summary = "Other Loop private appointment",
@@ -11836,7 +11853,7 @@ public sealed class JiboWebSocketServiceTests
         Assert.NotNull(session);
         Assert.True(session.Metadata.TryGetValue(stateKey, out stateValue));
         Assert.Equal("idle", stateValue?.ToString());
-        Assert.Equal("all", session.Metadata[PersonalReportOrchestrator.LastServiceErrorMetadataKey]);
+        Assert.Equal("recognition", session.Metadata[PersonalReportOrchestrator.LastServiceErrorMetadataKey]);
     }
 
     [Fact]
@@ -11998,6 +12015,7 @@ public sealed class JiboWebSocketServiceTests
         var totalLength = 0;
         var sawNews = false;
         var sawCalendar = false;
+        var recognitionPrompts = 0;
         var sawOutro = false;
         for (var i = 0; i < children.GetArrayLength(); i += 1)
         {
@@ -12040,12 +12058,15 @@ public sealed class JiboWebSocketServiceTests
                  stripped.Contains("personal report", StringComparison.OrdinalIgnoreCase)))
                 sawOutro = true;
 
+            if (stripped.Contains("recognize who's speaking", StringComparison.OrdinalIgnoreCase))
+                recognitionPrompts++;
             Assert.DoesNotContain("And that's it.", stripped, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("what's new in the news", stripped, StringComparison.OrdinalIgnoreCase);
         }
 
         Assert.True(sawNews);
-        Assert.True(sawCalendar);
+        Assert.False(sawCalendar);
+        Assert.Equal(1, recognitionPrompts);
         Assert.True(sawOutro);
         Assert.True(totalLength < 1200, $"Personal report speech was still too long: {totalLength} chars.");
     }

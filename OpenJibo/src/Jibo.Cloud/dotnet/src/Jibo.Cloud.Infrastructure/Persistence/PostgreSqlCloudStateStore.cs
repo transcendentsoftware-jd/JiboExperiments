@@ -762,7 +762,7 @@ public sealed partial class PostgreSqlCloudStateStore : ICloudStateStore
                    StringComparison.Ordinal);
     }
 
-    private DeviceRegistration? ResolveRegisteredDevice(string? observedDeviceId)
+    public DeviceRegistration? ResolveRegisteredDevice(string? observedDeviceId)
     {
         if (string.IsNullOrWhiteSpace(observedDeviceId)) return null;
         var observed = observedDeviceId.Trim();
