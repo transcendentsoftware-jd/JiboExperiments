@@ -1,3 +1,4 @@
+using Jibo.Cloud.Tests.Fixtures;
 using Jibo.Cloud.Tests.Application;
 using System.Text;
 using System.Text.Json;
@@ -21074,9 +21075,15 @@ public sealed class JiboInteractionServiceTests
         const string deviceId = "registered-device";
         const string accountId = "report-owner";
         const string loopId = "unassigned-loop";
+        const string fixtureToken = "unassigned-loop-token";
+        var credential = new HubTokenCredentialBinding("0123456789abcdef", DateTimeOffset.UtcNow, true);
+        var registration = new DeviceRegistration { DeviceId = deviceId };
         var state = new Mock<ICloudStateStore>();
-        state.Setup(store => store.ResolveRegisteredDevice(deviceId))
-            .Returns(new DeviceRegistration { DeviceId = deviceId });
+        state.Setup(store => store.ResolveRegisteredDevice(deviceId)).Returns(registration);
+        state.Setup(store => store.FindDeviceByAwsCredentialFingerprint(credential.CredentialFingerprint))
+            .Returns(registration);
+        state.Setup(store => store.IsHubTokenCredentialBindingCurrentAsync(
+            fixtureToken, credential, It.IsAny<CancellationToken>())).ReturnsAsync(true);
         state.Setup(store => store.GetLoops()).Returns(new[]
         {
             new LoopRecord { LoopId = loopId, OwnerAccountId = accountId }
@@ -21095,6 +21102,7 @@ public sealed class JiboInteractionServiceTests
                 [JiboInteractionService.PrivateReportRecognitionKey] =
                     new JiboInteractionService.PrivateReportRecognition(deviceId, accountId,
                         """{"runtime":{"perception":{"speaker":"casey"}}}""")
+                    { Token = fixtureToken, Credential = credential }
             }
         });
 
@@ -21169,11 +21177,13 @@ public sealed class JiboInteractionServiceTests
         {
             runtime = new { perception = new { speaker = member.Id } }
         });
+        var (token, credential) = PrivateReportTokenFixture.Issue(store, robot.DeviceId);
         return (loop.LoopId, member.Id, new Dictionary<string, object?>
         {
             ["registeredRobotId"] = loop.RobotId,
             [JiboInteractionService.PrivateReportRecognitionKey] =
-                new JiboInteractionService.PrivateReportRecognition(robot.DeviceId, accountId, context),
+                new JiboInteractionService.PrivateReportRecognition(robot.DeviceId, accountId, context)
+                { Token = token, Credential = credential },
             ["robotId"] = loop.RobotId,
             ["accountId"] = accountId,
             ["context"] = context

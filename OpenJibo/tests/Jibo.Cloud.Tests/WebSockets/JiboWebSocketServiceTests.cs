@@ -11669,7 +11669,7 @@ public sealed class JiboWebSocketServiceTests
             ? _store.GetOrCreateDevice("observed-report-fixture-robot", "1.9.2", "1.0.21")
             : robot;
         if (useApprovedLink) Assert.True(_store.BindObservedIdentityToDevice(issuedRobot.DeviceId, robot.DeviceId));
-        var token = _store.IssueHubToken(issuedRobot.DeviceId);
+        var (token, _) = PrivateReportTokenFixture.Issue(_store, robot.DeviceId, issuedRobot.DeviceId);
         var service = CreateService(_store,
             calendarReportProvider: new Jibo.Cloud.Infrastructure.Calendar.CloudStateCalendarReportProvider(_store),
             useCloudStateForInteraction: true);
@@ -11712,16 +11712,29 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Theory]
-    [InlineData("What's on my calendar?", "Private appointment", true)]
-    [InlineData("How is my commute?", "37 minutes", false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "matched", false)]
+    [InlineData("How is my commute?", "37 minutes", false, "matched", false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "missing", false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "different", false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "matched", true)]
     public async Task StandaloneReportSocket_BufferedAudioRequiresCurrentRecognition(
-        string transcript, string expected, bool isCalendar)
+        string transcript, string expected, bool isCalendar, string credentialScope, bool replaceContext)
     {
         var robot = _store.GetOrCreateDevice("buffered-report-fixture", "1.9.2", "1.0.21");
         var loop = _store.AddLoop("Buffered report fixture", _store.GetAccount().AccountId, robot.RobotId, robot.RobotId);
         var member = _store.AddLoopMember(loop.LoopId, null, null, "Casey", null, null, null, false, "member");
         _store.SetMemberEnrollment(loop.LoopId, member.Id, null, true);
-        var token = _store.IssueHubToken(robot.DeviceId);
+        var token = credentialScope switch
+        {
+            "matched" => PrivateReportTokenFixture.Issue(_store, robot.DeviceId).Token,
+            "different" => PrivateReportTokenFixture.Issue(_store,
+                _store.GetOrCreateDevice("different-credential-fixture", "1.9.2", "1.0.21").DeviceId,
+                robot.DeviceId).Token,
+            _ => _store.IssueHubToken(robot.DeviceId)
+        };
+        var lateSpeaker = _store.AddLoopMember(loop.LoopId, null, null, "Jamie", null, null, null, false, "member");
+        _store.SetMemberEnrollment(loop.LoopId, lateSpeaker.Id, null, true);
+        var stt = replaceContext ? new BlockingBufferedAudioSttStrategy(transcript) : null;
         var calendar = new Mock<ICalendarReportProvider>(MockBehavior.Strict);
         var commute = new Mock<ICommuteReportProvider>(MockBehavior.Strict);
         calendar.Setup(provider => provider.GetReportAsync(
@@ -11733,7 +11746,8 @@ public sealed class JiboWebSocketServiceTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new CommuteReportSnapshot("work", "drive", 37));
         var service = CreateService(_store, calendarReportProvider: calendar.Object,
-            commuteReportProvider: commute.Object, useCloudStateForInteraction: true);
+            commuteReportProvider: commute.Object, sttStrategies: stt is null ? null : [stt],
+            useCloudStateForInteraction: true);
         const string connectionId = "buffered-report-test";
 
         Task<IReadOnlyList<WebSocketReply>> SendAsync(string? text = null, byte[]? bytes = null) =>
@@ -11763,19 +11777,37 @@ public sealed class JiboWebSocketServiceTests
             var session = Assert.IsType<CloudSession>(_store.FindActiveSessionByToken(token));
             session.TurnState.FirstAudioReceivedUtc = DateTimeOffset.UtcNow.AddSeconds(-2);
             session.TurnState.LastAudioReceivedUtc = DateTimeOffset.UtcNow.AddMilliseconds(-600);
-            var replies = await SendAsync(bytes: new byte[3000]);
+            var pending = SendAsync(bytes: new byte[3000]);
+            if (stt is not null && speaker == member.Id)
+            {
+                try
+                {
+                    await stt.Started.WaitAsync(TimeSpan.FromSeconds(5));
+                    Assert.Empty(await SendAsync(JsonSerializer.Serialize(new
+                    {
+                        type = "CONTEXT", transID = transaction,
+                        data = new { runtime = new { perception = new { speaker = lateSpeaker.Id } } }
+                    })));
+                }
+                finally
+                {
+                    stt.Release();
+                }
+            }
+            var replies = await pending;
             return Assert.Single(replies, reply => ReadReplyType(reply) == "SKILL_ACTION");
         }
 
         var recognized = await SpeakAsync("known-audio", member.Id);
-        Assert.Contains(expected, recognized.Text);
+        var allowed = credentialScope == "matched" && !replaceContext;
+        Assert.Contains(allowed ? expected : "recognize who", recognized.Text);
         var unrecognized = await SpeakAsync("unknown-audio", "NOT_TRAINED");
         Assert.Contains("recognize who", unrecognized.Text);
         Assert.DoesNotContain(expected, unrecognized.Text);
         calendar.Verify(provider => provider.GetReportAsync(It.IsAny<TurnContext>(), It.IsAny<CancellationToken>()),
-            isCalendar ? Times.Once() : Times.Never());
+            allowed && isCalendar ? Times.Once() : Times.Never());
         commute.Verify(provider => provider.GetReportAsync(It.IsAny<TurnContext>(), It.IsAny<CancellationToken>()),
-            isCalendar ? Times.Never() : Times.Once());
+            allowed && !isCalendar ? Times.Once() : Times.Never());
     }
 
     [Theory]
@@ -11798,7 +11830,9 @@ public sealed class JiboWebSocketServiceTests
             LoopId = loop.LoopId, MemberId = member.Id, Summary = "Other Loop private appointment",
             Date = DateOnly.FromDateTime(DateTime.UtcNow)
         });
-        var token = _store.IssueHubToken(issuedDeviceId);
+        var token = registered
+            ? PrivateReportTokenFixture.Issue(_store, issuedDeviceId).Token
+            : _store.IssueHubToken(issuedDeviceId);
         var service = CreateService(_store,
             calendarReportProvider: new Jibo.Cloud.Infrastructure.Calendar.CloudStateCalendarReportProvider(_store),
             useCloudStateForInteraction: true);

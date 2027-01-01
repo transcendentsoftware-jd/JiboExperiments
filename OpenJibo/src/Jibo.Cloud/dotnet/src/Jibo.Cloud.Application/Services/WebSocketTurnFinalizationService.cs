@@ -1959,10 +1959,19 @@ public sealed class WebSocketTurnFinalizationService(
             if (hasCorrelatedRequest && messageType != "TRIGGER" && reportTransaction is not null &&
                 string.Equals(reportTransaction, startingTransId, StringComparison.Ordinal) &&
                 turnState.ContextPayload is { } reportContext &&
+                turn.Attributes.TryGetValue("context", out var mappedContext) &&
+                string.Equals(mappedContext as string, reportContext, StringComparison.Ordinal) &&
                 session.IssuedTokenDeviceId is { Length: > 0 } deviceId &&
-                session.AccountId is { Length: > 0 } accountId)
+                session.AccountId is { Length: > 0 } accountId &&
+                session.Token is { Length: > 0 } token &&
+                HubTokenCredentialBinding.TryRead(session.Metadata, out var credential) &&
+                credential is { OperationAuthenticated: true })
                 finalizedTurn.Attributes[JiboInteractionService.PrivateReportRecognitionKey] =
-                    new JiboInteractionService.PrivateReportRecognition(deviceId, accountId, reportContext);
+                    new JiboInteractionService.PrivateReportRecognition(deviceId, accountId, reportContext)
+                    {
+                        Token = token,
+                        Credential = credential
+                    };
             AmbientTurnProgressPublisher.BindTurn(finalizedTurn, session);
             var plan = await MeasurePhaseAsync("plan", () =>
                 IntroductionsFollowUp.BuildPlan(finalizedTurn, NormalizeUsableTranscript) is { } localPlan

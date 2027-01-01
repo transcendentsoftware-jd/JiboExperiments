@@ -211,16 +211,24 @@ public sealed partial class JiboInteractionService
 
     internal const string PrivateReportRecognitionKey = "privateReportRecognition";
 
-    internal sealed record PrivateReportRecognition(string DeviceId, string AccountId, string Context);
+    internal sealed record PrivateReportRecognition(string DeviceId, string AccountId, string Context)
+    {
+        internal string? Token { get; init; }
+        internal HubTokenCredentialBinding? Credential { get; init; }
+    }
 
-    private TurnContext? ScopePrivateReportToSpeaker(TurnContext turn)
+    private async Task<TurnContext?> ScopePrivateReportToSpeakerAsync(
+        TurnContext turn, CancellationToken cancellationToken)
     {
         if (cloudStateStore is null ||
             !turn.Attributes.TryGetValue(PrivateReportRecognitionKey, out var value) ||
             value is not PrivateReportRecognition recognition ||
             ResolveGreetingPresenceProfile(turn, recognition.Context).SpeakerId is not { } speaker ||
             string.Equals(speaker, "NOT_TRAINED", StringComparison.OrdinalIgnoreCase) ||
-            ResolvePrivateReportLoop(recognition) is not { } loop)
+            recognition.Token is not { Length: > 0 } token ||
+            recognition.Credential is not { OperationAuthenticated: true } credential ||
+            ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint) is not { } loop ||
+            !await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellationToken))
             return null;
 
         // Roster discovery cannot enroll a member; only an explicitly enrolled identity
@@ -259,9 +267,11 @@ public sealed partial class JiboInteractionService
         };
     }
 
-    private LoopRecord? ResolvePrivateReportLoop(PrivateReportRecognition recognition)
+    private LoopRecord? ResolvePrivateReportLoop(PrivateReportRecognition recognition, string credentialFingerprint)
     {
-        if (cloudStateStore?.ResolveRegisteredDevice(recognition.DeviceId) is not { IsActive: true } robot)
+        if (cloudStateStore?.ResolveRegisteredDevice(recognition.DeviceId) is not { IsActive: true } robot ||
+            cloudStateStore.FindDeviceByAwsCredentialFingerprint(credentialFingerprint) is not { IsActive: true } boundRobot ||
+            !string.Equals(boundRobot.DeviceId, robot.DeviceId, StringComparison.OrdinalIgnoreCase))
             return null;
 
         var accountLoops = cloudStateStore.GetLoops().Where(loop => !loop.IsSuspended &&
@@ -343,7 +353,7 @@ public sealed partial class JiboInteractionService
         CancellationToken cancellationToken,
         bool standalone = false)
     {
-        if (ScopePrivateReportToSpeaker(turn) is not { } memberTurn)
+        if (await ScopePrivateReportToSpeakerAsync(turn, cancellationToken) is not { } memberTurn)
             return new JiboInteractionDecision("commute",
                 "I need to recognize who's speaking before I share commute information.") { ReportRecognitionRequired = true };
 
@@ -404,7 +414,7 @@ public sealed partial class JiboInteractionService
         bool standalone = false,
         bool todayOnly = false)
     {
-        if (ScopePrivateReportToSpeaker(turn) is not { } memberTurn)
+        if (await ScopePrivateReportToSpeakerAsync(turn, cancellationToken) is not { } memberTurn)
             return new JiboInteractionDecision("calendar",
                 "I need to recognize who's speaking before I share a calendar.") { ReportRecognitionRequired = true };
 
