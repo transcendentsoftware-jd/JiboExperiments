@@ -318,7 +318,10 @@ public sealed class WebSocketTurnFinalizationService(
         if (!TryReadTransId(text, out var nextTransId) || string.IsNullOrWhiteSpace(nextTransId)) return;
 
         if (!string.Equals(session.TurnState.TransId, nextTransId, StringComparison.Ordinal))
+        {
+            ResetBufferedAudio(session);
             ResetTurnState(session.TurnState, nextTransId);
+        }
 
         session.LastTransId = nextTransId;
     }
@@ -725,8 +728,8 @@ public sealed class WebSocketTurnFinalizationService(
 
         var replacing = !continuation && (state.IsFinalizing ||
             (newTransaction && transaction != state.TransId) || groceryFollowUp);
-        var preserveListenContext = clientRecognition && state.IsFinalizingBufferedListen &&
-            transaction is not null && transaction == state.TransId;
+        var preserveListenContext = clientRecognition && transaction is not null && transaction == state.TransId &&
+            (state.IsFinalizingBufferedListen || newTransaction);
         var send = AmbientTurnProgressPublisher.TryGetSendAsync();
         IDisposable? reservation = null;
         var acceptedGeneration = continuation ? state.BufferedRequestGeneration :
@@ -1333,6 +1336,7 @@ public sealed class WebSocketTurnFinalizationService(
                 if (!string.IsNullOrWhiteSpace(nextTransId) &&
                     !string.Equals(turnState.TransId, nextTransId, StringComparison.Ordinal))
                 {
+                    ResetBufferedAudio(session);
                     ResetTurnState(turnState, nextTransId);
                     session.LastTransId = nextTransId;
                 }
@@ -1423,12 +1427,15 @@ public sealed class WebSocketTurnFinalizationService(
 
     public static void ReleaseBufferedAudio(CloudSession session) => ResetBufferedAudio(session);
 
-    public static void RetireOwnedListen(CloudSession session) =>
+    public static void RetireOwnedListen(CloudSession session)
+    {
+        AudioBufferBudget.Release(session.SessionId);
         session.TurnState.TryRetireListen(() =>
         {
             ClearListenTracking(session.TurnState);
             ResetBufferedAudio(session);
         });
+    }
 
     private static void ResetHotphraseOnlyBufferedAudio(CloudSession session)
     {
@@ -1606,7 +1613,9 @@ public sealed class WebSocketTurnFinalizationService(
                 if (replacing)
                 {
                     ResetBufferedAudio(session);
-                    if (!preserveListenContext) ResetTurnState(turnState, turnState.TransId);
+                    var freshContext = TryReadTransId(envelope.Text, out var replacementTransaction) &&
+                        turnState.CurrentReportContext.IsPendingFor(replacementTransaction, generation);
+                    if (!preserveListenContext && !freshContext) ResetTurnState(turnState, turnState.TransId);
                 }
                 ObserveIncomingMessage(session, envelope.Text);
                 PersistTurnHints(session, envelope.Text);

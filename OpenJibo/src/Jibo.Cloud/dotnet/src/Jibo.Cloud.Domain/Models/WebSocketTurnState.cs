@@ -35,7 +35,7 @@ public sealed class WebSocketTurnState
     public void ReplaceReportContext(string? transactionId, string? payload)
     {
         lock (_replyOrder)
-            Volatile.Write(ref _reportContext, new ReportContext(transactionId, payload));
+            Volatile.Write(ref _reportContext, new ReportContext(transactionId, payload, _requestGeneration));
     }
 
     public void InvalidateReportRecognition(ReportContext observed)
@@ -68,7 +68,9 @@ public sealed class WebSocketTurnState
         lock (_replyOrder)
         {
             _ambiguousListenTransaction = transaction is not null && transaction == _transId &&
-                (SawListen || AwaitingTurnCompletion || _finalizingBufferedListen) ? transaction : null;
+                (SawListen || AwaitingTurnCompletion || _finalization is not null ||
+                 (_hasAcceptedRequest && _acceptedTransaction == transaction) ||
+                 (_replyReservationGeneration == _requestGeneration && _replyReservations > 0)) ? transaction : null;
             return AcceptReplyRequest(transaction, reserve, out reservation);
         }
     }
@@ -214,10 +216,15 @@ public sealed class WebSocketTurnState
         return true;
     }
 
-    public sealed class ReportContext(string? transactionId, string? payload)
+    public sealed class ReportContext(string? transactionId, string? payload, long generation = 0)
     {
         private string? _pendingTransactionId = transactionId;
         public string? Payload { get; } = payload;
+        public long Generation { get; } = generation;
+
+        public bool IsPendingFor(string? transaction, long requestGeneration) =>
+            transaction is not null && Generation == requestGeneration &&
+            string.Equals(transaction, Volatile.Read(ref _pendingTransactionId), StringComparison.Ordinal);
 
         public string? ConsumeTransactionId() => Interlocked.Exchange(ref _pendingTransactionId, null);
     }

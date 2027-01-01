@@ -138,12 +138,15 @@ public sealed class PortalStockReportConfirmationSource(
     internal bool HasCurrentOwnerConfirmation(string exactHubToken, string turnId)
     {
         var digest = TokenDigest(exactHubToken);
+        Challenge? challenge;
         lock (_sync)
-        {
-            var challenge = _challenges.Values.SingleOrDefault(item => item.TokenDigest == digest && item.TurnId == turnId);
-            return challenge?.AccountToken is { } accountToken && IsCurrentLocked(challenge) &&
-                   HasOwnerSession(accountToken, challenge.Enrollment.OwnerUserId);
-        }
+            challenge = _challenges.Values.SingleOrDefault(item => item.TokenDigest == digest && item.TurnId == turnId);
+        if (challenge?.AccountToken is not { } accountToken || !IsAccountCurrent(accountToken, challenge.Enrollment))
+            return false;
+
+        lock (_sync)
+            return _challenges.Values.Contains(challenge) &&
+                   IsCurrentLocked(challenge) && HasOwnerSession(accountToken, challenge.Enrollment.OwnerUserId);
     }
 
     private bool IsCurrentLocked(Challenge challenge) =>
