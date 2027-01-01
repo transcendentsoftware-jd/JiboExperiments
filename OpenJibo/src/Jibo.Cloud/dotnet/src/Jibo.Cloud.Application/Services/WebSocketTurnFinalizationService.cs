@@ -692,6 +692,8 @@ public sealed class WebSocketTurnFinalizationService(
         var transaction = TryReadTransId(envelope.Text, out var incoming) ? incoming : null;
         var (currentTransaction, superseded, previous) = state.ClassifyIncomingTransaction(transaction);
         var clientRecognition = messageType is "CLIENT_ASR" or "CLIENT_NLU";
+        if (clientRecognition && state.HasAmbiguousListenRecognition(transaction)) return [];
+
         // Stock grocery follow-up ASR may echo the immediately preceding transaction.
         // Process that transcript under the open item capture with fresh report recognition.
         var groceryFollowUp = superseded && previous && messageType == "CLIENT_ASR" &&
@@ -723,17 +725,21 @@ public sealed class WebSocketTurnFinalizationService(
 
         var replacing = !continuation && (state.IsFinalizing ||
             (newTransaction && transaction != state.TransId) || groceryFollowUp);
-        var acceptedGeneration = continuation ? state.BufferedRequestGeneration : state.AcceptRequest(transaction);
-        if ((privateReportSpeakerVerifier is not null || state.IsFinalizing) &&
-            AmbientTurnProgressPublisher.TryGetSendAsync() is { } send)
+        var preserveListenContext = clientRecognition && state.IsFinalizingBufferedListen &&
+            transaction is not null && transaction == state.TransId;
+        var send = AmbientTurnProgressPublisher.TryGetSendAsync();
+        IDisposable? reservation = null;
+        var acceptedGeneration = continuation ? state.BufferedRequestGeneration :
+            state.AcceptReplyRequest(transaction, send is not null, out reservation);
+        if (send is not null && (privateReportSpeakerVerifier is not null || state.IsFinalizing))
         {
-            _ = PublishDirectTurnAsync(session, envelope, messageType, acceptedGeneration, replacing, send,
-                cancellationToken);
+            _ = PublishDirectTurnAsync(session, envelope, messageType, acceptedGeneration, replacing, preserveListenContext,
+                reservation, send, cancellationToken);
             return [];
         }
 
         var replies = await FinalizeTurnAsync(session, envelope, messageType, false, cancellationToken,
-            acceptedGeneration, directRequest: true, replacing);
+            acceptedGeneration, directRequest: true, replacing, preserveListenContext, reservation);
         logger.LogDebug(
             "Turn direct message exit session={SessionId} messageType={MessageType} replyCount={ReplyCount}",
             session.SessionId,
@@ -743,14 +749,15 @@ public sealed class WebSocketTurnFinalizationService(
     }
 
     private async Task PublishDirectTurnAsync(CloudSession session, WebSocketMessageEnvelope envelope,
-        string messageType, long generation, bool replacing, Func<WebSocketReply, CancellationToken, Task> send,
-        CancellationToken cancellationToken)
+        string messageType, long generation, bool replacing, bool preserveListenContext, IDisposable? reservation,
+        Func<WebSocketReply, CancellationToken, Task> send, CancellationToken cancellationToken)
     {
         try
         {
             using var progress = AmbientTurnProgressPublisher.Begin(send);
             var replies = await FinalizeTurnAsync(session, envelope, messageType, false, cancellationToken,
-                generation, directRequest: true, replacing);
+                generation, directRequest: true, replacing, preserveListenContext, reservation);
+            using var replyBatch = replies as ReservedWebSocketReplies;
             foreach (var reply in replies)
                 await send(reply, cancellationToken);
         }
@@ -856,7 +863,7 @@ public sealed class WebSocketTurnFinalizationService(
     {
         var observed = state.CurrentReportContext;
         if (observed.Payload is { } previous && JiboInteractionService.ReadContextSpeaker(previous) is { } priorSpeaker &&
-            !string.Equals(priorSpeaker, JiboInteractionService.ReadContextSpeaker(contextPayload), StringComparison.OrdinalIgnoreCase))
+            !string.Equals(priorSpeaker, JiboInteractionService.ReadContextSpeaker(contextPayload), StringComparison.Ordinal))
             state.InvalidateReportRecognition(observed);
     }
 
@@ -901,31 +908,51 @@ public sealed class WebSocketTurnFinalizationService(
     {
         var turnState = session.TurnState;
         var transaction = TryReadTransId(envelope.Text, out var incoming) ? incoming : null;
-        var generation = turnState.AcceptRequest(transaction);
-        await turnState.CancelSupersededFinalizationAsync(generation);
-        while (!turnState.TryBeginFinalization(generation))
-        {
-            if (generation != turnState.CurrentRequestGeneration) return [];
-            await turnState.WaitForFinalizationAsync(cancellationToken);
-        }
-
+        var generation = turnState.AcceptListenRequest(transaction,
+            AmbientTurnProgressPublisher.TryGetSendAsync() is not null, out var reservation);
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (generation != turnState.CurrentRequestGeneration) return [];
-            var replacing = turnState.SawListen || turnState.BufferedAudioBytes > 0 || turnState.AwaitingTurnCompletion;
-            if (replacing)
+            await turnState.CancelSupersededFinalizationAsync(generation);
+            while (!turnState.TryBeginFinalization(generation))
             {
-                ResetBufferedAudio(session);
-                ResetTurnState(turnState, turnState.TransId);
+                if (generation != turnState.CurrentRequestGeneration) return [];
+                await turnState.WaitForFinalizationAsync(cancellationToken);
             }
-            ObserveIncomingMessage(session, envelope.Text);
-            turnState.BufferedRequestGeneration = generation;
-            return HandleListenSetup(session, envelope);
+
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (generation != turnState.CurrentRequestGeneration) return [];
+                var replacing = turnState.SawListen || turnState.BufferedAudioBytes > 0 || turnState.AwaitingTurnCompletion;
+                if (replacing)
+                {
+                    ResetBufferedAudio(session);
+                    ResetTurnState(turnState, turnState.TransId);
+                }
+                ObserveIncomingMessage(session, envelope.Text);
+                turnState.BufferedRequestGeneration = generation;
+                var replies = HandleListenSetup(session, envelope);
+                if (reservation is null || replies.Count == 0) return replies;
+
+                var replyTransaction = turnState.TransId;
+                var fenced = replies.Select(reply => new WebSocketReply
+                {
+                    Text = reply.Text,
+                    DelayMs = reply.DelayMs,
+                    SendIfCurrentAsync = start => turnState.SendCurrentReplyAsync(generation, replyTransaction, null, start)
+                }).ToArray();
+                var batch = new ReservedWebSocketReplies(fenced, reservation);
+                reservation = null;
+                return batch;
+            }
+            finally
+            {
+                turnState.EndFinalization();
+            }
         }
         finally
         {
-            turnState.EndFinalization();
+            reservation?.Dispose();
         }
     }
 
@@ -1049,6 +1076,7 @@ public sealed class WebSocketTurnFinalizationService(
                         allowFallbackOnMissingTranscript,
                         cancellationToken,
                         generation);
+                    using var replyBatch = replies as ReservedWebSocketReplies;
                     foreach (var reply in replies)
                     {
                         // Match WebSocketRequestCoordinator.SendRepliesAsync: Nimbus needs a beat
@@ -1395,6 +1423,13 @@ public sealed class WebSocketTurnFinalizationService(
 
     public static void ReleaseBufferedAudio(CloudSession session) => ResetBufferedAudio(session);
 
+    public static void RetireOwnedListen(CloudSession session) =>
+        session.TurnState.TryRetireListen(() =>
+        {
+            ClearListenTracking(session.TurnState);
+            ResetBufferedAudio(session);
+        });
+
     private static void ResetHotphraseOnlyBufferedAudio(CloudSession session)
     {
         var turnState = session.TurnState;
@@ -1479,7 +1514,8 @@ public sealed class WebSocketTurnFinalizationService(
     private async Task<IReadOnlyList<WebSocketReply>> FinalizeTurnAsync(
         CloudSession session, WebSocketMessageEnvelope envelope, string messageType,
         bool allowFallbackOnMissingTranscript, CancellationToken cancellationToken,
-        long? acceptedGeneration = null, bool directRequest = false, bool replacing = false)
+        long? acceptedGeneration = null, bool directRequest = false, bool replacing = false,
+        bool preserveListenContext = false, IDisposable? reservation = null)
     {
         var state = session.TurnState;
         var generation = acceptedGeneration ?? state.CurrentRequestGeneration;
@@ -1499,9 +1535,22 @@ public sealed class WebSocketTurnFinalizationService(
         var send = AmbientTurnProgressPublisher.TryGetSendAsync();
         using var progress = send is null ? null :
             AmbientTurnProgressPublisher.Begin((reply, cancellation) => send(FenceReply(reply), cancellation));
-        var replies = await FinalizeTurnCoreAsync(session, envelope, messageType, allowFallbackOnMissingTranscript,
-            cancellationToken, generation, directRequest, replacing);
-        return replies.Select(FenceReply).ToArray();
+        if (send is not null) reservation ??= state.ReserveReplies(generation);
+        try
+        {
+            var replies = await FinalizeTurnCoreAsync(session, envelope, messageType, allowFallbackOnMissingTranscript,
+                cancellationToken, generation, directRequest, replacing, preserveListenContext);
+            var fencedReplies = replies.Select(FenceReply).ToArray();
+            if (reservation is null || fencedReplies.Length == 0) return fencedReplies;
+
+            var batch = new ReservedWebSocketReplies(fencedReplies, reservation);
+            reservation = null;
+            return batch;
+        }
+        finally
+        {
+            reservation?.Dispose();
+        }
     }
 
     private async Task<IReadOnlyList<WebSocketReply>> FinalizeTurnCoreAsync(
@@ -1512,12 +1561,13 @@ public sealed class WebSocketTurnFinalizationService(
         CancellationToken cancellationToken,
         long? acceptedGeneration = null,
         bool directRequest = false,
-        bool replacing = false)
+        bool replacing = false,
+        bool preserveListenContext = false)
     {
         var turnState = session.TurnState;
         var generation = acceptedGeneration ?? turnState.CurrentRequestGeneration;
         using var finalizationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        while (!turnState.TryBeginFinalization(generation, finalizationCancellation))
+        while (!turnState.TryBeginFinalization(generation, finalizationCancellation, bufferedListen: !directRequest))
         {
             if (!directRequest || generation != turnState.CurrentRequestGeneration)
             {
@@ -1556,7 +1606,7 @@ public sealed class WebSocketTurnFinalizationService(
                 if (replacing)
                 {
                     ResetBufferedAudio(session);
-                    ResetTurnState(turnState, turnState.TransId);
+                    if (!preserveListenContext) ResetTurnState(turnState, turnState.TransId);
                 }
                 ObserveIncomingMessage(session, envelope.Text);
                 PersistTurnHints(session, envelope.Text);

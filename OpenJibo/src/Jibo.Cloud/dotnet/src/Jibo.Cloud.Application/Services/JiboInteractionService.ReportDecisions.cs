@@ -271,6 +271,8 @@ public sealed partial class JiboInteractionService
                 speaker, turn.TurnId, cancellation), canonicalMemberId, StringComparison.OrdinalIgnoreCase) &&
             ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint)?.LoopId == loop.LoopId &&
             FindEligibleMembers(canonicalMemberId) is [var current] && current == canonicalMemberId &&
+            (privateReportSpeakerVerifier is not StockPrivateReportSpeakerVerifier stockVerifier ||
+             stockVerifier.HasCurrentOwnerApproval(token, turn.TurnId)) &&
             recognition.IsCurrent?.Invoke() != false;
 
         try

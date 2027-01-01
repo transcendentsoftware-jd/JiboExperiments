@@ -27,3 +27,9 @@ public sealed class WebSocketReply
         return true;
     }
 }
+/// <summary>Keeps the turn reserved until the transport sends or discards the full batch.</summary>
+public sealed class ReservedWebSocketReplies(WebSocketReply[] replies, IDisposable reservation)
+    : System.Collections.ObjectModel.ReadOnlyCollection<WebSocketReply>(replies), IDisposable
+{
+    public void Dispose() => reservation.Dispose();
+}

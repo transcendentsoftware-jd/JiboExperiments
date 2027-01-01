@@ -369,6 +369,7 @@ internal sealed class WebSocketRequestCoordinator(
 
         async Task SendBatchAsync(IReadOnlyList<WebSocketReply> replies, CancellationToken cancellation)
         {
+            using var replyBatch = replies as ReservedWebSocketReplies;
             if (replies.Count == 0) return;
 
             await sendGate.WaitAsync(cancellation);
@@ -595,7 +596,9 @@ internal sealed class WebSocketRequestCoordinator(
                         // teardown must not release listen audio. CloseSession only removes
                         // this process's active registry entry; it does not revoke durable
                         // tokens or mutate the lease rows owned by another replica.
-                        if (channelLease is null || kind == "neo-hub-listen")
+                        if (channelLease is not null && kind == "neo-hub-listen")
+                            WebSocketTurnFinalizationService.RetireOwnedListen(session);
+                        else if (channelLease is null)
                             WebSocketTurnFinalizationService.ReleaseBufferedAudio(session);
                         session.Metadata.Remove(ownershipKey);
                         if (channelLease is null)

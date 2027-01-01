@@ -29,6 +29,10 @@ public sealed class StockPrivateReportSpeakerVerifier(
 {
     public bool AcceptsCredentialOnly => true;
 
+    internal bool HasCurrentOwnerApproval(string hubToken, string turnId) =>
+        confirmations is not PortalStockReportConfirmationSource portal ||
+        portal.HasCurrentOwnerConfirmation(hubToken, turnId);
+
     internal async Task RequestConfirmationAsync(string hubToken, string deviceId, string loopId, string speaker,
         string turnId, Func<bool> isTurnCurrent, CancellationToken cancellationToken)
     {

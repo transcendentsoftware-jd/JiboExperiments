@@ -12001,6 +12001,24 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Fact]
+    public void PendingListenReplyKeepsItsGenerationUntilDeliveryOrAbandonment()
+    {
+        var state = new WebSocketTurnState { TransId = "listen" };
+        var generation = state.AcceptReplyRequest("listen", true, out var reservation);
+        Assert.True(state.TryBeginFinalization(generation));
+        Assert.False(state.TryAcceptProactiveRequest(generation, "proactive", out _, out _));
+        Assert.True(state.TryRetireListen());
+        Assert.NotEqual(generation, state.CurrentRequestGeneration);
+        reservation!.Dispose();
+        state.EndFinalization();
+
+        var current = state.CurrentRequestGeneration;
+        Assert.True(state.TryBeginFinalization(current));
+        Assert.True(state.TryAcceptProactiveRequest(current, "proactive", out _, out _));
+        state.EndFinalization();
+    }
+
+    [Fact]
     public void QueuedAudioCannotStartUnderAReplacementListenWithTheSameId()
     {
         var state = new WebSocketTurnState { TransId = "reused" };
@@ -12096,6 +12114,8 @@ public sealed class JiboWebSocketServiceTests
         Assert.Empty(session.TurnState.BufferedAudioFrames);
         Assert.Null(session.TurnState.AudioTranscriptHint);
         Assert.Null(session.TurnState.ContextPayload);
+        Assert.Empty(await SendAsync("""{"type":"CLIENT_ASR","transID":"same","data":{"text":"What is on my calendar?"}}"""));
+        Assert.True(session.TurnState.AwaitingTurnCompletion);
         calendar.VerifyNoOtherCalls();
     }
 

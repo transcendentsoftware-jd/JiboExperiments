@@ -7,6 +7,10 @@ public sealed class WebSocketTurnState
     private long _requestGeneration;
     private string? _acceptedTransaction;
     private bool _hasAcceptedRequest;
+    private string? _ambiguousListenTransaction;
+    private long _replyReservationGeneration;
+    private int _replyReservations;
+    private bool _finalizingBufferedListen;
     private readonly LinkedList<string> _supersededTransactions = new();
     private CancellationTokenSource? _finalizationCancellation;
     private long _finalizingGeneration;
@@ -59,11 +63,88 @@ public sealed class WebSocketTurnState
         lock (_replyOrder) return RecordAcceptedRequest(transaction);
     }
 
+    public long AcceptListenRequest(string? transaction, bool reserve, out IDisposable? reservation)
+    {
+        lock (_replyOrder)
+        {
+            _ambiguousListenTransaction = transaction is not null && transaction == _transId &&
+                (SawListen || AwaitingTurnCompletion || _finalizingBufferedListen) ? transaction : null;
+            return AcceptReplyRequest(transaction, reserve, out reservation);
+        }
+    }
+
+    public bool HasAmbiguousListenRecognition(string? transaction)
+    {
+        lock (_replyOrder)
+            return _ambiguousListenTransaction is not null && (transaction is null || transaction == _ambiguousListenTransaction);
+    }
+
+    public bool IsFinalizingBufferedListen
+    {
+        get { lock (_replyOrder) return _finalizingBufferedListen; }
+    }
+
+    public long AcceptReplyRequest(string? transaction, bool reserve, out IDisposable? reservation)
+    {
+        lock (_replyOrder)
+        {
+            var generation = RecordAcceptedRequest(transaction);
+            reservation = reserve ? ReserveReplies(generation) : null;
+            return generation;
+        }
+    }
+
+    public IDisposable? ReserveReplies(long generation)
+    {
+        lock (_replyOrder)
+        {
+            if (generation != _requestGeneration) return null;
+            if (_replyReservationGeneration != generation)
+            {
+                _replyReservationGeneration = generation;
+                _replyReservations = 0;
+            }
+            _replyReservations++;
+            return new ReplyReservation(this, generation);
+        }
+    }
+
+    private void ReleaseReplies(long generation)
+    {
+        lock (_replyOrder)
+            if (_replyReservationGeneration == generation) _replyReservations--;
+    }
+
+    private sealed class ReplyReservation(WebSocketTurnState state, long generation) : IDisposable
+    {
+        private int _released;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0) state.ReleaseReplies(generation);
+        }
+    }
+
+    public bool TryRetireListen(Action? clearCapture = null)
+    {
+        lock (_replyOrder)
+        {
+            if (!AwaitingTurnCompletion && !SawListen && BufferedAudioBytes == 0 &&
+                (_replyReservations == 0 || _replyReservationGeneration != _requestGeneration)) return false;
+            AwaitingTurnCompletion = false;
+            _ambiguousListenTransaction = null;
+            Volatile.Write(ref _reportContext, new ReportContext(null, null));
+            RecordAcceptedRequest(null);
+            clearCapture?.Invoke();
+            return true;
+        }
+    }
+
     private long RecordAcceptedRequest(string? transaction)
     {
         var previous = _hasAcceptedRequest ? _acceptedTransaction : _transId;
         _hasAcceptedRequest = true;
         _acceptedTransaction = transaction;
+        if (_ambiguousListenTransaction != transaction) _ambiguousListenTransaction = null;
         if (transaction is not null) _supersededTransactions.Remove(transaction);
         if (previous is not null && previous != transaction)
         {
@@ -90,7 +171,8 @@ public sealed class WebSocketTurnState
             generation = _requestGeneration;
             replyTransaction = _transId;
             if (_finalization is null || _finalizingGeneration != expectedGeneration ||
-                _requestGeneration != expectedGeneration) return false;
+                _requestGeneration != expectedGeneration ||
+                (_replyReservationGeneration == expectedGeneration && _replyReservations > 0)) return false;
             generation = RecordAcceptedRequest(transaction);
             _finalizingGeneration = generation;
             _transId = replyTransaction = transaction ?? _transId;
@@ -181,7 +263,7 @@ public sealed class WebSocketTurnState
     }
 
     public bool TryBeginFinalization(long? expectedGeneration = null,
-        CancellationTokenSource? cancellation = null)
+        CancellationTokenSource? cancellation = null, bool bufferedListen = false)
     {
         lock (_replyOrder)
         {
@@ -190,6 +272,7 @@ public sealed class WebSocketTurnState
             _finalization = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _finalizationCancellation = cancellation;
             _finalizingGeneration = _requestGeneration;
+            _finalizingBufferedListen = bufferedListen;
             return true;
         }
     }
@@ -209,6 +292,7 @@ public sealed class WebSocketTurnState
             _finalization?.SetResult();
             _finalization = null;
             _finalizationCancellation = null;
+            _finalizingBufferedListen = false;
             _finalizationCancellationCompletion = null;
             return cancellationCompletion;
         }
