@@ -3,10 +3,6 @@ namespace Jibo.Cloud.Domain.Models;
 public sealed class WebSocketTurnState
 {
     private int _finalizationInProgress;
-    private long _requestGeneration;
-    public long RequestGeneration => Volatile.Read(ref _requestGeneration);
-
-    public void AdvanceRequestGeneration() => Interlocked.Increment(ref _requestGeneration);
     private ReportContext _reportContext = new(null, null);
 
     public static readonly TimeSpan DefaultLateAudioIgnoreWindow = TimeSpan.FromSeconds(2);

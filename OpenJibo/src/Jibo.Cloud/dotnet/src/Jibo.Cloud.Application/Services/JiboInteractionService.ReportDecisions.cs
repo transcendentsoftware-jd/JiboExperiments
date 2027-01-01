@@ -231,8 +231,16 @@ public sealed partial class JiboInteractionService
             !await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellationToken))
             return null;
 
-        var memberId = await privateReportSpeakerVerifier.ResolveMemberAsync(
-            token, recognition.DeviceId, loop.LoopId, speaker, turn.RequestId ?? turn.TurnId, cancellationToken);
+        string? memberId;
+        try
+        {
+            memberId = await privateReportSpeakerVerifier.ResolveMemberAsync(
+                token, recognition.DeviceId, loop.LoopId, speaker, turn.TurnId, cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
         if (string.IsNullOrWhiteSpace(memberId)) return null;
 
         // Roster discovery cannot enroll a member. Require an active, enrolled member
