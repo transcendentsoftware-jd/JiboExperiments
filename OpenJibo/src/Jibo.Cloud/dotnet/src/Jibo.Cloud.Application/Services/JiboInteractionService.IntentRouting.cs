@@ -1787,6 +1787,8 @@ public sealed partial class JiboInteractionService
                 "where am i",
                 "where are we",
                 "where are you",
+                "what city are we in",
+                "what town are we in",
                 "what is our current location",
                 "what is the current location",
                 "what's the current location",

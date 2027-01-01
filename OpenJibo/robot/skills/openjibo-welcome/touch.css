@@ -1,0 +1,185 @@
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #e8eee4;
+  color: #173d35;
+  font: 24px/1.2 sans-serif;
+}
+#welcome {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 12px 3%;
+}
+#welcome img {
+  display: block;
+  width: 50%;
+  max-width: 580px;
+  max-height: 94vh;
+  height: auto;
+  object-fit: contain;
+  margin-right: 3%;
+}
+h1, h2 { margin: 0; font-family: Georgia, serif; line-height: 1.02; }
+h1 { font-size: 64px; }
+.wifi-heading h1, h2 { font-size: 40px; }
+p { margin: 6px 0 10px; }
+#wifi { padding: 8px 2%; max-width: 1150px; margin: auto; }
+#status { margin: 4px 0; min-height: 1.2em; }
+.preview-instructions { margin: 3px 0; font-size: 18px; }
+label, .field-label { display: block; margin: 4px 0; font-weight: bold; }
+input, button {
+  font: inherit;
+  min-height: 56px;
+  border: 2px solid #54736a;
+  border-radius: 9px;
+}
+input {
+  width: 100%;
+  padding: 5px 10px;
+  background: white;
+  color: #173d35;
+}
+button {
+  padding: 5px 12px;
+  background: #173d35;
+  color: white;
+  font-weight: bold;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:focus, input:focus { outline: 3px solid #256755; outline-offset: 1px; }
+button:disabled { opacity: .5; cursor: default; }
+#open-wifi { min-height: 118px; min-width: 256px; padding: 14px 24px; font-size: 36px; }
+.wifi-heading, .qr-row, .password-row, .key-row, .actions { display: flex; }
+.wifi-heading { align-items: center; justify-content: space-between; }
+#open-qr { flex: 0 0 auto; margin-left: 8px; }
+.qr-row { margin: 4px 0; }
+.qr-row input, .password-row input { flex: 1 1 auto; min-width: 0; }
+.qr-row button, .password-row button { flex: 0 0 auto; margin-left: 6px; }
+.password-row button { min-width: 96px; }
+.network-field { position: relative; }
+#network {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 64px;
+  background: white;
+  color: #173d35;
+  font-size: 30px;
+  font-weight: normal;
+  text-align: left;
+}
+#network-value, #network-options button { overflow-wrap: break-word; word-wrap: break-word; }
+#network-value { min-width: 0; }
+.network-chevron {
+  flex: 0 0 auto;
+  width: 0;
+  height: 0;
+  margin: 0 4px 0 12px;
+  border: 9px solid transparent;
+  border-top-color: #173d35;
+  transform: translateY(5px);
+}
+#network-options {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  left: 0;
+  right: 0;
+  max-height: 240px;
+  max-height: 34vh;
+  overflow-y: auto;
+  background: white;
+  border: 2px solid #54736a;
+  border-radius: 9px;
+}
+#network-options::-webkit-scrollbar { width: 24px; background: #e8eee4; }
+#network-options::-webkit-scrollbar-thumb { background: #54736a; border: 3px solid #e8eee4; border-radius: 9px; }
+#network-options button {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  border: 0;
+  border-bottom: 1px solid #b6c7bd;
+  border-radius: 0;
+  background: white;
+  color: #173d35;
+  font-size: 30px;
+  font-weight: normal;
+  text-align: left;
+  touch-action: pan-y;
+}
+#network-options button:focus { outline-offset: -3px; }
+#network-options button[aria-pressed="true"] { background: #d7e7de; font-weight: bold; }
+.actions { margin: 5px -3px 2px; flex-wrap: wrap; }
+.actions button { flex: 1 1 auto; margin: 0 3px 3px; }
+#keyboard { margin-top: 4px; }
+#wifi[data-keyboard-open="false"] #keyboard { display: none; }
+.key-row { margin: 0 -2px 3px; }
+.key-row button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 62px;
+  background: white;
+  color: #173d35;
+  margin: 0 2px;
+  padding: 2px;
+}
+.key-row button[aria-pressed="true"] { background: #bedac9; border-color: #256755; }
+.key-controls button { background: #d7e7de; }
+.key-controls .keyboard-done { color: white; background: #173d35; }
+
+@media (max-width: 700px), (max-height: 590px) {
+  body { font-size: 19px; }
+  #welcome { padding: 6px 2%; }
+  h1 { font-size: 44px; }
+  .wifi-heading h1, h2 { font-size: 27px; }
+  #open-wifi { min-height: 96px; min-width: 0; width: 100%; padding: 9px 12px; font-size: 28px; }
+  #network, #network-options button { font-size: 24px; }
+  .password-row button { min-width: 78px; }
+  .key-row button { min-height: 52px; }
+}
+
+@media (max-width: 500px) {
+  h1 { font-size: 36px; }
+  #welcome img { width: 49%; margin-right: 2%; }
+  .key-row button { margin: 0 1px; }
+  .key-row { margin-left: -1px; margin-right: -1px; }
+}
+
+@media (max-height: 590px) {
+  #wifi #keyboard { display: none; }
+  #wifi[data-keyboard-open="true"] #keyboard:not([hidden]) { display: block; }
+  #wifi[data-keyboard-open="true"] .wifi-heading h1,
+  #wifi[data-keyboard-open="true"] .wifi-heading h2,
+  #wifi[data-keyboard-open="true"] #status,
+  #wifi[data-keyboard-open="true"] .preview-instructions,
+  #wifi[data-keyboard-open="true"] .network-field,
+  #wifi[data-keyboard-open="true"] .password-label,
+  #wifi[data-keyboard-open="true"] .actions { display: none; }
+  #wifi[data-keyboard-open="true"] #open-qr { margin: 0 0 3px; }
+  .key-controls button { font-size: 16px; }
+}
+
+@media (max-height: 350px) {
+  #wifi { padding: 2px 2%; }
+  input, button { min-height: 48px; }
+  #keyboard { margin-top: 2px; }
+  .key-row { margin-bottom: 1px; }
+  .key-row button { min-height: 48px; }
+}
+
+@media (max-height: 350px) and (min-width: 550px) {
+  #wifi[data-keyboard-open="true"] { position: relative; }
+  #wifi[data-keyboard-open="true"] .qr-row {
+    position: absolute;
+    top: 2px;
+    right: 2%;
+    width: 65%;
+    margin: 0;
+  }
+}

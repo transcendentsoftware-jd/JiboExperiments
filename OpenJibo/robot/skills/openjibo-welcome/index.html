@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; img-src 'self' file:; style-src 'self' file:; connect-src ws://127.0.0.1:*; form-action 'none'">
+  <title>Welcome to Open Jibo</title>
+  <link rel="stylesheet" href="touch.css">
+</head>
+<body>
+  <main>
+    <section id="welcome">
+      <img src="openjibo-hero.png" width="460" height="460" alt="Illustration of Jibo">
+      <div>
+        <h1>Welcome to Open Jibo</h1>
+        <p id="welcome-status" role="status">Setup is pending.</p>
+        <button id="open-wifi" type="button">Set up Wi-Fi</button>
+      </div>
+    </section>
+    <section id="wifi" hidden>
+      <div class="wifi-heading">
+        <h2 id="wifi-title">Connect to Wi-Fi</h2>
+        <button id="open-qr" type="button" aria-controls="qr-fields" aria-expanded="false">Import Wi-Fi QR</button>
+      </div>
+      <div id="qr-fields" class="qr-row" hidden>
+        <input id="qr" type="password" aria-label="Decoded Wi-Fi QR contents" placeholder="Enter or paste decoded Wi-Fi QR text" autocomplete="off" spellcheck="false" maxlength="512">
+        <button id="import" type="button">Use QR details</button>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+      <form id="join" autocomplete="off">
+        <div class="network-field">
+          <span id="network-label" class="field-label">Network</span>
+          <button id="network" type="button" aria-controls="network-options" aria-expanded="false" aria-labelledby="network-label network-value">
+            <span id="network-value">Choose a network</span><span class="network-chevron" aria-hidden="true"></span>
+          </button>
+          <div id="network-options" role="group" aria-labelledby="network-label" hidden></div>
+        </div>
+        <label class="password-label" for="passphrase">Wi-Fi passphrase</label>
+        <div class="password-row">
+          <input type="password" id="passphrase" maxlength="64" autocomplete="off" spellcheck="false">
+          <button id="show-password" type="button" aria-label="Show passphrase" aria-pressed="false">Show</button>
+        </div>
+        <div class="actions">
+          <button type="button" id="connect">Connect</button>
+          <button type="button" id="scan">Scan again</button>
+          <button type="button" id="cancel" disabled>Cancel</button>
+        </div>
+        <div id="keyboard" aria-label="Touch keyboard"></div>
+      </form>
+      <div class="actions" id="setup-next" hidden>
+        <button type="button" id="check-handoff">Check Wi-Fi for enrollment</button>
+        <button type="button" id="remove-connection">Remove trial profile</button>
+      </div>
+    </section>
+  </main>
+  <script src="startup.js"></script>
+  <script src="wifi-setup.js"></script>
+  <script src="wifi-form.js"></script>
+  <script src="wifi-welcome.js"></script>
+</body>
+</html>

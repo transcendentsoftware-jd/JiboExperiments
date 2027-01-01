@@ -23934,23 +23934,6 @@ public sealed class JiboInteractionServiceTests
         }
     }
 
-    [Fact]
-    public async Task BuildDecisionAsync_PegasusSayWhat_UsesStructuredPhrase()
-    {
-        var decision = await CreateService().BuildDecisionAsync(new TurnContext
-        {
-            Attributes = new Dictionary<string, object?>
-            {
-                ["clientIntent"] = "partialRecognition",
-                ["clientEntities"] = new Dictionary<string, string> { ["RecognizedPhrase"] = "SayWhat" }
-            }
-        });
-
-        Assert.Equal("robot_partial_say_what", decision.IntentName);
-        Assert.Equal("PR_SayWhat", decision.SkillPayload?["mim_id"]);
-        Assert.Contains("I'm embarrassed to admit I don't remember", decision.ReplyText);
-    }
-
     [Theory]
     [InlineData("Say what?")]
     [InlineData("What was that?")]
@@ -23986,6 +23969,38 @@ public sealed class JiboInteractionServiceTests
         });
 
         Assert.Equal(intent, decision.IntentName);
+    }
+
+    [Fact]
+    public async Task BuildDecisionAsync_PegasusSayWhat_UsesStructuredPhrase()
+    {
+        var decision = await CreateService().BuildDecisionAsync(new TurnContext
+        {
+            Attributes = new Dictionary<string, object?>
+            {
+                ["clientIntent"] = "partialRecognition",
+                ["clientEntities"] = new Dictionary<string, string> { ["RecognizedPhrase"] = "SayWhat" }
+            }
+        });
+
+        Assert.Equal("robot_partial_say_what", decision.IntentName);
+        Assert.Equal("PR_SayWhat", decision.SkillPayload?["mim_id"]);
+        Assert.Contains("I'm embarrassed to admit I don't remember", decision.ReplyText);
+    }
+
+    [Fact]
+    public async Task BuildDecisionAsync_WordOfDayOfferPrompt_SayWhatOpensTutorial()
+    {
+        var decision = await CreateService().BuildDecisionAsync(new TurnContext
+        {
+            RawTranscript = "Say what?",
+            Attributes = new Dictionary<string, object?>
+            {
+                ["listenRules"] = new[] { "word-of-the-day/surprise", "globals/global_commands_launch" }
+            }
+        });
+
+        Assert.Equal("word_of_the_day_offer_tutorial", decision.IntentName);
     }
 
     [Fact]

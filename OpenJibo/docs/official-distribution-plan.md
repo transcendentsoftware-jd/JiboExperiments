@@ -127,6 +127,16 @@ Publish only CPU architectures exercised by CI and a supported-host test. Local
 speech/model variants must be explicit; do not promise ARM64 or every model
 because the source can theoretically compile there.
 
+Ubuntu ARM64 source qualification is recorded for `619ccdcbe33c728ec22f14178edeff4c0dd22b0e`.
+The [native starter rehearsal](https://github.com/transcendentsoftware-jd/JiboExperiments/actions/runs/46857104407)
+passed first start, repeat start, and separate-volume restore with both database
+ledgers intact. The [portable audio rehearsal](https://github.com/transcendentsoftware-jd/JiboExperiments/actions/runs/46857100811)
+passed three recorded test turns at the same source revision. These results cover
+hosted Ubuntu 24.04 ARM64 source builds. For a downloadable ARM64 preview, run
+both ARM64 rehearsals and runtime CI on the exact publication revision, then
+independently verify the resulting registry digest and starter archive. Keep
+physical Raspberry Pi and macOS host acceptance separate.
+
 A starter bundle contains versioned Compose/configuration templates, image
 locks, platform and runtime compatibility metadata, migration requirements,
 health/smoke checks and upgrade/recovery instructions. It contains no passwords,

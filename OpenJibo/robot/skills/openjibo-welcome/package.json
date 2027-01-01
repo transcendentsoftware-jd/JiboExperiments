@@ -1,0 +1,10 @@
+{
+  "name": "openjibo-welcome",
+  "version": "0.2.9",
+  "description": "Local Open Jibo setup welcome",
+  "license": "MIT",
+  "main": "startup.js",
+  "jibo": {
+    "main": "index.html"
+  }
+}

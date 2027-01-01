@@ -172,6 +172,19 @@ To rehearse from those retained files, use a new installation destination and
 pass the files to the same preparer with `--bundle` and `--attestation` in place of
 `--download-with-gh`.
 
+When stopping a rehearsal, name the services explicitly so Compose stops
+services started from a profile. Use the original installation directory,
+project, and both Compose files:
+
+```powershell
+Set-Location C:\Jibo\transfer-preview
+docker compose --env-file .env -p openjibo-transfer-preview -f docker-compose.yml -f preview-launch.compose.yaml stop --timeout 45 api migrate postgres
+docker ps --filter label=com.docker.compose.project=openjibo-transfer-preview
+```
+
+Expect no running containers for that project. The environment and volumes
+remain available for restart or recovery.
+
 ## Recorded Windows acceptance
 
 The exact portable image and signed ZIP passed 38 parent checks on Windows with

@@ -56,4 +56,3 @@ test('patches only a single known prompt-mapping step', () => {
     assert.throws(() => readout.patchBundle(source + source), /unsupported/);
     assert.throws(() => readout.patchBundle(patched), /unsupported/);
 });
-
