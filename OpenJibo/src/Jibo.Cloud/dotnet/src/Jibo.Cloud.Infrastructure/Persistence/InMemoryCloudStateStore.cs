@@ -12,6 +12,8 @@ namespace Jibo.Cloud.Infrastructure.Persistence;
 
 public sealed class InMemoryCloudStateStore : ICloudStateStore
 {
+    public bool SupportsLocalReportCommitChecks => true;
+
     private readonly TrustedProtocolCredentialRegistry? _trustedCredentials;
     private const string CurrentSchemaVersion = "1";
     private const int IdentityGraphSnapshotVersion = 1;

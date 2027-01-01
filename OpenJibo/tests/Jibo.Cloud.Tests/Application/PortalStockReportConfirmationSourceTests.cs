@@ -134,9 +134,11 @@ public sealed class PortalStockReportConfirmationSourceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task StockReportUsesPortalApprovalAndChecksItAgainAtSend(bool revokeBeforeSend)
+    [InlineData("none", true)]
+    [InlineData("logout", false)]
+    [InlineData("transfer-during-transport", false)]
+    [InlineData("unenroll-during-transport", false)]
+    public async Task StockReportUsesPortalApprovalAndChecksItAgainAtSend(string revocation, bool expectedSend)
     {
         using var fixture = new Fixture();
         var issued = Assert.IsType<CloudSession>(fixture.Store.FindIssuedToken(fixture.HubToken));
@@ -180,15 +182,24 @@ public sealed class PortalStockReportConfirmationSourceTests
             """);
         var report = Assert.Single(replies, reply => reply.Text?.Contains("fixture-only appointment") == true);
         Assert.NotNull(report.RevalidateBeforeSendAsync);
-        if (revokeBeforeSend) fixture.Portal.RevokeSession(fixture.OwnerToken);
+        if (revocation == "logout") fixture.Portal.RevokeSession(fixture.OwnerToken);
+
+        Task FinalTransportCheck(CancellationToken _)
+        {
+            if (revocation == "transfer-during-transport")
+                fixture.Store.LinkUserToDevice(fixture.Other.Id, fixture.Identity.DeviceId, "fixture owner transfer");
+            if (revocation == "unenroll-during-transport")
+                fixture.Store.SetMemberEnrollment(fixture.Loop.LoopId, fixture.Member.Id, false, false);
+            return Task.CompletedTask;
+        }
 
         var sent = false;
-        Assert.Equal(!revokeBeforeSend, await report.SendAsync(() =>
+        Assert.Equal(expectedSend, await report.SendAsync(() =>
         {
             sent = true;
             return ValueTask.CompletedTask;
-        }));
-        Assert.Equal(!revokeBeforeSend, sent);
+        }, recheckTransport: FinalTransportCheck));
+        Assert.Equal(expectedSend, sent);
         prompt.Verify(p => p.RequestOwnerConfirmationAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
         calendar.VerifyAll();
     }

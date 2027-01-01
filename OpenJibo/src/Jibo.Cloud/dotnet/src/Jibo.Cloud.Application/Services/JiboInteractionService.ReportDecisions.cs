@@ -292,7 +292,11 @@ public sealed partial class JiboInteractionService
         recognition.AuthorizedMemberId = canonicalMemberId;
         recognition.RevalidateAsync ??= RevalidateAsync;
         if (privateReportSpeakerVerifier is StockPrivateReportSpeakerVerifier stockSpeaker)
-            recognition.CanCommitSend ??= () => stockSpeaker.HasUnexpiredOwnerApproval(token, turn.TurnId);
+            recognition.CanCommitSend ??= () =>
+                cloudStateStore.SupportsLocalReportCommitChecks &&
+                IsMemberEligible() &&
+                stockSpeaker.HasCurrentOwnerApproval(token, turn.TurnId) &&
+                stockSpeaker.HasUnexpiredOwnerApproval(token, turn.TurnId);
 
         return (new TurnContext
         {

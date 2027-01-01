@@ -5,6 +5,9 @@ namespace Jibo.Cloud.Application.Abstractions;
 
 public interface ICloudStateStore
 {
+    // Opt in only when ownership and roster reads use authoritative process-local state.
+    bool SupportsLocalReportCommitChecks => false;
+
     // Identity candidate lookup is bounded by each production implementation.
     PersistenceStateInfo GetPersistenceStateInfo();
     void LoadPersistedState();
