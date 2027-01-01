@@ -21048,6 +21048,40 @@ public sealed class JiboInteractionServiceTests
     }
 
     [Fact]
+    public async Task StandaloneCalendar_DeniesALoopWithoutARobotAssignment()
+    {
+        const string deviceId = "registered-device";
+        const string accountId = "report-owner";
+        const string loopId = "unassigned-loop";
+        var state = new Mock<ICloudStateStore>();
+        state.Setup(store => store.ResolveRegisteredDevice(deviceId))
+            .Returns(new DeviceRegistration { DeviceId = deviceId });
+        state.Setup(store => store.GetLoops()).Returns(new[]
+        {
+            new LoopRecord { LoopId = loopId, OwnerAccountId = accountId }
+        });
+        state.Setup(store => store.GetLoopMembers(loopId)).Returns(new[]
+        {
+            new LoopMemberRecord { Id = "casey", LoopId = loopId, Status = "active", VoiceEnrolled = true }
+        });
+        var calendar = new Mock<ICalendarReportProvider>(MockBehavior.Strict);
+        var service = CreateService(cloudStateStore: state.Object, calendarReportProvider: calendar.Object);
+        var decision = await service.BuildDecisionAsync(new TurnContext
+        {
+            RawTranscript = "What's on my calendar?",
+            Attributes = new Dictionary<string, object?>
+            {
+                [JiboInteractionService.PrivateReportRecognitionKey] =
+                    new JiboInteractionService.PrivateReportRecognition(deviceId, accountId,
+                        """{"runtime":{"perception":{"speaker":"casey"}}}""")
+            }
+        });
+
+        Assert.Contains("recognize who's speaking", decision.ReplyText);
+        calendar.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task StandaloneCommute_DoesNotFallBackToAnotherMemberOrTheirEarlyEvent()
     {
         var store = new InMemoryCloudStateStore();

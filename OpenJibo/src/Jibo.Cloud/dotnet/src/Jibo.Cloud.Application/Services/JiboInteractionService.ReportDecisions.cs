@@ -267,9 +267,11 @@ public sealed partial class JiboInteractionService
         var accountLoops = cloudStateStore.GetLoops().Where(loop => !loop.IsSuspended &&
             string.Equals(loop.OwnerAccountId, recognition.AccountId, StringComparison.OrdinalIgnoreCase))
             .ToArray();
-        var canonical = accountLoops.Where(loop =>
-            string.Equals(loop.RobotId, robot.RobotId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(loop.RobotFriendlyId, robot.RobotId, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var canonical = string.IsNullOrWhiteSpace(robot.RobotId)
+            ? []
+            : accountLoops.Where(loop =>
+                string.Equals(loop.RobotId, robot.RobotId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(loop.RobotFriendlyId, robot.RobotId, StringComparison.OrdinalIgnoreCase)).ToArray();
         var matches = canonical.Length > 0 ? canonical : accountLoops.Where(loop =>
             string.Equals(loop.RobotId, robot.DeviceId, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(loop.RobotFriendlyId, robot.DeviceId, StringComparison.OrdinalIgnoreCase)).ToArray();
