@@ -11998,8 +11998,10 @@ public sealed class JiboWebSocketServiceTests
         state.EndFinalization();
     }
 
-    [Fact]
-    public async Task HeldProactiveTriggerDoesNotReplaceTheListenCapture()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HeldProactiveTriggerDoesNotReplaceTheListenCapture(bool clearSpeaker)
     {
         var token = _store.IssueHubToken("held-proactive-fixture");
         var service = CreateService(_store);
@@ -12011,17 +12013,28 @@ public sealed class JiboWebSocketServiceTests
                 Text = text, Binary = audio
             });
         await SendAsync("neo-hub-listen", """{"type":"LISTEN","transID":"stock-listen","data":{"rules":["launch"]}}""");
+        if (clearSpeaker)
+            await SendAsync("neo-hub-listen",
+                """{"type":"CONTEXT","transID":"stock-listen","data":{"runtime":{"perception":{"speaker":"present"}}}}""");
         await SendAsync("neo-hub-listen", audio: new byte[3000]);
         var state = Assert.IsType<CloudSession>(_store.FindActiveSessionByToken(token)).TurnState;
         var generation = state.CurrentRequestGeneration;
         await SendAsync("neo-hub-proactive",
             """{"type":"TRIGGER","transID":"held-only","data":{"triggerSource":"presence"}}""");
         var context = state.CurrentReportContext;
-        var proactive = Assert.Single(await SendAsync("neo-hub-proactive",
-            """{"type":"CONTEXT","transID":"held-only","data":{"runtime":{"perception":{"speaker":"other"}}}}"""));
+        var proactive = Assert.Single(await SendAsync("neo-hub-proactive", clearSpeaker
+            ? """{"type":"CONTEXT","transID":"held-only","data":{"runtime":{"perception":{}}}}"""
+            : """{"type":"CONTEXT","transID":"held-only","data":{"runtime":{"perception":{"speaker":"other"}}}}"""));
         using var reply = JsonDocument.Parse(proactive.Text!);
         Assert.Equal("held-only", reply.RootElement.GetProperty("transID").GetString());
-        Assert.Same(context, state.CurrentReportContext);
+        if (clearSpeaker)
+        {
+            Assert.NotSame(context, state.CurrentReportContext);
+            Assert.Equal(context.Payload, state.ContextPayload);
+            Assert.Null(state.CurrentReportContext.ConsumeTransactionId());
+        }
+        else
+            Assert.Same(context, state.CurrentReportContext);
         Assert.Equal(generation, state.CurrentRequestGeneration);
         Assert.Equal("stock-listen", state.TransId);
         Assert.Equal(3000, state.BufferedAudioBytes);

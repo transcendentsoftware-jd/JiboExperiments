@@ -251,33 +251,39 @@ public sealed partial class JiboInteractionService
         {
             return (null, true);
         }
-        if (string.IsNullOrWhiteSpace(memberId) ||
-            !await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellationToken) ||
-            ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint) is not { } currentLoop ||
-            !string.Equals(currentLoop.LoopId, loop.LoopId, StringComparison.Ordinal) ||
-            recognition.IsCurrent?.Invoke() == false)
-            return (null, false);
+        if (string.IsNullOrWhiteSpace(memberId)) return (null, false);
 
         // Roster discovery cannot enroll a member. Require an active, enrolled member
         // even when the verifier returns an owner-approved alias.
-        var members = cloudStateStore.GetLoopMembers(loop.LoopId).Where(member =>
+        string[] FindEligibleMembers(string id) => cloudStateStore.GetLoopMembers(loop.LoopId).Where(member =>
             JiboIdentityResolver.IsActiveHumanLoopMember(member) &&
             (member.FaceEnrolled || member.VoiceEnrolled) &&
-            member.Id.Equals(memberId, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            member.Id.Equals(id, StringComparison.OrdinalIgnoreCase)).Select(member => member.Id).Take(2).ToArray();
+        var members = FindEligibleMembers(memberId);
         if (members.Length != 1 ||
-            (recognition.AuthorizedMemberId is { } earlier && earlier != members[0].Id)) return (null, false);
+            (recognition.AuthorizedMemberId is { } earlier && earlier != members[0])) return (null, false);
 
-        var canonicalMemberId = members[0].Id;
-        recognition.AuthorizedMemberId = canonicalMemberId;
-        recognition.RevalidateAsync ??= async cancellation =>
+        var canonicalMemberId = members[0];
+        async Task<bool> RevalidateAsync(CancellationToken cancellation) =>
             recognition.IsCurrent?.Invoke() != false &&
             await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellation) &&
-            ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint)?.LoopId == loop.LoopId &&
-            cloudStateStore.GetLoopMembers(loop.LoopId).Count(member => member.Id == canonicalMemberId &&
-                JiboIdentityResolver.IsActiveHumanLoopMember(member) && (member.FaceEnrolled || member.VoiceEnrolled)) == 1 &&
             string.Equals(await privateReportSpeakerVerifier.ResolveMemberAsync(token, recognition.DeviceId, loop.LoopId,
                 speaker, turn.TurnId, cancellation), canonicalMemberId, StringComparison.OrdinalIgnoreCase) &&
+            ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint)?.LoopId == loop.LoopId &&
+            FindEligibleMembers(canonicalMemberId) is [var current] && current == canonicalMemberId &&
             recognition.IsCurrent?.Invoke() != false;
+
+        try
+        {
+            if (!await RevalidateAsync(cancellationToken)) return (null, false);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return (null, true);
+        }
+
+        recognition.AuthorizedMemberId = canonicalMemberId;
+        recognition.RevalidateAsync ??= RevalidateAsync;
 
         return (new TurnContext
         {
@@ -302,7 +308,7 @@ public sealed partial class JiboInteractionService
             Attributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 ["loopId"] = loop.LoopId,
-                ["personId"] = members[0].Id
+                ["personId"] = canonicalMemberId
             }
         }, false);
     }

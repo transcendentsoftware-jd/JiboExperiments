@@ -777,7 +777,8 @@ public sealed class WebSocketTurnFinalizationService(
 
         var turnState = session.TurnState;
         var generation = turnState.CurrentRequestGeneration;
-        if (!turnState.TryBeginFinalization(generation))
+        using var finalizationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (!turnState.TryBeginFinalization(generation, finalizationCancellation))
         {
             ObserveProactiveSpeakerChange(turnState, contextPayload);
             return NoAction();
@@ -785,7 +786,8 @@ public sealed class WebSocketTurnFinalizationService(
 
         try
         {
-            if (turnState.AwaitingTurnCompletion || generation != turnState.CurrentRequestGeneration)
+            if (turnState.AwaitingTurnCompletion ||
+                !turnState.TryAdvanceFinalizingRequest(generation, out generation))
             {
                 ObserveProactiveSpeakerChange(turnState, contextPayload);
                 return NoAction();
@@ -805,7 +807,7 @@ public sealed class WebSocketTurnFinalizationService(
             var turn = ProtocolToTurnContextMapper.MapListenMessage(envelope, session, "TRIGGER");
             ApplyProactiveLoopScope(registeredRobotId as string, turn);
             AmbientTurnProgressPublisher.BindTurn(turn, session);
-            var plan = await conversationBroker.HandleTurnAsync(turn, cancellationToken);
+            var plan = await conversationBroker.HandleTurnAsync(turn, finalizationCancellation.Token);
             if (generation != turnState.CurrentRequestGeneration) return NoAction();
             session.LastTranscript = turn.NormalizedTranscript ?? turn.RawTranscript;
             session.LastIntent = plan.IntentName;
@@ -816,7 +818,7 @@ public sealed class WebSocketTurnFinalizationService(
                 plan.ContextUpdates,
                 envelope,
                 plan.IntentName,
-                cancellationToken);
+                finalizationCancellation.Token);
             if (generation != turnState.CurrentRequestGeneration) return NoAction();
             PersistInvokedSkillId(
                 session,
@@ -841,17 +843,22 @@ public sealed class WebSocketTurnFinalizationService(
             ClearListenTracking(turnState);
             return replies;
         }
+        catch (OperationCanceledException) when (finalizationCancellation.IsCancellationRequested &&
+                                                 !cancellationToken.IsCancellationRequested)
+        {
+            return NoAction();
+        }
         finally
         {
-            turnState.EndFinalization();
+            await turnState.ReleaseFinalization();
         }
     }
 
     private static void ObserveProactiveSpeakerChange(WebSocketTurnState state, string contextPayload)
     {
         var observed = state.CurrentReportContext;
-        if (observed.Payload is { } previous && JiboInteractionService.ReadContextSpeaker(contextPayload) is { } speaker &&
-            !string.Equals(speaker, JiboInteractionService.ReadContextSpeaker(previous), StringComparison.OrdinalIgnoreCase))
+        if (observed.Payload is { } previous && JiboInteractionService.ReadContextSpeaker(previous) is { } priorSpeaker &&
+            !string.Equals(priorSpeaker, JiboInteractionService.ReadContextSpeaker(contextPayload), StringComparison.OrdinalIgnoreCase))
             state.InvalidateReportRecognition(observed);
     }
 
@@ -1519,7 +1526,7 @@ public sealed class WebSocketTurnFinalizationService(
                 _metrics.TurnFinalizationSuppressed("concurrent");
                 return [];
             }
-            if (replacing) await turnState.CancelSupersededFinalizationAsync(generation);
+            await turnState.CancelSupersededFinalizationAsync(generation);
             await turnState.WaitForFinalizationAsync(cancellationToken);
         }
 

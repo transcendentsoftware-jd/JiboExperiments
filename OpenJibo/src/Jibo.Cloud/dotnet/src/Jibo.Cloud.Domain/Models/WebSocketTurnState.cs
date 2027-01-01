@@ -78,6 +78,19 @@ public sealed class WebSocketTurnState
                 : Task.CompletedTask;
     }
 
+    public bool TryAdvanceFinalizingRequest(long expectedGeneration, out long generation)
+    {
+        lock (_replyOrder)
+        {
+            generation = _requestGeneration;
+            if (_finalization is null || _finalizingGeneration != expectedGeneration ||
+                _requestGeneration != expectedGeneration) return false;
+            generation = ++_requestGeneration;
+            _finalizingGeneration = generation;
+            return true;
+        }
+    }
+
     public long CurrentRequestGeneration
     {
         get { lock (_replyOrder) return _requestGeneration; }
