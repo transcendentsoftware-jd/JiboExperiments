@@ -217,10 +217,12 @@ public sealed partial class JiboInteractionService
         internal HubTokenCredentialBinding? Credential { get; init; }
     }
 
-    private async Task<TurnContext?> ScopePrivateReportToSpeakerAsync(
+    private async Task<(TurnContext? MemberTurn, bool VerifierUnavailable)> ScopePrivateReportToSpeakerAsync(
         TurnContext turn, CancellationToken cancellationToken)
     {
-        if (cloudStateStore is null || privateReportSpeakerVerifier is null ||
+        if (privateReportSpeakerVerifier is null) return (null, true);
+
+        if (cloudStateStore is null ||
             !turn.Attributes.TryGetValue(PrivateReportRecognitionKey, out var value) ||
             value is not PrivateReportRecognition recognition ||
             ResolveGreetingPresenceProfile(turn, recognition.Context).SpeakerId is not { } speaker ||
@@ -229,7 +231,7 @@ public sealed partial class JiboInteractionService
             recognition.Credential is not { OperationAuthenticated: true } credential ||
             ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint) is not { } loop ||
             !await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellationToken))
-            return null;
+            return (null, false);
 
         string? memberId;
         try
@@ -239,9 +241,9 @@ public sealed partial class JiboInteractionService
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            return null;
+            return (null, true);
         }
-        if (string.IsNullOrWhiteSpace(memberId)) return null;
+        if (string.IsNullOrWhiteSpace(memberId)) return (null, false);
 
         // Roster discovery cannot enroll a member. Require an active, enrolled member
         // even when the verifier returns an owner-approved alias.
@@ -249,9 +251,9 @@ public sealed partial class JiboInteractionService
             JiboIdentityResolver.IsActiveHumanLoopMember(member) &&
             (member.FaceEnrolled || member.VoiceEnrolled) &&
             member.Id.Equals(memberId, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        if (members.Length != 1) return null;
+        if (members.Length != 1) return (null, false);
 
-        return new TurnContext
+        return (new TurnContext
         {
             TurnId = turn.TurnId,
             SessionId = turn.SessionId,
@@ -276,7 +278,7 @@ public sealed partial class JiboInteractionService
                 ["loopId"] = loop.LoopId,
                 ["personId"] = members[0].Id
             }
-        };
+        }, false);
     }
 
     private LoopRecord? ResolvePrivateReportLoop(PrivateReportRecognition recognition, string credentialFingerprint)
@@ -365,7 +367,11 @@ public sealed partial class JiboInteractionService
         CancellationToken cancellationToken,
         bool standalone = false)
     {
-        if (await ScopePrivateReportToSpeakerAsync(turn, cancellationToken) is not { } memberTurn)
+        var (memberTurn, verifierUnavailable) = await ScopePrivateReportToSpeakerAsync(turn, cancellationToken);
+        if (verifierUnavailable)
+            return new JiboInteractionDecision("commute",
+                "Spoken commute reports are unavailable right now.") { ReportSourceFailed = true };
+        if (memberTurn is null)
             return new JiboInteractionDecision("commute",
                 "I need to recognize who's speaking before I share commute information.") { ReportRecognitionRequired = true };
 
@@ -426,7 +432,11 @@ public sealed partial class JiboInteractionService
         bool standalone = false,
         bool todayOnly = false)
     {
-        if (await ScopePrivateReportToSpeakerAsync(turn, cancellationToken) is not { } memberTurn)
+        var (memberTurn, verifierUnavailable) = await ScopePrivateReportToSpeakerAsync(turn, cancellationToken);
+        if (verifierUnavailable)
+            return new JiboInteractionDecision("calendar",
+                "Spoken calendar reports are unavailable right now.") { ReportSourceFailed = true };
+        if (memberTurn is null)
             return new JiboInteractionDecision("calendar",
                 "I need to recognize who's speaking before I share a calendar.") { ReportRecognitionRequired = true };
 

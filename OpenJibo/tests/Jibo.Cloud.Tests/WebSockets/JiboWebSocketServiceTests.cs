@@ -11896,6 +11896,8 @@ public sealed class JiboWebSocketServiceTests
 
         var recognized = await SpeakAsync("known-audio", member.Id);
         var allowed = credentialScope == "matched" && !replaceContext;
+        var denial = credentialScope is "no-speaker-verifier" or "verifier-unavailable"
+            ? "reports are unavailable" : "recognize who";
         if (replaceDuringReport)
         {
             Assert.Contains(recognized, reply => ReadReplyType(reply) == "EOS");
@@ -11904,11 +11906,11 @@ public sealed class JiboWebSocketServiceTests
         else
         {
             var action = Assert.Single(recognized, reply => ReadReplyType(reply) == "SKILL_ACTION");
-            Assert.Contains(allowed ? expected : "recognize who", action.Text);
+            Assert.Contains(allowed ? expected : denial, action.Text);
         }
         var unrecognized = Assert.Single(await SpeakAsync("unknown-audio", "NOT_TRAINED"),
             reply => ReadReplyType(reply) == "SKILL_ACTION");
-        Assert.Contains("recognize who", unrecognized.Text);
+        Assert.Contains(credentialScope == "no-speaker-verifier" ? denial : "recognize who", unrecognized.Text);
         Assert.DoesNotContain(expected, unrecognized.Text);
         calendar.Verify(provider => provider.GetReportAsync(It.IsAny<TurnContext>(), It.IsAny<CancellationToken>()),
             allowed && isCalendar ? Times.Once() : Times.Never());

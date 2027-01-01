@@ -20993,6 +20993,60 @@ public sealed class JiboInteractionServiceTests
     }
 
     [Theory]
+    [InlineData("canonical")]
+    [InlineData("null")]
+    [InlineData("blank")]
+    [InlineData("unknown")]
+    [InlineData("removed")]
+    [InlineData("unenrolled")]
+    public async Task StandaloneReport_UsesOnlyTheVerifierResolvedEnrollment(string verification)
+    {
+        var store = new InMemoryCloudStateStore();
+        var (loopId, claim, attributes) = ArrangeVerifiedReportSpeaker(store);
+        var canonical = store.AddLoopMember(loopId, null, null, "Jamie", null, null, null, false, "member");
+        if (verification != "unenrolled") store.SetMemberEnrollment(loopId, canonical.Id, true, null);
+        if (verification == "removed") store.RemoveLoopMember(loopId, canonical.Id);
+        var result = verification switch
+        {
+            "null" => null,
+            "blank" => " ",
+            "unknown" => "unknown-fixture",
+            _ => canonical.Id
+        };
+        var verifier = new Mock<IPrivateReportSpeakerVerifier>(MockBehavior.Strict);
+        verifier.Setup(v => v.ResolveMemberAsync(It.IsAny<string>(), It.IsAny<string>(), loopId,
+                claim, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+        var calendar = new Mock<ICalendarReportProvider>(MockBehavior.Strict);
+        var commute = new Mock<ICommuteReportProvider>(MockBehavior.Strict);
+        if (verification == "canonical")
+        {
+            calendar.Setup(p => p.GetReportAsync(
+                    It.Is<TurnContext>(turn => (string?)turn.Attributes["personId"] == canonical.Id),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new CalendarReportSnapshot(["Canonical appointment"], ["all day"], []));
+            commute.Setup(p => p.GetReportAsync(
+                    It.Is<TurnContext>(turn => (string?)turn.Attributes["personId"] == canonical.Id),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new CommuteReportSnapshot("work", "drive", 37));
+        }
+        var service = CreateService(cloudStateStore: store, calendarReportProvider: calendar.Object,
+            commuteReportProvider: commute.Object, privateReportSpeakerVerifier: verifier.Object);
+        foreach (var transcript in new[] { "What's on my calendar?", "How is my commute?" })
+        {
+            var decision = await service.BuildDecisionAsync(new TurnContext
+            {
+                RawTranscript = transcript, TimeZone = "UTC", Attributes = attributes
+            });
+            Assert.Equal(verification != "canonical", decision.ReportRecognitionRequired);
+        }
+
+        var expected = verification == "canonical" ? Times.Once() : Times.Never();
+        calendar.Verify(p => p.GetReportAsync(It.IsAny<TurnContext>(), It.IsAny<CancellationToken>()), expected);
+        commute.Verify(p => p.GetReportAsync(It.IsAny<TurnContext>(), It.IsAny<CancellationToken>()), expected);
+    }
+
+    [Theory]
     [InlineData("What's on my calendar?", "NOT_TRAINED", true)]
     [InlineData("How's my commute?", "NOT_TRAINED", true)]
     [InlineData("What's on my calendar?", null, true)]
@@ -27115,7 +27169,8 @@ public sealed class JiboInteractionServiceTests
         IKnowledgeSearchService? knowledgeSearchService = null,
         ITurnProgressPublisher? turnProgressPublisher = null,
         IJiboExperienceContentRepository? contentRepository = null,
-        IJiboRandomizer? randomizer = null)
+        IJiboRandomizer? randomizer = null,
+        IPrivateReportSpeakerVerifier? privateReportSpeakerVerifier = null)
     {
         return new JiboInteractionService(
             new JiboExperienceContentCache(contentRepository ?? new InMemoryJiboExperienceContentRepository()),
@@ -27133,7 +27188,7 @@ public sealed class JiboInteractionServiceTests
             knowledgeSearchService,
             turnProgressPublisher,
             cloudStateStore,
-            privateReportSpeakerVerifier: new PrivateReportTokenFixture.SyntheticSpeakerVerifier());
+            privateReportSpeakerVerifier: privateReportSpeakerVerifier ?? new PrivateReportTokenFixture.SyntheticSpeakerVerifier());
     }
 
     private static string StripMarkup(string text)
