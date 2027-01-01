@@ -60,7 +60,7 @@ public sealed class ProactiveTransactionHandler(
 
         var contextPayload = ExtractDataPayload(envelope.Text) ?? envelope.Text ?? "{}";
         session.TurnState.SawContext = true;
-        session.TurnState.ContextPayload = contextPayload;
+        session.TurnState.ReplaceReportContext(null, contextPayload);
         if (!string.IsNullOrWhiteSpace(pending.TransId))
         {
             session.TurnState.TransId = pending.TransId;

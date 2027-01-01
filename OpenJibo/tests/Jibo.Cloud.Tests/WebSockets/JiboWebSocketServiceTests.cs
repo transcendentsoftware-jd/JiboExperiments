@@ -11711,15 +11711,62 @@ public sealed class JiboWebSocketServiceTests
         Assert.DoesNotContain("Private appointment", uncorrelatedReply.Text);
     }
 
+    [Fact]
+    public void ReportContext_ConcurrentReplacementKeepsPayloadAndTransactionTogether()
+    {
+        var state = new WebSocketTurnState();
+
+        Parallel.For(0, 128, index =>
+        {
+            var id = $"transaction-{index}";
+            state.ReplaceReportContext(id, id);
+            var snapshot = state.CurrentReportContext;
+            var transaction = snapshot.ConsumeTransactionId();
+            if (transaction is not null)
+                Assert.Equal(transaction, snapshot.Payload);
+        });
+
+        state.ReplaceReportContext("first", "speaker-one");
+        var previous = state.CurrentReportContext;
+        state.ReplaceReportContext("second", "speaker-two");
+        Assert.Equal("first", previous.ConsumeTransactionId());
+        Assert.Equal("second", state.CurrentReportContext.ConsumeTransactionId());
+        Assert.Null(state.CurrentReportContext.ConsumeTransactionId());
+    }
+
     [Theory]
-    [InlineData("What's on my calendar?", "Private appointment", true, "matched", false, false)]
-    [InlineData("How is my commute?", "37 minutes", false, "matched", false, false)]
-    [InlineData("What's on my calendar?", "Private appointment", true, "missing", false, false)]
-    [InlineData("What's on my calendar?", "Private appointment", true, "different", false, false)]
-    [InlineData("What's on my calendar?", "Private appointment", true, "matched", true, false)]
-    [InlineData("What's on my calendar?", "Private appointment", true, "matched", false, true)]
+    [InlineData("compound_pegasus_quips", "robot_explains_appointment_report", true)]
+    [InlineData("compound_conversation", "robot_explains_commute_report", true)]
+    [InlineData("compound_conversation", "calendar", true)]
+    [InlineData("compound_pegasus_quips", "weather", false)]
+    public void CompoundPlanRecognitionGuard_RecognizesPrivateComponents(string route, string component, bool isPrivate)
+    {
+        var plan = new ResponsePlan
+        {
+            IntentName = route,
+            Actions =
+            [
+                new InvokeNativeSkillAction
+                {
+                    Payload = new Dictionary<string, object?> { ["component_intents"] = new[] { "joke", component } }
+                }
+            ]
+        };
+
+        Assert.Equal(isPrivate, WebSocketTurnFinalizationService.HasPrivateReport(plan));
+    }
+
+    [Theory]
+    [InlineData("What's on my calendar?", "Private appointment", true, "matched", false, false, false)]
+    [InlineData("How is my commute?", "37 minutes", false, "matched", false, false, false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "missing", false, false, false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "different", false, false, false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "matched", true, false, false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "matched", false, true, false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "matched", false, true, true)]
     public async Task StandaloneReportSocket_BufferedAudioRequiresCurrentRecognition(
-        string transcript, string expected, bool isCalendar, string credentialScope, bool replaceContext, bool replaceDuringReport)
+        string transcript, string expected, bool isCalendar, string credentialScope, bool replaceContext, bool replaceDuringReport,
+        bool replaceFromProactive)
     {
         var robot = _store.GetOrCreateDevice("buffered-report-fixture", "1.9.2", "1.0.21");
         var loop = _store.AddLoop("Buffered report fixture", _store.GetAccount().AccountId, robot.RobotId, robot.RobotId);
@@ -11810,11 +11857,29 @@ public sealed class JiboWebSocketServiceTests
                 try
                 {
                     await providerStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                    Assert.Empty(await SendAsync(JsonSerializer.Serialize(new
+                    var recognition = new { runtime = new { perception = new { speaker = lateSpeaker.Id } } };
+                    if (replaceFromProactive)
                     {
-                        type = "CONTEXT", transID = transaction,
-                        data = new { runtime = new { perception = new { speaker = lateSpeaker.Id } } }
-                    })));
+                        Task<IReadOnlyList<WebSocketReply>> SendProactiveAsync(object frame) =>
+                            service.HandleMessageAsync(new WebSocketMessageEnvelope
+                            {
+                                ConnectionId = "report-proactive-test", HostName = "neo-hub.jibo.com",
+                                Path = "/v1/proactive", Kind = "neo-hub-proactive", Token = token,
+                                Text = JsonSerializer.Serialize(frame)
+                            });
+                        Assert.Empty(await SendProactiveAsync(new
+                        {
+                            type = "TRIGGER", data = new { triggerSource = "SURPRISE" }
+                        }));
+                        Assert.Single(await SendProactiveAsync(new { type = "CONTEXT", data = recognition }));
+                    }
+                    else
+                    {
+                        Assert.Empty(await SendAsync(JsonSerializer.Serialize(new
+                        {
+                            type = "CONTEXT", transID = transaction, data = recognition
+                        })));
+                    }
                 }
                 finally
                 {

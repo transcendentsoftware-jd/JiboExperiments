@@ -78,7 +78,7 @@ public sealed partial class PostgreSqlCloudStateFacadeIntegrationTests
             {
                 runtime = new { loop = new { loopId = loop.LoopId, jibo = new { id = reportedId } } }
             });
-            session.TurnState.ContextPayload = context;
+            session.TurnState.ReplaceReportContext(null, context);
             Assert.True(SessionRobotIdentityBinder.TryBindFromContextPayload(session, context, store));
             store.ReinheritDialogMetadata(session);
 

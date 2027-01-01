@@ -1350,9 +1350,8 @@ public sealed class WebSocketTurnFinalizationService(
         var finalizeStarted = Stopwatch.GetTimestamp();
         var finalizeOutcome = "success";
         var startingTransId = turnState.TransId;
-        var reportContextRevision = turnState.ReportContextRevision;
-        bool IsReportContextCurrent() => reportContextRevision % 2 == 0 &&
-            turnState.ReportContextRevision == reportContextRevision &&
+        var recognitionContext = turnState.CurrentReportContext;
+        bool IsReportContextCurrent() => ReferenceEquals(turnState.CurrentReportContext, recognitionContext) &&
             string.Equals(turnState.TransId, startingTransId, StringComparison.Ordinal);
         _metrics.ActiveTurnsChanged(1);
 
@@ -1954,15 +1953,14 @@ public sealed class WebSocketTurnFinalizationService(
             }
 
             if (!string.Equals(turnState.TransId, startingTransId, StringComparison.Ordinal)) return [];
-            var reportTransaction = turnState.PendingReportContextTransactionId;
-            turnState.PendingReportContextTransactionId = null;
+            var reportTransaction = recognitionContext.ConsumeTransactionId();
             var hasCorrelatedRequest = TryReadTransId(envelope.Text, out var requestTransaction)
                 ? string.Equals(requestTransaction, startingTransId, StringComparison.Ordinal)
                 : messageType == "AUTO_FINALIZE" && turnState.SawListen && turnState.BufferedAudioBytes > 0;
             if (hasCorrelatedRequest && IsReportContextCurrent() && messageType != "TRIGGER" &&
                 reportTransaction is not null &&
                 string.Equals(reportTransaction, startingTransId, StringComparison.Ordinal) &&
-                turnState.ContextPayload is { } reportContext &&
+                recognitionContext.Payload is { } reportContext &&
                 turn.Attributes.TryGetValue("context", out var mappedContext) &&
                 string.Equals(mappedContext as string, reportContext, StringComparison.Ordinal) &&
                 session.IssuedTokenDeviceId is { Length: > 0 } deviceId &&
@@ -1983,7 +1981,7 @@ public sealed class WebSocketTurnFinalizationService(
                     : conversationBroker.HandleTurnAsync(finalizedTurn, cancellationToken), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (!string.Equals(turnState.TransId, startingTransId, StringComparison.Ordinal)) return [];
-            var guardPrivateReplies = IsCloudOwnedPersonalReportIntent(plan.IntentName) &&
+            var guardPrivateReplies = HasPrivateReport(plan) &&
                                       finalizedTurn.Attributes.ContainsKey(JiboInteractionService.PrivateReportRecognitionKey);
             if (guardPrivateReplies && !IsReportContextCurrent())
             {
@@ -3047,9 +3045,16 @@ public sealed class WebSocketTurnFinalizationService(
                !string.Equals(state, PersonalReportOrchestrator.IdleState, StringComparison.OrdinalIgnoreCase);
     }
 
+    internal static bool HasPrivateReport(ResponsePlan plan) =>
+        IsCloudOwnedPersonalReportIntent(plan.IntentName) ||
+        plan.Actions.OfType<InvokeNativeSkillAction>().Any(action =>
+            action.Payload.TryGetValue("component_intents", out var value) &&
+            value is IEnumerable<string> intents && intents.Any(IsCloudOwnedPersonalReportIntent));
+
     private static bool IsCloudOwnedPersonalReportIntent(string? intentName)
     {
-        return intentName is "calendar" or "commute" or "commute_setup" ||
+        return intentName is "calendar" or "commute" or "commute_setup" or
+            "robot_explains_appointment_report" or "robot_explains_commute_report" ||
                (!string.IsNullOrWhiteSpace(intentName) &&
                 intentName.StartsWith("personal_report_", StringComparison.OrdinalIgnoreCase));
     }
@@ -4272,7 +4277,7 @@ public sealed class WebSocketTurnFinalizationService(
     {
         turnState.SawListen = false;
         turnState.SawContext = false;
-        turnState.PendingReportContextTransactionId = null;
+        turnState.CurrentReportContext.ConsumeTransactionId();
         turnState.ListenOpenedUtc = null;
         turnState.ListenSosTimeout = null;
         turnState.ListenMaxSpeechTimeout = null;

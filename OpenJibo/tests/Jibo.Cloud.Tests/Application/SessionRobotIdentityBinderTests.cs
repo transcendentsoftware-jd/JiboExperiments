@@ -18,7 +18,7 @@ public sealed class SessionRobotIdentityBinderTests
         store.UpsertDevice(new DeviceRegistration { DeviceId = ownerEdge, RobotId = ownerEdge });
         var context = JsonSerializer.Serialize(new { runtime = new { loop = new { loopId = loop.LoopId, jibo = new { id = ownerEdge } } } });
         var session = new CloudSession { DeviceId = ownerEdge };
-        session.TurnState.ContextPayload = context;
+        session.TurnState.ReplaceReportContext(null, context);
 
         Assert.Equal((device.DeviceId, device.RobotId),
             JiboIdentityResolver.Resolve(new TurnContext { DeviceId = ownerEdge }, store));
@@ -74,8 +74,7 @@ public sealed class SessionRobotIdentityBinderTests
             DeviceId = null,
             Token = "conn:xyz"
         };
-        session.TurnState.ContextPayload =
-            """{"general":{"accountID":"acct-1","robotID":"Jibo-Two"},"runtime":{"loop":{"users":[]}}}""";
+        session.TurnState.ReplaceReportContext(null, """{"general":{"accountID":"acct-1","robotID":"Jibo-Two"},"runtime":{"loop":{"users":[]}}}""");
         SessionRobotIdentityBinder.TryBindFromContextPayload(session, session.TurnState.ContextPayload);
 
         var turn = ProtocolToTurnContextMapper.MapListenMessage(
@@ -162,8 +161,7 @@ public sealed class SessionRobotIdentityBinderTests
             DeviceId = null,
             Token = "conn:xyz"
         };
-        session.TurnState.ContextPayload =
-            """{"runtime":{"loop":{"loopId":"loop-1","jibo":{"id":"jibo-unit-one"},"users":[]}},"general":{"release":"1.9.2"}}""";
+        session.TurnState.ReplaceReportContext(null, """{"runtime":{"loop":{"loopId":"loop-1","jibo":{"id":"jibo-unit-one"},"users":[]}},"general":{"release":"1.9.2"}}""");
         SessionRobotIdentityBinder.TryBindFromContextPayload(session, session.TurnState.ContextPayload);
 
         var turn = ProtocolToTurnContextMapper.MapListenMessage(
@@ -194,8 +192,7 @@ public sealed class SessionRobotIdentityBinderTests
             DeviceId = null,
             Token = "conn:xyz"
         };
-        session.TurnState.ContextPayload =
-            """{"runtime":{"loop":{"loopId":"5c0b221fdf9d450019c5e253","jibo":{"id":"5c0b221fdf9d450019c5e254","color":"WHITE"},"users":[]}},"general":{"release":"1.9.2"}}""";
+        session.TurnState.ReplaceReportContext(null, """{"runtime":{"loop":{"loopId":"5c0b221fdf9d450019c5e253","jibo":{"id":"5c0b221fdf9d450019c5e254","color":"WHITE"},"users":[]}},"general":{"release":"1.9.2"}}""");
         SessionRobotIdentityBinder.TryBindFromContextPayload(session, session.TurnState.ContextPayload);
 
         var turn = ProtocolToTurnContextMapper.MapListenMessage(
