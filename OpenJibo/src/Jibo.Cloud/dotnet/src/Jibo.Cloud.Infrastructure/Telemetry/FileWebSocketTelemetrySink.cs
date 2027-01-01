@@ -17,8 +17,8 @@ public sealed class FileWebSocketTelemetrySink(
         WriteIndented = true
     };
 
-    private readonly ConcurrentDictionary<string, CapturedWebSocketFixtureBuilder> _fixtures =
-        new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<(string Session, string Connection), CapturedWebSocketFixtureBuilder>
+        _fixtures = new();
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
@@ -29,16 +29,17 @@ public sealed class FileWebSocketTelemetrySink(
 
         try
         {
-            _fixtures[session.SessionId] = new CapturedWebSocketFixtureBuilder
-            {
-                Session = new CapturedWebSocketFixtureSession
+            if (options.Value.ExportFixtures)
+                _fixtures[(session.SessionId, envelope.ConnectionId)] = new CapturedWebSocketFixtureBuilder
                 {
-                    HostName = envelope.HostName,
-                    Path = envelope.Path,
-                    Kind = envelope.Kind,
-                    Token = envelope.Token
-                }
-            };
+                    Session = new CapturedWebSocketFixtureSession
+                    {
+                        HostName = envelope.HostName,
+                        Path = envelope.Path,
+                        Kind = envelope.Kind,
+                        Token = envelope.Token
+                    }
+                };
 
             await WriteRecordAsync(BuildRecord("connection_opened", envelope, session, null, "internal", null, null),
                 cancellationToken);
@@ -58,6 +59,8 @@ public sealed class FileWebSocketTelemetrySink(
 
         try
         {
+            if (_fixtures.TryGetValue((session.SessionId, envelope.ConnectionId), out var fixture))
+                fixture.TrackInbound(envelope);
             await WriteRecordAsync(BuildRecord("message_in", envelope, session, messageType, "in", null, null),
                 cancellationToken);
             await AppendIndexAsync(envelope, session, "message_in", new Dictionary<string, object?>
@@ -104,20 +107,19 @@ public sealed class FileWebSocketTelemetrySink(
                 .Select(type => type!)
                 .ToArray();
 
+            if (_fixtures.TryGetValue((session.SessionId, envelope.ConnectionId), out var fixture))
+                fixture.Complete(envelope, new CapturedWebSocketFixtureStep
+                {
+                    Text = ParseJsonElement(envelope.Text),
+                    Binary = envelope.Binary?.Select(value => (int)value).ToArray(),
+                    ExpectedReplyTypes = replyTypes
+                });
             await WriteRecordAsync(BuildRecord("message_out", envelope, session, null, "out", replyTypes, null),
                 cancellationToken);
             await AppendIndexAsync(envelope, session, "message_out", new Dictionary<string, object?>
             {
                 ["replyTypes"] = replyTypes
             }, cancellationToken);
-
-            if (_fixtures.TryGetValue(session.SessionId, out var fixture))
-                fixture.Steps.Add(new CapturedWebSocketFixtureStep
-                {
-                    Text = ParseJsonElement(envelope.Text),
-                    Binary = envelope.Binary?.Select(value => (int)value).ToArray(),
-                    ExpectedReplyTypes = replyTypes
-                });
         }
         catch (Exception ex)
         {
@@ -146,15 +148,16 @@ public sealed class FileWebSocketTelemetrySink(
                 ["reason"] = reason
             }, cancellationToken);
 
-            if (!options.Value.ExportFixtures || !_fixtures.TryRemove(session.SessionId, out var fixture) ||
-                fixture.Steps.Count == 0) return;
+            if (!_fixtures.TryRemove((session.SessionId, envelope.ConnectionId), out var fixture)) return;
+            var steps = fixture.GetCompletedSteps();
+            if (steps.Length == 0) return;
 
             var fixtureName = BuildFixtureName(session, fixture);
             var capturedFixture = new CapturedWebSocketFixture
             {
                 Name = fixtureName,
                 Session = fixture.Session,
-                Steps = [.. fixture.Steps]
+                Steps = steps
             };
 
             var fixtureDirectory = Path.Combine(GetBaseDirectory(), "fixtures");
@@ -175,7 +178,7 @@ public sealed class FileWebSocketTelemetrySink(
             await AppendIndexAsync(envelope, session, "fixture_export", new Dictionary<string, object?>
             {
                 ["fixturePath"] = fixturePath,
-                ["stepCount"] = fixture.Steps.Count,
+                ["stepCount"] = steps.Length,
                 ["fixtureName"] = fixtureName,
                 ["tags"] = BuildFixtureTags(fixtureName),
                 ["note"] = BuildFixtureNote(fixtureName)
@@ -241,7 +244,7 @@ public sealed class FileWebSocketTelemetrySink(
             HostName = envelope.HostName,
             Path = envelope.Path,
             Kind = envelope.Kind,
-            TransId = session.TurnState.TransId ?? session.LastTransId,
+            TransId = ReadTransaction(envelope, session),
             MessageType = messageType,
             Direction = direction,
             Text = envelope.Text,
@@ -256,6 +259,16 @@ public sealed class FileWebSocketTelemetrySink(
             AwaitingTurnCompletion = session.TurnState.AwaitingTurnCompletion,
             Details = details ?? new Dictionary<string, object?>()
         };
+    }
+
+    private static string? ReadTransaction(WebSocketMessageEnvelope envelope, CloudSession session)
+    {
+        var payload = ParseJsonElement(envelope.Text);
+        if (payload is { ValueKind: JsonValueKind.Object } &&
+            payload.Value.TryGetProperty("transID", out var transaction) &&
+            transaction.ValueKind == JsonValueKind.String)
+            return transaction.GetString();
+        return session.TurnState.TransId ?? session.LastTransId;
     }
 
     private static string? ReadReplyType(string? text)
@@ -317,7 +330,7 @@ public sealed class FileWebSocketTelemetrySink(
                 ["path"] = envelope.Path,
                 ["kind"] = envelope.Kind,
                 ["token"] = envelope.Token,
-                ["transId"] = session.TurnState.TransId ?? session.LastTransId,
+                ["transId"] = ReadTransaction(envelope, session),
                 ["eventFilePath"] = GetDailyEventFilePath(directory),
                 ["details"] = details
             },
@@ -366,6 +379,28 @@ public sealed class FileWebSocketTelemetrySink(
     private sealed class CapturedWebSocketFixtureBuilder
     {
         public CapturedWebSocketFixtureSession Session { get; init; } = new();
-        public List<CapturedWebSocketFixtureStep> Steps { get; } = [];
+        private readonly object _sync = new();
+        private readonly Dictionary<WebSocketMessageEnvelope, int> _pending = [];
+        private readonly SortedDictionary<int, CapturedWebSocketFixtureStep> _completed = [];
+        private int _nextIndex;
+
+        public void TrackInbound(WebSocketMessageEnvelope envelope)
+        {
+            lock (_sync) _pending.TryAdd(envelope, _nextIndex++);
+        }
+
+        public void Complete(WebSocketMessageEnvelope envelope, CapturedWebSocketFixtureStep step)
+        {
+            lock (_sync)
+            {
+                var index = _pending.Remove(envelope, out var pendingIndex) ? pendingIndex : _nextIndex++;
+                _completed.Add(index, step);
+            }
+        }
+
+        public CapturedWebSocketFixtureStep[] GetCompletedSteps()
+        {
+            lock (_sync) return [.. _completed.Values];
+        }
     }
 }

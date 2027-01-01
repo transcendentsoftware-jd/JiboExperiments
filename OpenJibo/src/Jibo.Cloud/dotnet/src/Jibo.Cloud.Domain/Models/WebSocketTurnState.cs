@@ -79,15 +79,47 @@ public sealed class WebSocketTurnState
     {
         lock (_replyOrder)
         {
-            var current = _hasAcceptedRequest ? _acceptedTransaction : _transId;
-            var reusesCurrent = transaction == current &&
-                (SawListen || AwaitingTurnCompletion || _finalization is not null ||
-                 (_replyReservationGeneration == _requestGeneration && _replyReservations > 0));
-            _ambiguousListenTransaction = transaction is not null &&
-                (reusesCurrent || _acceptedTransaction == transaction ||
-                 _retiredTransactions.Contains(transaction))
-                ? transaction : null;
+            _ambiguousListenTransaction = IsReusedListenTransaction(transaction) ? transaction : null;
             return AcceptReplyRequest(transaction, reserve, out reservation);
+        }
+    }
+
+    private bool IsReusedListenTransaction(string? transaction)
+    {
+        if (transaction is null) return false;
+        var current = _hasAcceptedRequest ? _acceptedTransaction : _transId;
+        return _acceptedTransaction == transaction || _retiredTransactions.Contains(transaction) ||
+               (transaction == current &&
+                (SawListen || AwaitingTurnCompletion || _finalization is not null ||
+                 (_replyReservationGeneration == _requestGeneration && _replyReservations > 0)));
+    }
+
+    public bool TryAcceptInlineListen(string? transaction, bool reserve, out long generation,
+        out IDisposable? reservation)
+    {
+        lock (_replyOrder)
+        {
+            generation = _requestGeneration;
+            reservation = null;
+            if (_requiresRecognitionSessionRenewal || IsReusedListenTransaction(transaction) ||
+                HasAmbiguousListenRecognition(transaction)) return false;
+            generation = AcceptReplyRequest(transaction, reserve, out reservation);
+            return true;
+        }
+    }
+
+    public bool TryObserveListenContext(string? transaction)
+    {
+        lock (_replyOrder)
+        {
+            if (_requiresRecognitionSessionRenewal || HasAmbiguousListenRecognition(transaction)) return false;
+            if (transaction is null) return true;
+            var (_, superseded, completed) = ClassifyIncomingTransaction(transaction);
+            if (superseded || (completed && transaction != _transId)) return false;
+            var previous = _hasAcceptedRequest ? _acceptedTransaction : _transId;
+            if (previous is not null && previous != transaction)
+                RecordAcceptedRequest(null);
+            return !_requiresRecognitionSessionRenewal;
         }
     }
 

@@ -307,6 +307,11 @@ internal sealed class WebSocketRequestCoordinator(
             lock (gateLease.Gate.SyncRoot)
             {
                 session = webSocketService.GetOrCreateSession(openEnvelope);
+                if (session.TurnState.RequiresRecognitionSessionRenewal)
+                {
+                    cloudStateStore.CloseSession(session.SessionId);
+                    session = webSocketService.GetOrCreateSession(openEnvelope);
+                }
                 // Replacement sockets for one token share the active session. Record ownership
                 // so an older socket cannot tear down state established by its successor.
                 session.Metadata[ownershipKey] = connectionId;
@@ -403,13 +408,9 @@ internal sealed class WebSocketRequestCoordinator(
                 socket.Abort();
                 throw new OperationCanceledException(connectionCancellation);
             }
-            EnsureCurrentGrant();
-        }
-
-        void EnsureCurrentGrant()
-        {
             connectionCancellation.ThrowIfCancellationRequested();
-            if (accessSession?.HasCurrentGrant == false) AbortForExpiredGrant();
+            if (accessSession is not null && !await accessSession.CheckAsync(linked.Token))
+                AbortForExpiredGrant();
         }
 
         void AbortForExpiredGrant()
@@ -483,6 +484,12 @@ internal sealed class WebSocketRequestCoordinator(
                     if ((kind is "neo-hub-listen" or "neo-hub-proactive") &&
                         session.TurnState.RequiresRecognitionSessionRenewal)
                     {
+                        using (var gateLease = AcquireSessionGate(sessionKey))
+                        {
+                            lock (gateLease.Gate.SyncRoot)
+                                cloudStateStore.CloseSession(session.SessionId);
+                        }
+
                         await sendGate.WaitAsync(connectionLifetime.Token);
                         try
                         {
@@ -578,10 +585,17 @@ internal sealed class WebSocketRequestCoordinator(
                     inboundMessageClass,
                     received.Buffer.Length);
 
+                // Deferred turns may publish before dispatch returns. Record their input first.
+                // Capture setup and audio telemetry after buffering, as on the synchronous path.
+                var recordBeforeDispatch = inboundMessageClass is "CLIENT_NLU" or "CLIENT_ASR" ||
+                    (inboundMessageClass == "TRIGGER" && kind != "neo-hub-proactive") ||
+                    (inboundMessageClass == "LISTEN" && JiboWebSocketService.ContainsInlineTurnPayload(envelope.Text));
+                if (recordBeforeDispatch)
+                    await telemetrySink.RecordInboundAsync(envelope, session, inboundMessageClass, connectionLifetime.Token);
                 IReadOnlyList<WebSocketReply> replies;
                 using (AmbientTurnProgressPublisher.Begin(PublishTurnReplyAsync))
                 {
-                    replies = await webSocketService.HandleMessageAsync(envelope, connectionLifetime.Token);
+                    replies = await webSocketService.HandleMessageAsync(session, envelope, connectionLifetime.Token);
                 }
 
                 robotPresenceRegistry.UpdateRobotKeys(presenceConnectionId, ResolveRobotKeys(token, session));
@@ -596,11 +610,13 @@ internal sealed class WebSocketRequestCoordinator(
                     session.DeviceId,
                     SocketMessageTypeReader.Read(envelope.Text),
                     replies.Count);
-                await telemetrySink.RecordInboundAsync(envelope, session, SocketMessageTypeReader.Read(envelope.Text),
-                    connectionLifetime.Token);
-                await SendBatchAsync(replies, connectionLifetime.Token);
-
-                await telemetrySink.RecordOutboundAsync(envelope, session, replies, connectionLifetime.Token);
+                if (!recordBeforeDispatch)
+                    await telemetrySink.RecordInboundAsync(envelope, session, inboundMessageClass, connectionLifetime.Token);
+                if (replies is not DeferredWebSocketReplies)
+                {
+                    await SendBatchAsync(replies, connectionLifetime.Token);
+                    await telemetrySink.RecordOutboundAsync(envelope, session, replies, connectionLifetime.Token);
+                }
             }
         }
         catch (OperationCanceledException) when (connectionLifetime.IsCancellationRequested)

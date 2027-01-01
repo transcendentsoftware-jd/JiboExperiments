@@ -280,6 +280,22 @@ public sealed partial class JiboInteractionService
             ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint)?.LoopId == loop.LoopId &&
             FindEligibleMembers(canonicalMemberId) is [var current] && current == canonicalMemberId;
 
+        Func<Func<ValueTask<bool>>, ValueTask<bool>>? customAuthorization = null;
+        if (stockVerifier is null)
+        {
+            if (!cloudStateStore.SupportsLocalReportCommitChecks) return (null, true);
+            try
+            {
+                customAuthorization = privateReportSpeakerVerifier.BindSendAuthorization(token, recognition.DeviceId,
+                    loop.LoopId, speaker, turn.TurnId, canonicalMemberId);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                return (null, true);
+            }
+            if (customAuthorization is null) return (null, true);
+        }
+
         var latestApproval = approval;
         async Task<bool> IsSpeakerStillApprovedAsync(CancellationToken cancellation)
         {
@@ -313,11 +329,17 @@ public sealed partial class JiboInteractionService
 
         recognition.AuthorizedMemberId = canonicalMemberId;
         recognition.RevalidateAsync ??= RevalidateAsync;
-        if (stockVerifier is not null && approval is not null)
-            recognition.StartAuthorizedSend ??= start => cloudStateStore.TryStartLocalReportSend(() =>
-                IsMemberEligible() && Volatile.Read(ref latestApproval) is { } approved
-                    ? stockVerifier.TryStartApprovedSend(token, turn.TurnId, approved, start)
-                    : ValueTask.FromResult(false));
+        recognition.StartAuthorizedSend ??= start => cloudStateStore.TryStartLocalReportSend(() =>
+        {
+            if (!IsMemberEligible()) return ValueTask.FromResult(false);
+            if (stockVerifier is not null && Volatile.Read(ref latestApproval) is { } approved)
+                return stockVerifier.TryStartApprovedSend(token, turn.TurnId, approved, start);
+            return customAuthorization is not null &&
+                   cloudStateStore.FindIssuedToken(token) is { Kind: "hub" } issued &&
+                   issued.Token == token && issued.ExpiresUtc > DateTimeOffset.UtcNow &&
+                   HubTokenCredentialBinding.TryRead(issued.Metadata, out var liveCredential) && liveCredential == credential
+                ? customAuthorization(start) : ValueTask.FromResult(false);
+        });
 
         return (new TurnContext
         {

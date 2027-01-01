@@ -44,6 +44,14 @@ public sealed class WebSocketReply
         }
     }
 }
+/// <summary>Indicates that the original request's replies will be sent on the background turn path.</summary>
+public sealed class DeferredWebSocketReplies : System.Collections.ObjectModel.ReadOnlyCollection<WebSocketReply>
+{
+    public static DeferredWebSocketReplies Instance { get; } = new();
+
+    private DeferredWebSocketReplies() : base(Array.Empty<WebSocketReply>()) { }
+}
+
 /// <summary>Keeps the turn reserved until the transport sends or discards the full batch.</summary>
 public sealed class ReservedWebSocketReplies(WebSocketReply[] replies, IDisposable reservation)
     : System.Collections.ObjectModel.ReadOnlyCollection<WebSocketReply>(replies), IDisposable

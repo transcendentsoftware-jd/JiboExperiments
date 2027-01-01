@@ -2827,94 +2827,97 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
 
     public void UpdateRobot(DeviceRegistration registration)
     {
-        var oldRobotId = _robot.RobotId;
-        _robot = registration;
-        _devices[registration.DeviceId] = registration;
-        _robotProfile = new RobotProfile
+        lock (_syncRoot)
         {
-            RobotId = registration.RobotId,
-            Payload = new Dictionary<string, object?>
+            var oldRobotId = _robot.RobotId;
+            _robot = registration;
+            _devices[registration.DeviceId] = registration;
+            _robotProfile = new RobotProfile
             {
-                ["SSID"] = "my-ssid",
-                ["connectedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                ["platform"] = registration.FirmwareVersion ?? "12.10.0",
-                ["serialNumber"] = registration.DeviceId
-            },
-            UpdatedUtc = DateTimeOffset.UtcNow
-        };
-
-        for (var i = 0; i < _people.Count; i++)
-        {
-            var person = _people[i];
-            if (!string.Equals(person.RobotId, oldRobotId, StringComparison.OrdinalIgnoreCase)) continue;
-
-            _people[i] = new PersonRecord
-            {
-                PersonId = person.PersonId,
-                AccountId = person.AccountId,
-                LoopId = person.LoopId,
                 RobotId = registration.RobotId,
-                DisplayName = person.DisplayName,
-                Alias = person.Alias,
-                IsPrimary = person.IsPrimary,
-                CreatedUtc = person.CreatedUtc,
-                UpdatedUtc = DateTimeOffset.UtcNow
-            };
-        }
-
-        for (var i = 0; i < _loopMembers.Count; i++)
-        {
-            var member = _loopMembers[i];
-            if (string.Equals(member.Type, "robot", StringComparison.OrdinalIgnoreCase) ||
-                (member.AccountId != null && member.AccountId.Equals(oldRobotId, StringComparison.OrdinalIgnoreCase)))
-                _loopMembers[i] = new LoopMemberRecord
+                Payload = new Dictionary<string, object?>
                 {
-                    Id = member.Id,
-                    LoopId = member.LoopId,
-                    AccountId = string.Equals(member.AccountId, oldRobotId, StringComparison.OrdinalIgnoreCase)
-                        ? registration.RobotId
-                        : member.AccountId,
-                    Email = member.Email,
-                    FirstName = member.FirstName,
-                    LastName = member.LastName,
-                    Gender = member.Gender,
-                    Birthday = member.Birthday,
-                    IsChild = member.IsChild,
-                    PhoneNumber = member.PhoneNumber,
-                    Status = member.Status,
-                    Type = member.Type,
-                    Nickname = member.Nickname,
-                    PhoneticName = member.PhoneticName,
-                    FaceEnrolled = member.FaceEnrolled,
-                    VoiceEnrolled = member.VoiceEnrolled,
-                    LegalGuardianId = member.LegalGuardianId,
-                    AgreementId = member.AgreementId,
-                    CreatedUtc = member.CreatedUtc,
-                PortalEditedUtc = member.PortalEditedUtc
-                };
-        }
-
-        for (var i = 0; i < _loops.Count; i++)
-        {
-            var loop = _loops[i];
-            if (!string.Equals(loop.RobotId, oldRobotId, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(loop.RobotFriendlyId, oldRobotId, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            _loops[i] = new LoopRecord
-            {
-                LoopId = loop.LoopId,
-                Name = loop.Name,
-                OwnerAccountId = loop.OwnerAccountId,
-                RobotId = registration.RobotId,
-                RobotFriendlyId = registration.DeviceId,
-                IsSuspended = loop.IsSuspended,
-                CreatedUtc = loop.CreatedUtc,
+                    ["SSID"] = "my-ssid",
+                    ["connectedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    ["platform"] = registration.FirmwareVersion ?? "12.10.0",
+                    ["serialNumber"] = registration.DeviceId
+                },
                 UpdatedUtc = DateTimeOffset.UtcNow
             };
-        }
 
-        TouchState();
+            for (var i = 0; i < _people.Count; i++)
+            {
+                var person = _people[i];
+                if (!string.Equals(person.RobotId, oldRobotId, StringComparison.OrdinalIgnoreCase)) continue;
+
+                _people[i] = new PersonRecord
+                {
+                    PersonId = person.PersonId,
+                    AccountId = person.AccountId,
+                    LoopId = person.LoopId,
+                    RobotId = registration.RobotId,
+                    DisplayName = person.DisplayName,
+                    Alias = person.Alias,
+                    IsPrimary = person.IsPrimary,
+                    CreatedUtc = person.CreatedUtc,
+                    UpdatedUtc = DateTimeOffset.UtcNow
+                };
+            }
+
+            for (var i = 0; i < _loopMembers.Count; i++)
+            {
+                var member = _loopMembers[i];
+                if (string.Equals(member.Type, "robot", StringComparison.OrdinalIgnoreCase) ||
+                    (member.AccountId != null && member.AccountId.Equals(oldRobotId, StringComparison.OrdinalIgnoreCase)))
+                    _loopMembers[i] = new LoopMemberRecord
+                    {
+                        Id = member.Id,
+                        LoopId = member.LoopId,
+                        AccountId = string.Equals(member.AccountId, oldRobotId, StringComparison.OrdinalIgnoreCase)
+                            ? registration.RobotId
+                            : member.AccountId,
+                        Email = member.Email,
+                        FirstName = member.FirstName,
+                        LastName = member.LastName,
+                        Gender = member.Gender,
+                        Birthday = member.Birthday,
+                        IsChild = member.IsChild,
+                        PhoneNumber = member.PhoneNumber,
+                        Status = member.Status,
+                        Type = member.Type,
+                        Nickname = member.Nickname,
+                        PhoneticName = member.PhoneticName,
+                        FaceEnrolled = member.FaceEnrolled,
+                        VoiceEnrolled = member.VoiceEnrolled,
+                        LegalGuardianId = member.LegalGuardianId,
+                        AgreementId = member.AgreementId,
+                        CreatedUtc = member.CreatedUtc,
+                    PortalEditedUtc = member.PortalEditedUtc
+                    };
+            }
+
+            for (var i = 0; i < _loops.Count; i++)
+            {
+                var loop = _loops[i];
+                if (!string.Equals(loop.RobotId, oldRobotId, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(loop.RobotFriendlyId, oldRobotId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                _loops[i] = new LoopRecord
+                {
+                    LoopId = loop.LoopId,
+                    Name = loop.Name,
+                    OwnerAccountId = loop.OwnerAccountId,
+                    RobotId = registration.RobotId,
+                    RobotFriendlyId = registration.DeviceId,
+                    IsSuspended = loop.IsSuspended,
+                    CreatedUtc = loop.CreatedUtc,
+                    UpdatedUtc = DateTimeOffset.UtcNow
+                };
+            }
+
+            TouchState();
+        }
     }
 
 

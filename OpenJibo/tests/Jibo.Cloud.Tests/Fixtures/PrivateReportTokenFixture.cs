@@ -8,6 +8,10 @@ internal static class PrivateReportTokenFixture
 {
     public sealed class SyntheticSpeakerVerifier(bool unavailable = false) : IPrivateReportSpeakerVerifier
     {
+        public Func<Func<ValueTask<bool>>, ValueTask<bool>>? BindSendAuthorization(string hubToken,
+            string deviceId, string loopId, string claimedSpeakerId, string requestId, string memberId) =>
+            unavailable ? null : start => start();
+
         public Task<string?> ResolveMemberAsync(string hubToken, string deviceId, string loopId,
             string claimedSpeakerId, string requestId, CancellationToken cancellationToken = default) =>
             unavailable ? throw new InvalidOperationException("Offline verifier unavailable.")

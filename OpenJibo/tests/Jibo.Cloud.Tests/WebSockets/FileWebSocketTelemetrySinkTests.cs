@@ -80,6 +80,35 @@ public sealed class FileWebSocketTelemetrySinkTests : IDisposable
     }
 
     [Fact]
+    public async Task DeferredRepliesKeepTheOriginalTransactionAndFixtureStepOrder()
+    {
+        var sink = CreateSink();
+        var session = new CloudSession();
+        WebSocketMessageEnvelope Frame(string transaction) => new()
+        {
+            ConnectionId = "conn-deferred",
+            Kind = "neo-hub-listen",
+            Text = JsonSerializer.Serialize(new { type = "CLIENT_ASR", transID = transaction })
+        };
+        var first = Frame("first-turn");
+        var second = Frame("second-turn");
+        await sink.RecordConnectionOpenedAsync(first, session);
+        await sink.RecordInboundAsync(first, session, "CLIENT_ASR");
+        await sink.RecordInboundAsync(second, session, "CLIENT_ASR");
+        session.TurnState.TransId = "second-turn";
+        await sink.RecordOutboundAsync(second, session, [new WebSocketReply { Text = """{"type":"EOS"}""" }]);
+        await sink.RecordOutboundAsync(first, session, [new WebSocketReply { Text = """{"type":"LISTEN"}""" }]);
+        await sink.RecordConnectionClosedAsync(second, session, "test");
+
+        var fixture = Directory.GetFiles(Path.Combine(_directoryPath, "fixtures"), "*.flow.json").Single();
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(fixture));
+        var steps = document.RootElement.GetProperty("steps");
+        Assert.Equal("first-turn", steps[0].GetProperty("text").GetProperty("transID").GetString());
+        Assert.Equal("LISTEN", steps[0].GetProperty("expectedReplyTypes")[0].GetString());
+        Assert.Equal("second-turn", steps[1].GetProperty("text").GetProperty("transID").GetString());
+    }
+
+    [Fact]
     public async Task RecordsSttReplayFixtureTagAndNoteForBufferedAudioSessions()
     {
         var sink = CreateSink();

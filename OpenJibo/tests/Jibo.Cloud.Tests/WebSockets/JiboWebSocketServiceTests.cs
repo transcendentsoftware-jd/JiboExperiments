@@ -1534,10 +1534,19 @@ public sealed class JiboWebSocketServiceTests
             Path = "/listen",
             Kind = "neo-hub-listen",
             Token = "hub-follow-up-token",
-            Text = """{"type":"CONTEXT","transID":"trans-follow-up","data":{"topic":"conversation","screen":"home"}}"""
+            Text = """{"type":"CONTEXT","transID":"trans-follow-up-next","data":{"topic":"conversation","screen":"home"}}"""
         });
 
         Assert.Empty(contextReplies);
+        var staleInline = await _service.HandleMessageAsync(new WebSocketMessageEnvelope
+        {
+            HostName = "neo-hub.jibo.com",
+            Path = "/listen",
+            Kind = "neo-hub-listen",
+            Token = "hub-follow-up-token",
+            Text = """{"type":"LISTEN","transID":"trans-follow-up","data":{"text":"turn up the volume"}}"""
+        });
+        Assert.Empty(staleInline);
 
         var nluReplies = await _service.HandleMessageAsync(new WebSocketMessageEnvelope
         {
@@ -1545,7 +1554,7 @@ public sealed class JiboWebSocketServiceTests
             Path = "/listen",
             Kind = "neo-hub-listen",
             Token = "hub-follow-up-token",
-            Text = """{"type":"CLIENT_NLU","transID":"trans-follow-up","data":{"intent":"joke"}}"""
+            Text = """{"type":"CLIENT_NLU","transID":"trans-follow-up-next","data":{"intent":"joke"}}"""
         });
 
         Assert.Equal(2, nluReplies.Count);
@@ -1556,7 +1565,7 @@ public sealed class JiboWebSocketServiceTests
         Assert.NotNull(session);
         Assert.True(session.FollowUpOpen);
         Assert.Equal("joke", session.LastIntent);
-        Assert.Equal("trans-follow-up", session.LastTransId);
+        Assert.Equal("trans-follow-up-next", session.LastTransId);
     }
 
     [Fact]

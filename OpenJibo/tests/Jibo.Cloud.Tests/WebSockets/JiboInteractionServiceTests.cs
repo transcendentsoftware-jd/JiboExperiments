@@ -21017,6 +21017,9 @@ public sealed class JiboInteractionServiceTests
         verifier.Setup(v => v.ResolveMemberAsync(It.IsAny<string>(), It.IsAny<string>(), loopId,
                 claim, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(result);
+        verifier.Setup(v => v.BindSendAuthorization(It.IsAny<string>(), It.IsAny<string>(), loopId,
+                claim, It.IsAny<string>(), canonical.Id))
+            .Returns(() => start => start());
         var calendar = new Mock<ICalendarReportProvider>(MockBehavior.Strict);
         var commute = new Mock<ICommuteReportProvider>(MockBehavior.Strict);
         if (verification == "canonical")
