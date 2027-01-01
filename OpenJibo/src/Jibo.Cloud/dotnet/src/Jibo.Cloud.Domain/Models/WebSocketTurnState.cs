@@ -47,14 +47,13 @@ public sealed class WebSocketTurnState
         }
     }
 
-    public (string? Transaction, bool Superseded, bool Previous) ClassifyIncomingTransaction(string? transaction)
+    public (string? Transaction, bool Superseded) ClassifyIncomingTransaction(string? transaction)
     {
         lock (_replyOrder)
         {
             var current = _hasAcceptedRequest ? _acceptedTransaction : _transId;
             return (current, transaction is not null && transaction != current &&
-                _supersededTransactions.Contains(transaction), transaction is not null &&
-                transaction == _supersededTransactions.Last?.Value);
+                _supersededTransactions.Contains(transaction));
         }
     }
 
@@ -67,10 +66,12 @@ public sealed class WebSocketTurnState
     {
         lock (_replyOrder)
         {
-            _ambiguousListenTransaction = transaction is not null && transaction == _transId &&
+            var reusesCurrent = transaction == _transId &&
                 (SawListen || AwaitingTurnCompletion || _finalization is not null ||
-                 (_hasAcceptedRequest && _acceptedTransaction == transaction) ||
-                 (_replyReservationGeneration == _requestGeneration && _replyReservations > 0)) ? transaction : null;
+                 (_replyReservationGeneration == _requestGeneration && _replyReservations > 0));
+            _ambiguousListenTransaction = transaction is not null &&
+                (reusesCurrent || _acceptedTransaction == transaction || _supersededTransactions.Contains(transaction))
+                ? transaction : null;
             return AcceptReplyRequest(transaction, reserve, out reservation);
         }
     }

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Jibo.Cloud.Application.Abstractions;
 using Jibo.Cloud.Application.Audio;
 using Jibo.Cloud.Domain.Models;
@@ -693,41 +692,18 @@ public sealed class WebSocketTurnFinalizationService(
             !string.IsNullOrWhiteSpace(name);
         var state = session.TurnState;
         var transaction = TryReadTransId(envelope.Text, out var incoming) ? incoming : null;
-        var (currentTransaction, superseded, previous) = state.ClassifyIncomingTransaction(transaction);
+        var (currentTransaction, superseded) = state.ClassifyIncomingTransaction(transaction);
         var clientRecognition = messageType is "CLIENT_ASR" or "CLIENT_NLU";
-        if (clientRecognition && state.HasAmbiguousListenRecognition(transaction)) return [];
-
-        // Stock grocery follow-up ASR may echo the immediately preceding transaction.
-        // Process that transcript under the open item capture with fresh report recognition.
-        var groceryFollowUp = superseded && previous && messageType == "CLIENT_ASR" &&
-            !string.IsNullOrWhiteSpace(transcript) &&
-            !string.Equals(NormalizeUsableTranscript(transcript), NormalizeUsableTranscript(session.LastTranscript),
-                StringComparison.OrdinalIgnoreCase) && currentTransaction is not null &&
-            currentTransaction == state.TransId && state.AwaitingTurnCompletion && session.FollowUpOpen &&
-            state.ListenRules.Contains("household-list/follow_up_item", StringComparer.OrdinalIgnoreCase);
-        if (clientRecognition && superseded && !groceryFollowUp) return [];
-        if (groceryFollowUp)
-        {
-            var frame = JsonNode.Parse(envelope.Text!)!.AsObject();
-            frame["transID"] = currentTransaction;
-            envelope = new WebSocketMessageEnvelope
-            {
-                ConnectionId = envelope.ConnectionId,
-                HostName = envelope.HostName,
-                Kind = envelope.Kind,
-                Path = envelope.Path,
-                Token = envelope.Token,
-                Text = frame.ToJsonString()
-            };
-            transaction = currentTransaction;
-        }
+        // A stock recognition frame carries no capture identifier besides transID.
+        // Reused IDs can still carry audio, which the server buffers for the new LISTEN.
+        if (clientRecognition && (superseded || state.HasAmbiguousListenRecognition(transaction))) return [];
 
         var newTransaction = transaction is not null && transaction != currentTransaction;
         var continuation = clientRecognition && !newTransaction && string.IsNullOrWhiteSpace(transcript) && !hasIntent;
         if (continuation && ShouldIgnoreLateEmptyTurn(session, transaction)) return [];
 
         var replacing = !continuation && (state.IsFinalizing ||
-            (newTransaction && transaction != state.TransId) || groceryFollowUp);
+            (newTransaction && transaction != state.TransId));
         var preserveListenContext = clientRecognition && transaction is not null && transaction == state.TransId &&
             (state.IsFinalizingBufferedListen || newTransaction);
         var send = AmbientTurnProgressPublisher.TryGetSendAsync();

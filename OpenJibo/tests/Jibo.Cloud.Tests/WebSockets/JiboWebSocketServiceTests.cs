@@ -4371,7 +4371,7 @@ public sealed class JiboWebSocketServiceTests
             Path = "/listen",
             Kind = "neo-hub-listen",
             Token = "hub-grocery-followup-token",
-            Text = """{"type":"CLIENT_ASR","transID":"trans-grocery-followup","data":{"text":"grocery list"}}"""
+            Text = """{"type":"CLIENT_ASR","transID":"trans-grocery-followup","data":{"text":"grocery list please"}}"""
         });
         Assert.Empty(duplicate);
         Assert.Equal("trans-grocery-followup-item", session.TurnState.TransId);
@@ -4383,7 +4383,7 @@ public sealed class JiboWebSocketServiceTests
             Path = "/listen",
             Kind = "neo-hub-listen",
             Token = "hub-grocery-followup-token",
-            Text = """{"type":"CLIENT_ASR","transID":"trans-grocery-followup","data":{"text":"milk and eggs"}}"""
+            Text = """{"type":"CLIENT_ASR","transID":"trans-grocery-followup-item","data":{"text":"milk and eggs"}}"""
         });
 
         Assert.Equal(3, addReplies.Count);
@@ -12116,6 +12116,12 @@ public sealed class JiboWebSocketServiceTests
         Assert.Null(session.TurnState.ContextPayload);
         Assert.Empty(await SendAsync("""{"type":"CLIENT_ASR","transID":"same","data":{"text":"What is on my calendar?"}}"""));
         Assert.True(session.TurnState.AwaitingTurnCompletion);
+        Assert.Empty(await SendAsync(audio: new byte[3000]));
+        Assert.Equal(3000, session.TurnState.BufferedAudioBytes);
+
+        Assert.Empty(await SendAsync("""{"type":"LISTEN","transID":"fresh","data":{"rules":["launch"]}}"""));
+        var fresh = await SendAsync("""{"type":"CLIENT_ASR","transID":"fresh","data":{"text":"What time is it?"}}""");
+        Assert.NotEmpty(fresh);
         calendar.VerifyNoOtherCalls();
     }
 
