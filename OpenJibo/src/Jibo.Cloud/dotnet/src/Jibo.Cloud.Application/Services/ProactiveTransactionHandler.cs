@@ -58,20 +58,6 @@ public sealed class ProactiveTransactionHandler(
         if (!_pending.TryRemove(ResolveConnectionKey(envelope), out var pending))
             return [];
 
-        var contextPayload = ExtractDataPayload(envelope.Text) ?? envelope.Text ?? "{}";
-        session.TurnState.SawContext = true;
-        session.TurnState.ReplaceReportContext(null, contextPayload);
-        if (!session.TurnState.AwaitingTurnCompletion && !session.TurnState.IsFinalizing &&
-            !string.IsNullOrWhiteSpace(pending.TransId))
-        {
-            session.TurnState.TransId = pending.TransId;
-            session.LastTransId = pending.TransId;
-        }
-
-        session.Metadata["context"] = contextPayload;
-        session.Metadata.TryGetValue("registeredRobotId", out var registeredRobotId);
-        SessionRobotIdentityBinder.TryBindFromContextPayload(session, contextPayload);
-
         var triggerEnvelope = new WebSocketMessageEnvelope
         {
             ConnectionId = envelope.ConnectionId,
@@ -90,8 +76,9 @@ public sealed class ProactiveTransactionHandler(
         return await turnFinalizationService.HandleProactiveAsync(
             session,
             triggerEnvelope,
-            cancellationToken,
-            registeredRobotId as string);
+            pending.TransId,
+            ExtractDataPayload(envelope.Text) ?? envelope.Text ?? "{}",
+            cancellationToken);
     }
 
     private void RemoveExpired()

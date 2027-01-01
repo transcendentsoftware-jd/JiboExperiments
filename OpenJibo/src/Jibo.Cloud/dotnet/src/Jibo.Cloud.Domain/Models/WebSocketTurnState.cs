@@ -5,6 +5,11 @@ public sealed class WebSocketTurnState
     private readonly object _replyOrder = new();
     private TaskCompletionSource? _finalization;
     private long _requestGeneration;
+    private string? _acceptedTransaction;
+    private readonly LinkedList<string> _supersededTransactions = new();
+    private CancellationTokenSource? _finalizationCancellation;
+    private long _finalizingGeneration;
+    private Task? _finalizationCancellationCompletion;
     private string? _transId;
     private ReportContext _reportContext = new(null, null);
 
@@ -28,9 +33,39 @@ public sealed class WebSocketTurnState
             Volatile.Write(ref _reportContext, new ReportContext(transactionId, payload));
     }
 
-    public long AcceptRequest()
+    public (string? Transaction, bool Superseded, bool Previous) ClassifyIncomingTransaction(string? transaction)
     {
-        lock (_replyOrder) return ++_requestGeneration;
+        lock (_replyOrder)
+        {
+            var current = _acceptedTransaction ?? _transId;
+            return (current, transaction is not null && transaction != current &&
+                _supersededTransactions.Contains(transaction), transaction is not null &&
+                transaction == _supersededTransactions.Last?.Value);
+        }
+    }
+
+    public long AcceptRequest(string? transaction = null)
+    {
+        lock (_replyOrder)
+        {
+            var previous = _acceptedTransaction ?? _transId;
+            _acceptedTransaction = transaction ?? previous;
+            if (_acceptedTransaction is not null) _supersededTransactions.Remove(_acceptedTransaction);
+            if (previous is not null && previous != _acceptedTransaction)
+            {
+                _supersededTransactions.AddLast(previous);
+                if (_supersededTransactions.Count > 32) _supersededTransactions.RemoveFirst();
+            }
+            return ++_requestGeneration;
+        }
+    }
+
+    public Task CancelSupersededFinalizationAsync(long generation)
+    {
+        lock (_replyOrder)
+            return generation == _requestGeneration && _finalizingGeneration != generation
+                ? (_finalizationCancellationCompletion ??= _finalizationCancellation?.CancelAsync() ?? Task.CompletedTask)
+                : Task.CompletedTask;
     }
 
     public long CurrentRequestGeneration
@@ -115,13 +150,16 @@ public sealed class WebSocketTurnState
         get { lock (_replyOrder) return _finalization is not null; }
     }
 
-    public bool TryBeginFinalization(long? expectedGeneration = null)
+    public bool TryBeginFinalization(long? expectedGeneration = null,
+        CancellationTokenSource? cancellation = null)
     {
         lock (_replyOrder)
         {
             if (_finalization is not null ||
                 (expectedGeneration.HasValue && expectedGeneration != _requestGeneration)) return false;
             _finalization = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _finalizationCancellation = cancellation;
+            _finalizingGeneration = _requestGeneration;
             return true;
         }
     }
@@ -131,12 +169,18 @@ public sealed class WebSocketTurnState
         lock (_replyOrder) return _finalization?.Task.WaitAsync(cancellationToken) ?? Task.CompletedTask;
     }
 
-    public void EndFinalization()
+    public void EndFinalization() => ReleaseFinalization();
+
+    public Task ReleaseFinalization()
     {
         lock (_replyOrder)
         {
+            var cancellationCompletion = _finalizationCancellationCompletion ?? Task.CompletedTask;
             _finalization?.SetResult();
             _finalization = null;
+            _finalizationCancellation = null;
+            _finalizationCancellationCompletion = null;
+            return cancellationCompletion;
         }
     }
 }

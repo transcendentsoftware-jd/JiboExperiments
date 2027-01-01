@@ -11898,7 +11898,7 @@ public sealed class JiboWebSocketServiceTests
         var allowed = credentialScope == "matched" && !replaceContext;
         var denial = credentialScope is "no-speaker-verifier" or "verifier-unavailable"
             ? "reports are unavailable" : "recognize who";
-        if (replaceDuringReport)
+        if (replaceDuringReport && !replaceFromProactive)
         {
             Assert.Contains(recognized, reply => ReadReplyType(reply) == "EOS");
             Assert.All(recognized, reply => Assert.DoesNotContain(expected, reply.Text));
@@ -11956,6 +11956,19 @@ public sealed class JiboWebSocketServiceTests
         Assert.NotEqual(generation, state.CurrentRequestGeneration);
         Assert.False(await state.SendCurrentReplyAsync(generation, "completed", recognition,
             () => throw new InvalidOperationException("The replacement invalidates the old reply.")));
+
+        var replacementGeneration = state.CurrentRequestGeneration;
+        await service.HandleMessageAsync(new WebSocketMessageEnvelope
+        {
+            ConnectionId = envelope.ConnectionId, HostName = envelope.HostName, Kind = envelope.Kind,
+            Path = envelope.Path, Token = token,
+            Text = """{"type":"CLIENT_ASR","transID":"new-empty","data":{"text":""}}"""
+        });
+        Assert.NotEqual(replacementGeneration, state.CurrentRequestGeneration);
+        replacementGeneration = state.CurrentRequestGeneration;
+        Assert.Empty(await service.HandleMessageAsync(envelope));
+        Assert.Equal(replacementGeneration, state.CurrentRequestGeneration);
+        Assert.Equal("new-empty", state.TransId);
     }
 
     [Fact]
@@ -11991,6 +12004,12 @@ public sealed class JiboWebSocketServiceTests
         var generation = state.CurrentRequestGeneration;
         await SendAsync("neo-hub-proactive",
             """{"type":"TRIGGER","transID":"held-only","data":{"triggerSource":"presence"}}""");
+        var context = state.CurrentReportContext;
+        var proactive = Assert.Single(await SendAsync("neo-hub-proactive",
+            """{"type":"CONTEXT","transID":"held-only","data":{"runtime":{"perception":{"speaker":"other"}}}}"""));
+        using var reply = JsonDocument.Parse(proactive.Text!);
+        Assert.Equal("held-only", reply.RootElement.GetProperty("transID").GetString());
+        Assert.Same(context, state.CurrentReportContext);
         Assert.Equal(generation, state.CurrentRequestGeneration);
         Assert.Equal("stock-listen", state.TransId);
         Assert.Equal(3000, state.BufferedAudioBytes);
@@ -12020,20 +12039,17 @@ public sealed class JiboWebSocketServiceTests
         session.TurnState.FirstAudioReceivedUtc = DateTimeOffset.UtcNow.AddSeconds(-2);
         session.TurnState.LastAudioReceivedUtc = DateTimeOffset.UtcNow.AddMilliseconds(-600);
         var old = SendAsync(audio: new byte[3000]);
-        Task<IReadOnlyList<WebSocketReply>> replacement;
         try
         {
             await stt.Started.WaitAsync(TimeSpan.FromSeconds(5));
-            replacement = SendAsync(listen);
-            Assert.False(replacement.IsCompleted);
+            Assert.Empty(await SendAsync(listen).WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Empty(await old.WaitAsync(TimeSpan.FromSeconds(5)));
         }
         finally
         {
             stt.Release();
         }
 
-        Assert.Empty(await old);
-        Assert.Empty(await replacement);
         Assert.True(session.TurnState.AwaitingTurnCompletion);
         Assert.Empty(session.TurnState.BufferedAudioFrames);
         Assert.Null(session.TurnState.AudioTranscriptHint);

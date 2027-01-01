@@ -271,12 +271,12 @@ public sealed partial class JiboInteractionService
         recognition.AuthorizedMemberId = canonicalMemberId;
         recognition.RevalidateAsync ??= async cancellation =>
             recognition.IsCurrent?.Invoke() != false &&
-            string.Equals(await privateReportSpeakerVerifier.ResolveMemberAsync(token, recognition.DeviceId, loop.LoopId,
-                speaker, turn.TurnId, cancellation), canonicalMemberId, StringComparison.Ordinal) &&
             await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellation) &&
             ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint)?.LoopId == loop.LoopId &&
             cloudStateStore.GetLoopMembers(loop.LoopId).Count(member => member.Id == canonicalMemberId &&
                 JiboIdentityResolver.IsActiveHumanLoopMember(member) && (member.FaceEnrolled || member.VoiceEnrolled)) == 1 &&
+            string.Equals(await privateReportSpeakerVerifier.ResolveMemberAsync(token, recognition.DeviceId, loop.LoopId,
+                speaker, turn.TurnId, cancellation), canonicalMemberId, StringComparison.OrdinalIgnoreCase) &&
             recognition.IsCurrent?.Invoke() != false;
 
         return (new TurnContext

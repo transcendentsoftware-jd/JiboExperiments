@@ -44,8 +44,19 @@ public sealed class StockPrivateReportSpeakerVerifier(
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var timeout = TimeSpan.FromSeconds(30);
             deadline.CancelAfter(timeout);
-            await listen.Prompter.RequestOwnerConfirmationAsync(challenge, deadline.Token)
-                .WaitAsync(timeout, cancellationToken);
+            try
+            {
+                await listen.Prompter.RequestOwnerConfirmationAsync(challenge, deadline.Token)
+                    .WaitAsync(timeout, cancellationToken);
+            }
+            catch (TimeoutException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // An unanswered prompt leaves the turn unconfirmed.
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && deadline.IsCancellationRequested)
+            {
+                // The prompt also receives the deadline so the presenter can stop waiting.
+            }
         }
     }
 
