@@ -39,6 +39,7 @@ public sealed class JiboWebSocketService(
         CancellationToken cancellationToken = default)
     {
         var session = GetOrCreateSession(envelope);
+        if (session.TurnState.RequiresRecognitionSessionRenewal) return [];
         session.LastSeenUtc = DateTimeOffset.UtcNow;
         logger.LogDebug(
             "WebSocket message received session={SessionId} kind={Kind} host={Host} path={Path} " +
@@ -127,7 +128,8 @@ public sealed class JiboWebSocketService(
         var heldProactive = string.Equals(envelope.Kind, "neo-hub-proactive", StringComparison.OrdinalIgnoreCase) &&
             (parsedType == "TRIGGER" || (parsedType == "CONTEXT" && proactiveTransactionHandler.HasPendingTrigger(envelope)));
         if (!heldProactive && parsedType == "CONTEXT" &&
-            WebSocketTurnFinalizationService.ShouldIgnoreListenContext(session, envelope.Text)) return [];
+            (string.Equals(envelope.Kind, "neo-hub-proactive", StringComparison.OrdinalIgnoreCase) ||
+             WebSocketTurnFinalizationService.ShouldIgnoreListenContext(session, envelope.Text))) return [];
 
         if (!heldProactive && parsedType is not ("LISTEN" or "CLIENT_NLU" or "CLIENT_ASR" or "TRIGGER"))
             WebSocketTurnFinalizationService.ObserveIncomingMessage(session, envelope.Text);
@@ -136,8 +138,7 @@ public sealed class JiboWebSocketService(
         {
             case "CONTEXT":
             {
-                if (string.Equals(envelope.Kind, "neo-hub-proactive", StringComparison.OrdinalIgnoreCase) &&
-                    proactiveTransactionHandler.HasPendingTrigger(envelope))
+                if (heldProactive)
                 {
                     var proactiveReplies = await proactiveTransactionHandler.HandleContextAsync(
                         session,

@@ -545,6 +545,32 @@ public sealed partial class WebSocketRequestCoordinatorTests
         else Assert.Equal("EOS", Encoding.UTF8.GetString(Assert.Single(socket.SentPayloads)));
     }
 
+    [Fact]
+    public async Task GrantExpiryTearsDownOnlyAfterTheAuthorizationLockUnwinds()
+    {
+        using var socket = new FakeWebSocket();
+        var authorizationGate = new object();
+        var grantExpired = false;
+        using var guarded = new BorrowedAuthorizedWebSocket(socket, _ => Task.CompletedTask,
+            () => false, () =>
+            {
+                Assert.False(Monitor.IsEntered(authorizationGate));
+                grantExpired = true;
+            });
+        var reply = new WebSocketReply
+        {
+            Text = "private fixture details",
+            StartAuthorizedSend = start =>
+            {
+                lock (authorizationGate) return start();
+            }
+        };
+
+        Assert.False(await guarded.SendReplyAsync(Encoding.UTF8.GetBytes(reply.Text), reply, default));
+        Assert.True(grantExpired);
+        Assert.Empty(socket.SentPayloads);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

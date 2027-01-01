@@ -1,7 +1,3 @@
-using System.Buffers.Binary;
-using System.Security.Cryptography;
-using System.Text;
-
 namespace Jibo.Cloud.Domain.Models;
 
 public sealed class WebSocketTurnState
@@ -9,6 +5,7 @@ public sealed class WebSocketTurnState
     private readonly object _replyOrder = new();
     private TaskCompletionSource? _finalization;
     private long _requestGeneration;
+    private long? _completedRecognitionGeneration;
     private string? _acceptedTransaction;
     private bool _hasAcceptedRequest;
     private string? _ambiguousListenTransaction;
@@ -16,9 +13,9 @@ public sealed class WebSocketTurnState
     private int _replyReservations;
     private bool _finalizingBufferedListen;
     public const int MaximumTransactionIdLength = 128;
-    // Fixed-size history. A collision can refuse a fresh text frame, but a retired ID is never forgotten.
-    private const int RetiredTransactionBitCount = 1 << 16;
-    private uint[]? _retiredTransactionBits;
+    internal const int MaximumRetiredTransactions = 8192;
+    private readonly HashSet<string> _retiredTransactions = new(StringComparer.Ordinal);
+    private bool _requiresRecognitionSessionRenewal;
     private CancellationTokenSource? _finalizationCancellation;
     private long _finalizingGeneration;
     private Task? _finalizationCancellationCompletion;
@@ -54,14 +51,23 @@ public sealed class WebSocketTurnState
         }
     }
 
-    public (string? Transaction, bool Superseded) ClassifyIncomingTransaction(string? transaction)
+    public (string? Transaction, bool Superseded, bool Completed) ClassifyIncomingTransaction(string? transaction)
     {
         lock (_replyOrder)
         {
             var current = _hasAcceptedRequest ? _acceptedTransaction : _transId;
-            return (current, transaction is not null && transaction != current &&
-                IsRetiredTransaction(transaction));
+            return (current,
+                transaction is not null && transaction != current && _retiredTransactions.Contains(transaction),
+                transaction is not null && transaction == current &&
+                    _completedRecognitionGeneration == _requestGeneration);
         }
+    }
+
+    public void MarkRecognitionComplete(long generation)
+    {
+        lock (_replyOrder)
+            if (generation == _requestGeneration)
+                _completedRecognitionGeneration = generation;
     }
 
     public long AcceptRequest(string? transaction = null)
@@ -73,12 +79,13 @@ public sealed class WebSocketTurnState
     {
         lock (_replyOrder)
         {
-            var reusesCurrent = transaction == _transId &&
+            var current = _hasAcceptedRequest ? _acceptedTransaction : _transId;
+            var reusesCurrent = transaction == current &&
                 (SawListen || AwaitingTurnCompletion || _finalization is not null ||
                  (_replyReservationGeneration == _requestGeneration && _replyReservations > 0));
             _ambiguousListenTransaction = transaction is not null &&
                 (reusesCurrent || _acceptedTransaction == transaction ||
-                 IsRetiredTransaction(transaction))
+                 _retiredTransactions.Contains(transaction))
                 ? transaction : null;
             return AcceptReplyRequest(transaction, reserve, out reservation);
         }
@@ -156,34 +163,17 @@ public sealed class WebSocketTurnState
         _hasAcceptedRequest = true;
         _acceptedTransaction = transaction;
         if (_ambiguousListenTransaction != transaction) _ambiguousListenTransaction = null;
-        if (previous is not null && previous != transaction) RememberRetiredTransaction(previous);
+        if (previous is not null && previous != transaction && !_requiresRecognitionSessionRenewal)
+        {
+            _retiredTransactions.Add(previous);
+            _requiresRecognitionSessionRenewal = _retiredTransactions.Count >= MaximumRetiredTransactions;
+        }
         return ++_requestGeneration;
     }
 
-    private bool IsRetiredTransaction(string transaction)
+    public bool RequiresRecognitionSessionRenewal
     {
-        if (_retiredTransactionBits is not { } bits) return false;
-        return VisitRetiredTransactionBits(bits, transaction, insert: false);
-    }
-
-    private void RememberRetiredTransaction(string transaction)
-    {
-        _retiredTransactionBits ??= new uint[RetiredTransactionBitCount / 32];
-        VisitRetiredTransactionBits(_retiredTransactionBits, transaction, insert: true);
-    }
-
-    private static bool VisitRetiredTransactionBits(uint[] bits, string transaction, bool insert)
-    {
-        Span<byte> digest = stackalloc byte[32];
-        SHA256.HashData(Encoding.UTF8.GetBytes(transaction), digest);
-        for (var offset = 0; offset < 8; offset += 2)
-        {
-            var bit = BinaryPrimitives.ReadUInt16LittleEndian(digest[offset..]);
-            var mask = 1u << (bit % 32);
-            if (insert) bits[bit / 32] |= mask;
-            else if ((bits[bit / 32] & mask) == 0) return false;
-        }
-        return true;
+        get { lock (_replyOrder) return _requiresRecognitionSessionRenewal; }
     }
 
     public bool TryMutateCurrentRequest(long generation, string? transaction, Action mutate)
@@ -247,7 +237,8 @@ public sealed class WebSocketTurnState
     }
 
     private bool Matches(long generation, string? transactionId, ReportContext? context) =>
-        generation == _requestGeneration && string.Equals(_transId, transactionId, StringComparison.Ordinal)
+        !_requiresRecognitionSessionRenewal && generation == _requestGeneration &&
+        string.Equals(_transId, transactionId, StringComparison.Ordinal)
         && (context is null || ReferenceEquals(_reportContext, context));
 
     private static async ValueTask<bool> AwaitSendAsync(ValueTask send)

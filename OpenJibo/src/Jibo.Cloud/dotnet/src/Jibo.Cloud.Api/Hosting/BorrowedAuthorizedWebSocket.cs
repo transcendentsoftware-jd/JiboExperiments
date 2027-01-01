@@ -3,7 +3,7 @@ namespace Jibo.Cloud.Api.Hosting;
 // The coordinator owns the inner socket. All send paths, including registry pushes,
 // go through the same connection/entitlement guard.
 internal sealed class BorrowedAuthorizedWebSocket(WebSocket inner, Func<CancellationToken, Task>? guard,
-    Action? ensureCurrentGrant = null) : WebSocket
+    Func<bool>? hasCurrentGrant = null, Action? onGrantExpired = null) : WebSocket
 {
  public override WebSocketCloseStatus? CloseStatus=>inner.CloseStatus;public override string? CloseStatusDescription=>inner.CloseStatusDescription;
  public override WebSocketState State=>inner.State;public override string? SubProtocol=>inner.SubProtocol;
@@ -23,10 +23,21 @@ internal sealed class BorrowedAuthorizedWebSocket(WebSocket inner, Func<Cancella
      Jibo.Cloud.Domain.Models.WebSocketReply reply, CancellationToken cancellationToken)
  {
      if (guard is not null) await guard(cancellationToken);
-     return await reply.SendAsync(() =>
+     try
      {
-         ensureCurrentGrant?.Invoke();
-         return inner.SendAsync(payload, WebSocketMessageType.Text, true, cancellationToken);
-     }, cancellationToken, guard);
+         return await reply.SendAsync(() =>
+         {
+             if (hasCurrentGrant?.Invoke() == false) throw new GrantExpiredBeforeSendException();
+             return inner.SendAsync(payload, WebSocketMessageType.Text, true, cancellationToken);
+         }, cancellationToken, guard);
+     }
+     catch (GrantExpiredBeforeSendException)
+     {
+         // All reply and authorization locks have unwound before teardown runs.
+         onGrantExpired?.Invoke();
+         return false;
+     }
  }
+
+ private sealed class GrantExpiredBeforeSendException : Exception { }
 }

@@ -45,14 +45,20 @@ public sealed class StockPrivateReportSpeakerVerifier(
         ReferenceEquals(store, authorityStore) && store.SupportsLocalReportCommitChecks &&
         (confirmations is not PortalStockReportConfirmationSource portal || portal.UsesAuthorityStore(store));
 
-    internal sealed record Authorization(StockReportConfirmation Proof, DateTimeOffset GrantExpiresUtc);
+    internal sealed record Authorization(StockReportConfirmation Proof, DateTimeOffset GrantExpiresUtc,
+        HubTokenCredentialBinding Credential, RuntimePairingCredentialEvidence Evidence);
 
     internal ValueTask<bool> TryStartApprovedSend(string hubToken, string turnId, Authorization authorization,
         Func<ValueTask<bool>> start) =>
         confirmations.TryStartConfirmedSend(hubToken, turnId, authorization.Proof, () =>
         {
             var now = clock.GetUtcNow();
-            return authorization.GrantExpiresUtc > now && authorization.Proof.ExpiresUtc > now
+            return authorization.GrantExpiresUtc > now && authorization.Proof.ExpiresUtc > now &&
+                   store.FindIssuedToken(hubToken) is { Kind: "hub" } issued && issued.Token == hubToken &&
+                   issued.DeviceId == authorization.Proof.DeviceId && issued.ExpiresUtc > now &&
+                   HubTokenCredentialBinding.TryRead(issued.Metadata, out var current) && current == authorization.Credential &&
+                   RuntimePairingCredentialEvidence.Read(issued.Metadata) == authorization.Evidence &&
+                   credentialRegistry.IsCurrentBinding(issued.Metadata, evidenceKey)
                 ? start() : ValueTask.FromResult(false);
         });
 
@@ -130,6 +136,6 @@ public sealed class StockPrivateReportSpeakerVerifier(
             !proof.Matches(current))
             return null;
 
-        return new Authorization(proof, grantExpiry);
+        return new Authorization(proof, grantExpiry, binding!, presented);
     }
 }

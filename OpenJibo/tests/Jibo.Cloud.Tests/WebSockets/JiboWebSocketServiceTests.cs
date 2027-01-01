@@ -11708,10 +11708,17 @@ public sealed class JiboWebSocketServiceTests
         var unknown = await SendAsync("CLIENT_ASR", nextTransaction, new { text = "What's on my calendar?" });
 
         var allowed = Assert.Single(recognized, reply => ReadReplyType(reply) == "SKILL_ACTION");
-        var denied = Assert.Single(unknown, reply => ReadReplyType(reply) == "SKILL_ACTION");
         Assert.Contains("Private appointment", allowed.Text);
-        Assert.Contains("recognize who", denied.Text);
-        Assert.DoesNotContain("Private appointment", denied.Text);
+        if (nextTransaction == "known")
+        {
+            Assert.Empty(unknown);
+        }
+        else
+        {
+            var denied = Assert.Single(unknown, reply => ReadReplyType(reply) == "SKILL_ACTION");
+            Assert.Contains("recognize who", denied.Text);
+            Assert.DoesNotContain("Private appointment", denied.Text);
+        }
 
         await SendAsync("CONTEXT", "pending-recognition", new
         {
@@ -12018,6 +12025,25 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Fact]
+    public async Task FullRecognitionHistoryClosesTheSessionBoundaryWithoutForgettingOldIds()
+    {
+        var state = new WebSocketTurnState { TransId = "old" };
+        state.AcceptRequest("old");
+        for (var index = 0; index < 8200; index++)
+            state.AcceptRequest($"next-{index}");
+
+        Assert.True(state.RequiresRecognitionSessionRenewal);
+        Assert.True(state.ClassifyIncomingTransaction("old").Superseded);
+        Assert.False(await state.SendCurrentReplyAsync(state.CurrentRequestGeneration, "old", null,
+            () => throw new InvalidOperationException("The old recognition session must close.")));
+
+        var replacement = new WebSocketTurnState();
+        replacement.AcceptListenRequest("fresh", false, out _);
+        Assert.False(replacement.RequiresRecognitionSessionRenewal);
+        Assert.False(replacement.HasAmbiguousListenRecognition("fresh"));
+    }
+
+    [Fact]
     public void PendingListenReplyKeepsItsGenerationUntilDeliveryOrAbandonment()
     {
         var state = new WebSocketTurnState { TransId = "listen" };
@@ -12146,6 +12172,7 @@ public sealed class JiboWebSocketServiceTests
         Assert.Equal(3000, session.TurnState.BufferedAudioBytes);
         var fresh = await SendAsync("""{"type":"CLIENT_ASR","transID":"fresh","data":{"text":"What time is it?"}}""");
         Assert.NotEmpty(fresh);
+        Assert.Empty(await SendAsync("""{"type":"CLIENT_ASR","transID":"fresh","data":{"text":"What time is it?"}}"""));
 
         var state = session.TurnState;
         state.IgnoreAdditionalAudioUntilUtc = DateTimeOffset.UtcNow.AddSeconds(10);

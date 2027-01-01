@@ -10,6 +10,7 @@ public sealed class StockPrivateReportSpeakerVerifierTests
 {
     [Theory]
     [InlineData("verified", true)]
+    [InlineData("hub-token-retired-before-send", true)]
     [InlineData("no-confirmation", false)]
     [InlineData("another-turn", false)]
     [InlineData("unknown-alias", false)]
@@ -89,6 +90,16 @@ public sealed class StockPrivateReportSpeakerVerifierTests
             scenario == "unknown-alias" ? "other-alias" : alias,
             scenario == "another-turn" ? "other-turn" : turn);
         Assert.Equal(allowed ? member : null, resolved);
+        if (scenario == "hub-token-retired-before-send")
+        {
+            var approval = await verifier.ResolveApprovalAsync(token, device, loop, alias, turn, default);
+            Assert.NotNull(approval);
+            Assert.True(await verifier.TryStartApprovedSend(token, turn, approval,
+                () => ValueTask.FromResult(true)));
+            store.ResetRobotIdentityAssociations();
+            Assert.False(await verifier.TryStartApprovedSend(token, turn, approval,
+                () => throw new InvalidOperationException("A retired token must not initiate delivery.")));
+        }
     }
     [Fact]
     public async Task ReplacingAnApprovalWithIdenticalDetailsCannotAuthorizeTheOriginalReply()

@@ -294,7 +294,8 @@ internal sealed class WebSocketRequestCoordinator(
         var connectionCancellation = connectionLifetime.Token;
         WebSocket socket=rawSocket;
         using var guardedSocket = accessSession is null ? null :
-            new BorrowedAuthorizedWebSocket(rawSocket, GuardLeaseAsync, EnsureCurrentGrant);
+            new BorrowedAuthorizedWebSocket(rawSocket, GuardLeaseAsync, () => accessSession.HasCurrentGrant,
+                AbortForExpiredGrant);
         if(guardedSocket is not null)socket=guardedSocket;
         transportMetrics.WebSocketConnectionOpened(kind);
         var connectionId = Guid.NewGuid().ToString("N");
@@ -408,7 +409,11 @@ internal sealed class WebSocketRequestCoordinator(
         void EnsureCurrentGrant()
         {
             connectionCancellation.ThrowIfCancellationRequested();
-            if (accessSession?.HasCurrentGrant != false) return;
+            if (accessSession?.HasCurrentGrant == false) AbortForExpiredGrant();
+        }
+
+        void AbortForExpiredGrant()
+        {
             connectionLifetime.Cancel();
             socket.Abort();
             throw new OperationCanceledException(connectionCancellation);
@@ -472,6 +477,22 @@ internal sealed class WebSocketRequestCoordinator(
                     if (notificationShutdown?.Task.IsCompleted == true)
                     {
                         await CloseNotificationForShutdownAsync(socket, pendingReceive, connectionId);
+                        break;
+                    }
+
+                    if ((kind is "neo-hub-listen" or "neo-hub-proactive") &&
+                        session.TurnState.RequiresRecognitionSessionRenewal)
+                    {
+                        await sendGate.WaitAsync(connectionLifetime.Token);
+                        try
+                        {
+                            await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure,
+                                "renew recognition session", connectionLifetime.Token);
+                        }
+                        finally
+                        {
+                            sendGate.Release();
+                        }
                         break;
                     }
 

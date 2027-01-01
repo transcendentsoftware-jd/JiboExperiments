@@ -316,8 +316,9 @@ public sealed class WebSocketTurnFinalizationService(
     {
         var transaction = TryReadTransId(text, out var incoming) ? incoming : null;
         var state = session.TurnState;
-        return state.HasAmbiguousListenRecognition(transaction) ||
-            state.ClassifyIncomingTransaction(transaction).Superseded;
+        var (_, superseded, completed) = state.ClassifyIncomingTransaction(transaction);
+        return state.HasAmbiguousListenRecognition(transaction) || superseded ||
+            (completed && transaction != state.TransId);
     }
 
     public static void ObserveIncomingMessage(CloudSession session, string? text)
@@ -535,8 +536,7 @@ public sealed class WebSocketTurnFinalizationService(
                 turnState.BufferedAudioBytes,
                 turnState.BufferedAudioChunkCount);
             var contextTransaction = TryReadTransId(envelope.Text, out var incoming) ? incoming : null;
-            if (turnState.HasAmbiguousListenRecognition(contextTransaction) ||
-                turnState.ClassifyIncomingTransaction(contextTransaction).Superseded) return [];
+            if (ShouldIgnoreListenContext(session, envelope.Text)) return [];
 
             turnState.SawContext = true;
             turnState.ReplaceReportContext(contextTransaction, ExtractDataPayload(envelope.Text));
@@ -702,11 +702,11 @@ public sealed class WebSocketTurnFinalizationService(
             !string.IsNullOrWhiteSpace(name);
         var state = session.TurnState;
         var transaction = TryReadTransId(envelope.Text, out var incoming) ? incoming : null;
-        var (currentTransaction, superseded) = state.ClassifyIncomingTransaction(transaction);
+        var (currentTransaction, superseded, completed) = state.ClassifyIncomingTransaction(transaction);
         var clientRecognition = messageType is "CLIENT_ASR" or "CLIENT_NLU";
         // A stock recognition frame carries no capture identifier besides transID.
         // Reused IDs can still carry audio, which the server buffers for the new LISTEN.
-        if (clientRecognition && (superseded || state.HasAmbiguousListenRecognition(transaction))) return [];
+        if (clientRecognition && (superseded || completed || state.HasAmbiguousListenRecognition(transaction))) return [];
 
         var newTransaction = transaction is not null && transaction != currentTransaction;
         var continuation = clientRecognition && !newTransaction && string.IsNullOrWhiteSpace(transcript) && !hasIntent;
@@ -720,7 +720,7 @@ public sealed class WebSocketTurnFinalizationService(
         IDisposable? reservation = null;
         var acceptedGeneration = continuation ? state.BufferedRequestGeneration :
             state.AcceptReplyRequest(transaction, send is not null, out reservation);
-        if (send is not null && (privateReportSpeakerVerifier is not null || state.IsFinalizing))
+        if (send is not null)
         {
             _ = PublishDirectTurnAsync(session, envelope, messageType, acceptedGeneration, replacing, preserveListenContext,
                 reservation, send, cancellationToken);
@@ -1537,6 +1537,9 @@ public sealed class WebSocketTurnFinalizationService(
         {
             var replies = await FinalizeTurnCoreAsync(session, envelope, messageType, allowFallbackOnMissingTranscript,
                 cancellationToken, generation, directRequest, replacing, preserveListenContext);
+            if (replies.Count > 0 && !state.AwaitingTurnCompletion &&
+                (!directRequest || messageType is "CLIENT_NLU" or "CLIENT_ASR"))
+                state.MarkRecognitionComplete(generation);
             var fencedReplies = replies.Select(FenceReply).ToArray();
             if (reservation is null || fencedReplies.Length == 0) return fencedReplies;
 
@@ -2851,6 +2854,7 @@ public sealed class WebSocketTurnFinalizationService(
             }))
                 return [];
 
+            turnState.MarkRecognitionComplete(generation);
             if (reservation is null) return replies;
             var batch = new ReservedWebSocketReplies(replies, reservation);
             reservation = null;
