@@ -12063,7 +12063,7 @@ public sealed class JiboWebSocketServiceTests
         Assert.NotNull(session);
         Assert.True(session.Metadata.TryGetValue(stateKey, out stateValue));
         Assert.Equal("idle", stateValue?.ToString());
-        Assert.Equal("recognition", session.Metadata[PersonalReportOrchestrator.LastServiceErrorMetadataKey]);
+        Assert.Equal("all", session.Metadata[PersonalReportOrchestrator.LastServiceErrorMetadataKey]);
     }
 
     [Fact]
