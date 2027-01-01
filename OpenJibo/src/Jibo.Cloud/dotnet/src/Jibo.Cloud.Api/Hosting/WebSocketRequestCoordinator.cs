@@ -844,7 +844,7 @@ internal sealed class WebSocketRequestCoordinator(
             var sent = socket is BorrowedAuthorizedWebSocket guarded
                 ? await guarded.SendReplyAsync(payload, reply, cancellationToken)
                 : await reply.SendAsync(() => socket.SendAsync(payload.AsMemory(), WebSocketMessageType.Text, true,
-                    cancellationToken), cancellationToken);
+                    cancellationToken), cancellationToken, beforeSend);
             if (!sent) continue;
             transportMetrics.WebSocketMessage("out", socketKind, "text-json",
                 SocketMessageTypeReader.Read(reply.Text), payload.Length);

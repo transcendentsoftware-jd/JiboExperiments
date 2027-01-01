@@ -545,6 +545,45 @@ public sealed partial class WebSocketRequestCoordinatorTests
         else Assert.Equal("EOS", Encoding.UTF8.GetString(Assert.Single(socket.SentPayloads)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PrivateReplyRechecksLeaseAndApprovalAfterAsyncSpeakerVerification(bool replaceLease)
+    {
+        using var socket = new FakeWebSocket();
+        var verified = false;
+        var approved = true;
+        var leaseChecks = 0;
+        using var guarded = new BorrowedAuthorizedWebSocket(socket, _ =>
+        {
+            leaseChecks++;
+            if (!verified) return Task.CompletedTask;
+            if (replaceLease) throw new OperationCanceledException();
+            approved = false;
+            return Task.CompletedTask;
+        });
+        var reply = new WebSocketReply
+        {
+            Text = "private fixture details",
+            RevalidateBeforeSendAsync = async _ =>
+            {
+                await Task.Yield();
+                verified = true;
+                return true;
+            },
+            CanCommitSend = () => approved
+        };
+
+        if (replaceLease)
+            await Assert.ThrowsAsync<OperationCanceledException>(() => guarded.SendReplyAsync(
+                Encoding.UTF8.GetBytes(reply.Text), reply, default).AsTask());
+        else
+            Assert.False(await guarded.SendReplyAsync(Encoding.UTF8.GetBytes(reply.Text), reply, default));
+
+        Assert.Equal(2, leaseChecks);
+        Assert.Empty(socket.SentPayloads);
+    }
+
     private static string IssueLeaseBoundToken(InMemoryCloudStateStore store, bool bound = true) =>
         store.IssueHubToken("lease-robot", useDefaultRobot: false, credentialBinding: bound
             ? new HubTokenCredentialBinding(AwsSigV4RequestVerifier.CreateAccessKeyFingerprint(store.GetAccount().AccessKeyId), DateTimeOffset.UtcNow, false) : null);

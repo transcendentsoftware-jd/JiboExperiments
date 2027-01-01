@@ -8,6 +8,9 @@ namespace Jibo.Cloud.Application.Services;
 public interface IStockReportConfirmationSource
 {
     Task<StockReportConfirmation?> ReadAsync(string exactHubToken, string turnId, CancellationToken cancellationToken);
+
+    // This check runs after the final transport await and must use process-local state.
+    bool HasUnexpiredConfirmation(string exactHubToken, string turnId);
 }
 
 public sealed record StockReportConfirmation(
@@ -32,6 +35,9 @@ public sealed class StockPrivateReportSpeakerVerifier(
     internal bool HasCurrentOwnerApproval(string hubToken, string turnId) =>
         confirmations is not PortalStockReportConfirmationSource portal ||
         portal.HasCurrentOwnerConfirmation(hubToken, turnId);
+
+    internal bool HasUnexpiredOwnerApproval(string hubToken, string turnId) =>
+        confirmations.HasUnexpiredConfirmation(hubToken, turnId);
 
     internal async Task RequestConfirmationAsync(string hubToken, string deviceId, string loopId, string speaker,
         string turnId, Func<bool> isTurnCurrent, CancellationToken cancellationToken)

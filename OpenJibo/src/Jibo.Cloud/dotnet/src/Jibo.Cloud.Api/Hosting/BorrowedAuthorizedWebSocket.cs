@@ -22,6 +22,7 @@ internal sealed class BorrowedAuthorizedWebSocket(WebSocket inner,Func<Cancellat
      Jibo.Cloud.Domain.Models.WebSocketReply reply, CancellationToken cancellationToken)
  {
      if (guard is not null) await guard(cancellationToken);
-     return await reply.SendAsync(() => inner.SendAsync(payload, WebSocketMessageType.Text, true, cancellationToken), cancellationToken);
+     return await reply.SendAsync(() => inner.SendAsync(payload, WebSocketMessageType.Text, true, cancellationToken),
+         cancellationToken, guard);
  }
 }

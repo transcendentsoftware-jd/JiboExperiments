@@ -58,6 +58,14 @@ public sealed class InMemoryStockReportConfirmationStore(TimeProvider clock) : I
         }
     }
 
+    public bool HasUnexpiredConfirmation(string exactHubToken, string turnId)
+    {
+        if (!TryGetKey(exactHubToken, turnId, out var key)) return false;
+        lock (_sync)
+            return _confirmations.TryGetValue(key, out var record) && record.Proof.ExpiresUtc > clock.GetUtcNow() &&
+                record.IsListenCurrent();
+    }
+
     public void RevokeTurn(string exactHubToken, string turnId)
     {
         if (!TryGetKey(exactHubToken, turnId, out var key)) return;

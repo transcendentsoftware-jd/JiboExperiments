@@ -217,6 +217,7 @@ public sealed partial class JiboInteractionService
         internal HubTokenCredentialBinding? Credential { get; init; }
         internal Func<bool>? IsCurrent { get; init; }
         internal Func<CancellationToken, Task<bool>>? RevalidateAsync { get; set; }
+        internal Func<bool>? CanCommitSend { get; set; }
         internal string? AuthorizedMemberId { get; set; }
     }
 
@@ -264,13 +265,17 @@ public sealed partial class JiboInteractionService
             (recognition.AuthorizedMemberId is { } earlier && earlier != members[0])) return (null, false);
 
         var canonicalMemberId = members[0];
+        bool IsMemberEligible() =>
+            ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint)?.LoopId == loop.LoopId &&
+            FindEligibleMembers(canonicalMemberId) is [var current] && current == canonicalMemberId;
+
         async Task<bool> RevalidateAsync(CancellationToken cancellation) =>
             recognition.IsCurrent?.Invoke() != false &&
             await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellation) &&
-            ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint)?.LoopId == loop.LoopId &&
-            FindEligibleMembers(canonicalMemberId) is [var current] && current == canonicalMemberId &&
+            IsMemberEligible() &&
             string.Equals(await privateReportSpeakerVerifier.ResolveMemberAsync(token, recognition.DeviceId, loop.LoopId,
                 speaker, turn.TurnId, cancellation), canonicalMemberId, StringComparison.OrdinalIgnoreCase) &&
+            IsMemberEligible() &&
             (privateReportSpeakerVerifier is not StockPrivateReportSpeakerVerifier stockVerifier ||
              stockVerifier.HasCurrentOwnerApproval(token, turn.TurnId)) &&
             recognition.IsCurrent?.Invoke() != false;
@@ -286,6 +291,8 @@ public sealed partial class JiboInteractionService
 
         recognition.AuthorizedMemberId = canonicalMemberId;
         recognition.RevalidateAsync ??= RevalidateAsync;
+        if (privateReportSpeakerVerifier is StockPrivateReportSpeakerVerifier stockSpeaker)
+            recognition.CanCommitSend ??= () => stockSpeaker.HasUnexpiredOwnerApproval(token, turn.TurnId);
 
         return (new TurnContext
         {

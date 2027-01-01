@@ -12122,6 +12122,13 @@ public sealed class JiboWebSocketServiceTests
         Assert.Empty(await SendAsync("""{"type":"LISTEN","transID":"fresh","data":{"rules":["launch"]}}"""));
         var fresh = await SendAsync("""{"type":"CLIENT_ASR","transID":"fresh","data":{"text":"What time is it?"}}""");
         Assert.NotEmpty(fresh);
+
+        var state = session.TurnState;
+        state.IgnoreAdditionalAudioUntilUtc = DateTimeOffset.UtcNow.AddSeconds(10);
+        await SendAsync("""{"type":"LISTEN","transID":"fresh","data":{"rules":["launch"]}}""");
+        Assert.Null(state.IgnoreAdditionalAudioUntilUtc);
+        Assert.Empty(await SendAsync(audio: new byte[3000]));
+        Assert.Equal(3000, state.BufferedAudioBytes);
         calendar.VerifyNoOtherCalls();
     }
 

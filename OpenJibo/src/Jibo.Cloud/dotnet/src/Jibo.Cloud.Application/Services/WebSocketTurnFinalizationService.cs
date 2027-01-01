@@ -902,7 +902,8 @@ public sealed class WebSocketTurnFinalizationService(
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (generation != turnState.CurrentRequestGeneration) return [];
-                var replacing = turnState.SawListen || turnState.BufferedAudioBytes > 0 || turnState.AwaitingTurnCompletion;
+                var replacing = turnState.SawListen || turnState.BufferedAudioBytes > 0 ||
+                    turnState.AwaitingTurnCompletion || turnState.HasAmbiguousListenRecognition(transaction);
                 if (replacing)
                 {
                     ResetBufferedAudio(session);
@@ -1512,6 +1513,7 @@ public sealed class WebSocketTurnFinalizationService(
                 DelayMs = reply.DelayMs,
                 CanSend = reply.CanSend,
                 RevalidateBeforeSendAsync = reply.RevalidateBeforeSendAsync,
+                CanCommitSend = reply.CanCommitSend,
                 SendIfCurrentAsync = start => state.SendCurrentReplyAsync(generation, transaction, null, start)
             };
 
@@ -2420,6 +2422,7 @@ public sealed class WebSocketTurnFinalizationService(
                         CanSend = isPrivate ? IsReportContextCurrent : null,
                         RevalidateBeforeSendAsync = isPrivate && reportRecognition?.RevalidateAsync is { } revalidate
                             ? cancellation => RevalidatePrivateReplyAsync(revalidate, cancellation) : null,
+                        CanCommitSend = isPrivate ? reportRecognition?.CanCommitSend : null,
                         SendIfCurrentAsync = start => turnState.SendCurrentReplyAsync(generation, startingTransId,
                             isPrivate ? recognitionContext : null, start)
                     };

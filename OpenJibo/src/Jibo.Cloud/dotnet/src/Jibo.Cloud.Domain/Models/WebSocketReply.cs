@@ -15,14 +15,22 @@ public sealed class WebSocketReply
     [System.Text.Json.Serialization.JsonIgnore]
     public Func<CancellationToken, Task<bool>>? RevalidateBeforeSendAsync { get; init; }
 
-    public async ValueTask<bool> SendAsync(Func<ValueTask> startSend, CancellationToken cancellationToken = default)
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<bool>? CanCommitSend { get; init; }
+
+    public async ValueTask<bool> SendAsync(Func<ValueTask> startSend, CancellationToken cancellationToken = default,
+        Func<CancellationToken, Task>? recheckTransport = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (CanSend?.Invoke() == false ||
-            (RevalidateBeforeSendAsync is not null && !await RevalidateBeforeSendAsync(cancellationToken)))
-            return false;
-        if (SendIfCurrentAsync is not null) return await SendIfCurrentAsync(startSend);
         if (CanSend?.Invoke() == false) return false;
+        if (RevalidateBeforeSendAsync is not null)
+        {
+            if (!await RevalidateBeforeSendAsync(cancellationToken)) return false;
+            if (recheckTransport is not null) await recheckTransport(cancellationToken);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        if (CanCommitSend?.Invoke() == false || CanSend?.Invoke() == false) return false;
+        if (SendIfCurrentAsync is not null) return await SendIfCurrentAsync(startSend);
         await startSend();
         return true;
     }
