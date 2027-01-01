@@ -18,6 +18,9 @@ public sealed class WebSocketReply
     [System.Text.Json.Serialization.JsonIgnore]
     public Func<bool>? CanCommitSend { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<Func<ValueTask<bool>>, ValueTask<bool>>? StartAuthorizedSend { get; init; }
+
     public async ValueTask<bool> SendAsync(Func<ValueTask> startSend, CancellationToken cancellationToken = default,
         Func<CancellationToken, Task>? recheckTransport = null)
     {
@@ -29,10 +32,16 @@ public sealed class WebSocketReply
             if (recheckTransport is not null) await recheckTransport(cancellationToken);
         }
         cancellationToken.ThrowIfCancellationRequested();
-        if (CanCommitSend?.Invoke() == false || CanSend?.Invoke() == false) return false;
-        if (SendIfCurrentAsync is not null) return await SendIfCurrentAsync(startSend);
-        await startSend();
-        return true;
+        return await (StartAuthorizedSend?.Invoke(Start) ?? Start());
+
+        async ValueTask<bool> Start()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (CanCommitSend?.Invoke() == false || CanSend?.Invoke() == false) return false;
+            if (SendIfCurrentAsync is not null) return await SendIfCurrentAsync(startSend);
+            await startSend();
+            return true;
+        }
     }
 }
 /// <summary>Keeps the turn reserved until the transport sends or discards the full batch.</summary>

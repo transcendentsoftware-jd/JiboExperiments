@@ -18,6 +18,7 @@ public sealed class PortalSessionService
 
     private readonly byte[] _signingKey;
     private readonly TimeProvider _timeProvider;
+    private readonly object _accountRevocationGate = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedTokens =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -105,14 +106,18 @@ public sealed class PortalSessionService
         if (string.IsNullOrWhiteSpace(token)) return;
 
         var normalizedToken = token.Trim();
-        if (!TryParseToken(normalizedToken, out var payload))
-        {
-            _revokedTokens[normalizedToken] = _timeProvider.GetUtcNow().Add(SessionLifetime);
-            return;
-        }
-
-        _revokedTokens[normalizedToken] = DateTimeOffset.FromUnixTimeSeconds(payload.ExpiresAtUtc);
+        var expiresAt = TryParseToken(normalizedToken, out var payload)
+            ? DateTimeOffset.FromUnixTimeSeconds(payload.ExpiresAtUtc)
+            : _timeProvider.GetUtcNow().Add(SessionLifetime);
+        lock (_accountRevocationGate) _revokedTokens[normalizedToken] = expiresAt;
         PurgeRevocations();
+    }
+
+    internal ValueTask<bool> TryStartWithAccountSession(string token, string userId, Func<ValueTask<bool>> start)
+    {
+        lock (_accountRevocationGate)
+            return TryGetSession(token) is { Kind: AccountSessionKind, UserId: { } current } && current == userId
+                ? start() : ValueTask.FromResult(false);
     }
 
     public string CreateRobotMergePreviewToken(

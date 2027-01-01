@@ -34,7 +34,11 @@ public sealed class InMemoryStockReportConfirmationStore(TimeProvider clock) : I
                 _confirmations.Remove(expired);
             return _confirmations.Count < Capacity &&
                    _confirmations.TryAdd(key,
-                       (confirmation with { ListenSessionBinding = [.. confirmation.ListenSessionBinding] }, isListenCurrent));
+                       (confirmation with
+                       {
+                           ApprovalId = Guid.NewGuid(),
+                           ListenSessionBinding = [.. confirmation.ListenSessionBinding]
+                       }, isListenCurrent));
         }
     }
 
@@ -58,12 +62,14 @@ public sealed class InMemoryStockReportConfirmationStore(TimeProvider clock) : I
         }
     }
 
-    public bool HasUnexpiredConfirmation(string exactHubToken, string turnId)
+    public ValueTask<bool> TryStartConfirmedSend(string exactHubToken, string turnId, StockReportConfirmation expected,
+        Func<ValueTask<bool>> start)
     {
-        if (!TryGetKey(exactHubToken, turnId, out var key)) return false;
+        if (!TryGetKey(exactHubToken, turnId, out var key)) return ValueTask.FromResult(false);
         lock (_sync)
             return _confirmations.TryGetValue(key, out var record) && record.Proof.ExpiresUtc > clock.GetUtcNow() &&
-                record.IsListenCurrent();
+                   record.IsListenCurrent() && expected.Matches(record.Proof)
+                ? start() : ValueTask.FromResult(false);
     }
 
     public void RevokeTurn(string exactHubToken, string turnId)

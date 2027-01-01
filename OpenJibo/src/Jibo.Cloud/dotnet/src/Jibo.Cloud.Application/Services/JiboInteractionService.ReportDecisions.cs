@@ -217,7 +217,7 @@ public sealed partial class JiboInteractionService
         internal HubTokenCredentialBinding? Credential { get; init; }
         internal Func<bool>? IsCurrent { get; init; }
         internal Func<CancellationToken, Task<bool>>? RevalidateAsync { get; set; }
-        internal Func<bool>? CanCommitSend { get; set; }
+        internal Func<Func<ValueTask<bool>>, ValueTask<bool>>? StartAuthorizedSend { get; set; }
         internal string? AuthorizedMemberId { get; set; }
     }
 
@@ -225,8 +225,8 @@ public sealed partial class JiboInteractionService
         TurnContext turn, CancellationToken cancellationToken)
     {
         if (privateReportSpeakerVerifier is null ||
-            (privateReportSpeakerVerifier is StockPrivateReportSpeakerVerifier &&
-             cloudStateStore?.SupportsLocalReportCommitChecks != true))
+            (privateReportSpeakerVerifier is StockPrivateReportSpeakerVerifier stock &&
+             !stock.SupportsLocalCommitFor(cloudStateStore)))
             return (null, true);
 
         if (cloudStateStore is null ||
@@ -241,15 +241,23 @@ public sealed partial class JiboInteractionService
             !await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellationToken))
             return (null, false);
 
+        var stockVerifier = privateReportSpeakerVerifier as StockPrivateReportSpeakerVerifier;
+        StockPrivateReportSpeakerVerifier.Authorization? approval = null;
         string? memberId;
         try
         {
-            if (privateReportSpeakerVerifier is StockPrivateReportSpeakerVerifier stock && recognition.IsCurrent is { } currentTurn)
-                await stock.RequestConfirmationAsync(token, recognition.DeviceId, loop.LoopId, speaker, turn.TurnId,
-                    currentTurn, cancellationToken);
-
-            memberId = await privateReportSpeakerVerifier.ResolveMemberAsync(
-                token, recognition.DeviceId, loop.LoopId, speaker, turn.TurnId, cancellationToken);
+            if (stockVerifier is null)
+                memberId = await privateReportSpeakerVerifier.ResolveMemberAsync(
+                    token, recognition.DeviceId, loop.LoopId, speaker, turn.TurnId, cancellationToken);
+            else
+            {
+                if (recognition.IsCurrent is { } currentTurn)
+                    await stockVerifier.RequestConfirmationAsync(token, recognition.DeviceId, loop.LoopId, speaker,
+                        turn.TurnId, currentTurn, cancellationToken);
+                approval = await stockVerifier.ResolveApprovalAsync(token, recognition.DeviceId, loop.LoopId, speaker,
+                    turn.TurnId, cancellationToken);
+                memberId = approval?.Proof.MemberId;
+            }
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -272,15 +280,23 @@ public sealed partial class JiboInteractionService
             ResolvePrivateReportLoop(recognition, credential.CredentialFingerprint)?.LoopId == loop.LoopId &&
             FindEligibleMembers(canonicalMemberId) is [var current] && current == canonicalMemberId;
 
+        async Task<bool> IsSpeakerStillApprovedAsync(CancellationToken cancellation)
+        {
+            if (stockVerifier is null)
+                return string.Equals(await privateReportSpeakerVerifier.ResolveMemberAsync(token, recognition.DeviceId,
+                    loop.LoopId, speaker, turn.TurnId, cancellation), canonicalMemberId, StringComparison.OrdinalIgnoreCase);
+
+            var current = await stockVerifier.ResolveApprovalAsync(token, recognition.DeviceId, loop.LoopId, speaker,
+                turn.TurnId, cancellation);
+            return approval?.Proof.Matches(current?.Proof) == true;
+        }
+
         async Task<bool> RevalidateAsync(CancellationToken cancellation) =>
             recognition.IsCurrent?.Invoke() != false &&
             await cloudStateStore.IsHubTokenCredentialBindingCurrentAsync(token, credential, cancellation) &&
             IsMemberEligible() &&
-            string.Equals(await privateReportSpeakerVerifier.ResolveMemberAsync(token, recognition.DeviceId, loop.LoopId,
-                speaker, turn.TurnId, cancellation), canonicalMemberId, StringComparison.OrdinalIgnoreCase) &&
+            await IsSpeakerStillApprovedAsync(cancellation) &&
             IsMemberEligible() &&
-            (privateReportSpeakerVerifier is not StockPrivateReportSpeakerVerifier stockVerifier ||
-             stockVerifier.HasCurrentOwnerApproval(token, turn.TurnId)) &&
             recognition.IsCurrent?.Invoke() != false;
 
         try
@@ -294,12 +310,10 @@ public sealed partial class JiboInteractionService
 
         recognition.AuthorizedMemberId = canonicalMemberId;
         recognition.RevalidateAsync ??= RevalidateAsync;
-        if (privateReportSpeakerVerifier is StockPrivateReportSpeakerVerifier stockSpeaker)
-            recognition.CanCommitSend ??= () =>
-                cloudStateStore.SupportsLocalReportCommitChecks &&
-                IsMemberEligible() &&
-                stockSpeaker.HasCurrentOwnerApproval(token, turn.TurnId) &&
-                stockSpeaker.HasUnexpiredOwnerApproval(token, turn.TurnId);
+        if (stockVerifier is not null && approval is { } approved)
+            recognition.StartAuthorizedSend ??= start => cloudStateStore.TryStartLocalReportSend(() =>
+                IsMemberEligible() ? stockVerifier.TryStartApprovedSend(token, turn.TurnId, approved, start)
+                    : ValueTask.FromResult(false));
 
         return (new TurnContext
         {

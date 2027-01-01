@@ -90,4 +90,22 @@ public sealed class StockPrivateReportSpeakerVerifierTests
             scenario == "another-turn" ? "other-turn" : turn);
         Assert.Equal(allowed ? member : null, resolved);
     }
+    [Fact]
+    public async Task ReplacingAnApprovalWithIdenticalDetailsCannotAuthorizeTheOriginalReply()
+    {
+        var source = new InMemoryStockReportConfirmationStore(TimeProvider.System);
+        var confirmation = new StockReportConfirmation(Guid.NewGuid(), "robot", "loop", "speaker", "member",
+            new byte[32], DateTimeOffset.UtcNow.AddSeconds(25));
+        Assert.True(source.RecordConfirmedTurn("hub-token", "turn", confirmation, () => true));
+        var original = Assert.IsType<StockReportConfirmation>(await source.ReadAsync("hub-token", "turn", default));
+        source.RevokeTurn("hub-token", "turn");
+        Assert.True(source.RecordConfirmedTurn("hub-token", "turn", confirmation, () => true));
+        var replacement = Assert.IsType<StockReportConfirmation>(await source.ReadAsync("hub-token", "turn", default));
+
+        Assert.NotEqual(original.ApprovalId, replacement.ApprovalId);
+        Assert.False(await source.TryStartConfirmedSend("hub-token", "turn", original,
+            () => throw new InvalidOperationException("Replaced approval must not send.")));
+        Assert.True(await source.TryStartConfirmedSend("hub-token", "turn", replacement, () => ValueTask.FromResult(true)));
+    }
+
 }

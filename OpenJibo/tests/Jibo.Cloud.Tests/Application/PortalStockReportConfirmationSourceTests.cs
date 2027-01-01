@@ -204,6 +204,47 @@ public sealed class PortalStockReportConfirmationSourceTests
         calendar.VerifyAll();
     }
 
+    [Fact]
+    public async Task PortalLogoutWaitsForSendInitiationAndDoesNotWaitForTheSocketWrite()
+    {
+        using var fixture = new Fixture();
+        using var startEntered = new ManualResetEventSlim();
+        using var allowStart = new ManualResetEventSlim();
+        using var logoutEntered = new ManualResetEventSlim();
+        var write = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var owner = fixture.Portal.TryGetSession(fixture.OwnerToken);
+        Assert.NotNull(owner);
+        var send = Task.Run(async () => await fixture.Portal.TryStartWithAccountSession(fixture.OwnerToken, owner.UserId!, () =>
+        {
+            startEntered.Set();
+            Assert.True(allowStart.Wait(TimeSpan.FromSeconds(5)));
+            return new ValueTask<bool>(write.Task);
+        }));
+        Assert.True(startEntered.Wait(TimeSpan.FromSeconds(5)));
+
+        var logout = Task.Run(() =>
+        {
+            logoutEntered.Set();
+            fixture.Portal.RevokeSession(fixture.OwnerToken);
+        });
+        try
+        {
+            Assert.True(logoutEntered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.NotSame(logout, await Task.WhenAny(logout, Task.Delay(50)));
+        }
+        finally
+        {
+            allowStart.Set();
+        }
+
+        await logout.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(send.IsCompleted);
+        Assert.False(await fixture.Portal.TryStartWithAccountSession(fixture.OwnerToken, owner.UserId!,
+            () => throw new InvalidOperationException("Revoked owner must not send.")));
+        write.SetResult(true);
+        Assert.True(await send.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
     private sealed class Fixture : IDisposable
     {
         public const string Alias = "stock-enrolled-alias";

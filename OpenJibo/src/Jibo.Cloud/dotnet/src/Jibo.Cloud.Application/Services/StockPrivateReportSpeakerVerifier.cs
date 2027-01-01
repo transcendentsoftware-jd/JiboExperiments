@@ -9,14 +9,23 @@ public interface IStockReportConfirmationSource
 {
     Task<StockReportConfirmation?> ReadAsync(string exactHubToken, string turnId, CancellationToken cancellationToken);
 
-    // This check runs after the final transport await and must use process-local state.
-    bool HasUnexpiredConfirmation(string exactHubToken, string turnId);
+    // Called under the local roster/ownership gate. Start the send under the confirmation
+    // revocation gate, without holding either gate while the socket finishes writing.
+    ValueTask<bool> TryStartConfirmedSend(string exactHubToken, string turnId, StockReportConfirmation expected,
+        Func<ValueTask<bool>> start);
 }
 
 public sealed record StockReportConfirmation(
     Guid RobotId, string DeviceId, string LoopId, string StockSpeakerId, string MemberId,
     byte[] ListenSessionBinding, DateTimeOffset ExpiresUtc)
 {
+    public Guid ApprovalId { get; init; }
+
+    public bool Matches(StockReportConfirmation? other) =>
+        ApprovalId != Guid.Empty && other is not null &&
+        (other with { ListenSessionBinding = ListenSessionBinding }) == this &&
+        other.ListenSessionBinding.AsSpan().SequenceEqual(ListenSessionBinding);
+
     public override string ToString() => "StockReportConfirmation { redacted }";
 }
 
@@ -32,12 +41,20 @@ public sealed class StockPrivateReportSpeakerVerifier(
 {
     public bool AcceptsCredentialOnly => true;
 
-    internal bool HasCurrentOwnerApproval(string hubToken, string turnId) =>
-        confirmations is not PortalStockReportConfirmationSource portal ||
-        portal.HasCurrentOwnerConfirmation(hubToken, turnId);
+    internal bool SupportsLocalCommitFor(ICloudStateStore? authorityStore) =>
+        ReferenceEquals(store, authorityStore) && store.SupportsLocalReportCommitChecks &&
+        (confirmations is not PortalStockReportConfirmationSource portal || portal.UsesAuthorityStore(store));
 
-    internal bool HasUnexpiredOwnerApproval(string hubToken, string turnId) =>
-        confirmations.HasUnexpiredConfirmation(hubToken, turnId);
+    internal sealed record Authorization(StockReportConfirmation Proof, DateTimeOffset GrantExpiresUtc);
+
+    internal ValueTask<bool> TryStartApprovedSend(string hubToken, string turnId, Authorization authorization,
+        Func<ValueTask<bool>> start) =>
+        confirmations.TryStartConfirmedSend(hubToken, turnId, authorization.Proof, () =>
+        {
+            var now = clock.GetUtcNow();
+            return authorization.GrantExpiresUtc > now && authorization.Proof.ExpiresUtc > now
+                ? start() : ValueTask.FromResult(false);
+        });
 
     internal async Task RequestConfirmationAsync(string hubToken, string deviceId, string loopId, string speaker,
         string turnId, Func<bool> isTurnCurrent, CancellationToken cancellationToken)
@@ -71,7 +88,11 @@ public sealed class StockPrivateReportSpeakerVerifier(
     }
 
     public async Task<string?> ResolveMemberAsync(string hubToken, string deviceId, string loopId,
-        string claimedSpeakerId, string requestId, CancellationToken cancellationToken = default)
+        string claimedSpeakerId, string requestId, CancellationToken cancellationToken = default) =>
+        (await ResolveApprovalAsync(hubToken, deviceId, loopId, claimedSpeakerId, requestId, cancellationToken))?.Proof.MemberId;
+
+    internal async Task<Authorization?> ResolveApprovalAsync(string hubToken, string deviceId, string loopId,
+        string claimedSpeakerId, string requestId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!credentialRegistry.Required || !credentialRegistry.IsReady || !runtimeAccess.Enabled ||
@@ -106,10 +127,9 @@ public sealed class StockPrivateReportSpeakerVerifier(
 
         var current = await confirmations.ReadAsync(hubToken, requestId, cancellationToken);
         if (current is null || current.ExpiresUtc <= clock.GetUtcNow() || grantExpiry <= clock.GetUtcNow() ||
-            (current with { ListenSessionBinding = proof.ListenSessionBinding }) != proof ||
-            !current.ListenSessionBinding.AsSpan().SequenceEqual(proof.ListenSessionBinding))
+            !proof.Matches(current))
             return null;
 
-        return proof.MemberId;
+        return new Authorization(proof, grantExpiry);
     }
 }

@@ -1515,6 +1515,7 @@ public sealed class WebSocketTurnFinalizationService(
                 CanSend = reply.CanSend,
                 RevalidateBeforeSendAsync = reply.RevalidateBeforeSendAsync,
                 CanCommitSend = reply.CanCommitSend,
+                StartAuthorizedSend = reply.StartAuthorizedSend,
                 SendIfCurrentAsync = start => state.SendCurrentReplyAsync(generation, transaction, null, start)
             };
 
@@ -2423,7 +2424,7 @@ public sealed class WebSocketTurnFinalizationService(
                         CanSend = isPrivate ? IsReportContextCurrent : null,
                         RevalidateBeforeSendAsync = isPrivate && reportRecognition?.RevalidateAsync is { } revalidate
                             ? cancellation => RevalidatePrivateReplyAsync(revalidate, cancellation) : null,
-                        CanCommitSend = isPrivate ? reportRecognition?.CanCommitSend : null,
+                        StartAuthorizedSend = isPrivate ? reportRecognition?.StartAuthorizedSend : null,
                         SendIfCurrentAsync = start => turnState.SendCurrentReplyAsync(generation, startingTransId,
                             isPrivate ? recognitionContext : null, start)
                     };

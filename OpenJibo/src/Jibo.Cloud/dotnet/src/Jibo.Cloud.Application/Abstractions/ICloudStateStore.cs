@@ -8,6 +8,9 @@ public interface ICloudStateStore
     // Opt in only when ownership and roster reads use authoritative process-local state.
     bool SupportsLocalReportCommitChecks => false;
 
+    // Invoke the send initiation synchronously under the same gate as local authority mutations.
+    ValueTask<bool> TryStartLocalReportSend(Func<ValueTask<bool>> startIfCurrent) => ValueTask.FromResult(false);
+
     // Identity candidate lookup is bounded by each production implementation.
     PersistenceStateInfo GetPersistenceStateInfo();
     void LoadPersistedState();

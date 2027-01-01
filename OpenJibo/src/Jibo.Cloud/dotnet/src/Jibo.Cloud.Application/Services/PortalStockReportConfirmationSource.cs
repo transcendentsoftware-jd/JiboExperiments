@@ -20,6 +20,8 @@ public sealed class PortalStockReportConfirmationSource(
     private readonly Dictionary<string, Enrollment> _enrollments = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Challenge> _challenges = new(StringComparer.Ordinal);
 
+    internal bool UsesAuthorityStore(ICloudStateStore authorityStore) => ReferenceEquals(store, authorityStore);
+
     // Trusted setup supplies the independently reviewed alias and canonical member, not a wire roster.
     internal bool EnrollOwner(string accountToken, RuntimeAccessIdentity robot, string loopId, string stockSpeakerId,
         string memberId)
@@ -131,34 +133,31 @@ public sealed class PortalStockReportConfirmationSource(
             if (!IsCurrentLocked(challenge)) return null;
             var enrollment = challenge.Enrollment;
             return new StockReportConfirmation(enrollment.Robot.RobotId, enrollment.Robot.DeviceId, enrollment.LoopId,
-                enrollment.StockSpeakerId, enrollment.MemberId, [.. challenge.LeaseBinding], challenge.ExpiresUtc);
+                enrollment.StockSpeakerId, enrollment.MemberId, [.. challenge.LeaseBinding], challenge.ExpiresUtc)
+                { ApprovalId = challenge.ApprovalId };
         }
     }
 
-    internal bool HasCurrentOwnerConfirmation(string exactHubToken, string turnId)
-    {
-        var digest = TokenDigest(exactHubToken);
-        Challenge? challenge;
-        lock (_sync)
-            challenge = _challenges.Values.SingleOrDefault(item => item.TokenDigest == digest && item.TurnId == turnId);
-        if (challenge?.AccountToken is not { } accountToken || !IsAccountCurrent(accountToken, challenge.Enrollment))
-            return false;
-
-        lock (_sync)
-            return _challenges.Values.Contains(challenge) &&
-                   IsCurrentLocked(challenge) && HasOwnerSession(accountToken, challenge.Enrollment.OwnerUserId);
-    }
-
-    public bool HasUnexpiredConfirmation(string exactHubToken, string turnId)
+    public ValueTask<bool> TryStartConfirmedSend(string exactHubToken, string turnId, StockReportConfirmation expected,
+        Func<ValueTask<bool>> start) => store.TryStartLocalReportSend(() =>
     {
         var digest = TokenDigest(exactHubToken);
         lock (_sync)
         {
             var challenge = _challenges.Values.SingleOrDefault(item => item.TokenDigest == digest && item.TurnId == turnId);
-            return challenge?.AccountToken is { } accountToken && IsCurrentLocked(challenge) &&
-                   HasOwnerSession(accountToken, challenge.Enrollment.OwnerUserId);
+            if (challenge?.AccountToken is not { } accountToken || !IsCurrentLocked(challenge) ||
+                challenge.ApprovalId != expected.ApprovalId || challenge.ExpiresUtc != expected.ExpiresUtc ||
+                challenge.Enrollment.Robot.RobotId != expected.RobotId ||
+                challenge.Enrollment.Robot.DeviceId != expected.DeviceId ||
+                challenge.Enrollment.LoopId != expected.LoopId || challenge.Enrollment.MemberId != expected.MemberId ||
+                challenge.Enrollment.StockSpeakerId != expected.StockSpeakerId ||
+                !challenge.LeaseBinding.AsSpan().SequenceEqual(expected.ListenSessionBinding) ||
+                !IsEnrollmentCurrent(challenge.Enrollment))
+                return ValueTask.FromResult(false);
+
+            return portalSessions.TryStartWithAccountSession(accountToken, challenge.Enrollment.OwnerUserId, start);
         }
-    }
+    });
 
     private bool IsCurrentLocked(Challenge challenge) =>
         challenge.ExpiresUtc > clock.GetUtcNow() && challenge.IsTurnCurrent() &&
@@ -234,6 +233,7 @@ public sealed class PortalStockReportConfirmationSource(
     private sealed class Challenge(Enrollment enrollment, string exactHubToken, string turnId,
         DateTimeOffset expiresUtc, Func<bool> isTurnCurrent, Func<CancellationToken, Task<byte[]?>> readListenBinding)
     {
+        public Guid ApprovalId { get; } = Guid.NewGuid();
         public Enrollment Enrollment { get; } = enrollment;
         public string ExactHubToken { get; } = exactHubToken;
         public string TokenDigest { get; } = PortalStockReportConfirmationSource.TokenDigest(exactHubToken);

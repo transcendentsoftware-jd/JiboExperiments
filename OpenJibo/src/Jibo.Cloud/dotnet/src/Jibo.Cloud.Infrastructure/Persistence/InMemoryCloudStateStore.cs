@@ -14,6 +14,11 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
 {
     public bool SupportsLocalReportCommitChecks => true;
 
+    public ValueTask<bool> TryStartLocalReportSend(Func<ValueTask<bool>> startIfCurrent)
+    {
+        lock (_syncRoot) return startIfCurrent();
+    }
+
     private readonly TrustedProtocolCredentialRegistry? _trustedCredentials;
     private const string CurrentSchemaVersion = "1";
     private const int IdentityGraphSnapshotVersion = 1;
