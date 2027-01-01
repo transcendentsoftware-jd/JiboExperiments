@@ -520,10 +520,9 @@ public sealed class WebSocketTurnFinalizationService(
                 turnState.BufferedAudioBytes,
                 turnState.BufferedAudioChunkCount);
             turnState.SawContext = true;
-            turnState.PendingReportContextTransactionId = TryReadTransId(envelope.Text, out var contextTransaction)
-                ? contextTransaction
-                : null;
-            turnState.ContextPayload = ExtractDataPayload(envelope.Text);
+            turnState.ReplaceReportContext(
+                TryReadTransId(envelope.Text, out var contextTransaction) ? contextTransaction : null,
+                ExtractDataPayload(envelope.Text));
             session.Metadata["context"] = turnState.ContextPayload;
             var previouslyObservedDeviceId = session.Metadata.TryGetValue("registeredDeviceId", out var registeredValue)
                 ? registeredValue?.ToString()
@@ -912,7 +911,8 @@ public sealed class WebSocketTurnFinalizationService(
                             await Task.Delay(reply.DelayMs, cancellationToken);
                         if (!string.Equals(session.TurnState.TransId, transId, StringComparison.Ordinal))
                             break;
-                        await sendAsync(reply, cancellationToken);
+                        if (reply.CanSend?.Invoke() != false)
+                            await sendAsync(reply, cancellationToken);
                     }
                 }
             }
@@ -1263,8 +1263,7 @@ public sealed class WebSocketTurnFinalizationService(
     private static void ResetTurnState(WebSocketTurnState turnState, string? transId)
     {
         turnState.TransId = transId;
-        turnState.ContextPayload = null;
-        turnState.PendingReportContextTransactionId = null;
+        turnState.ReplaceReportContext(null, null);
         turnState.AudioTranscriptHint = null;
         turnState.ListenOpenedUtc = null;
         turnState.LastSttError = null;
@@ -1351,6 +1350,10 @@ public sealed class WebSocketTurnFinalizationService(
         var finalizeStarted = Stopwatch.GetTimestamp();
         var finalizeOutcome = "success";
         var startingTransId = turnState.TransId;
+        var reportContextRevision = turnState.ReportContextRevision;
+        bool IsReportContextCurrent() => reportContextRevision % 2 == 0 &&
+            turnState.ReportContextRevision == reportContextRevision &&
+            string.Equals(turnState.TransId, startingTransId, StringComparison.Ordinal);
         _metrics.ActiveTurnsChanged(1);
 
         logger.LogDebug(
@@ -1956,7 +1959,8 @@ public sealed class WebSocketTurnFinalizationService(
             var hasCorrelatedRequest = TryReadTransId(envelope.Text, out var requestTransaction)
                 ? string.Equals(requestTransaction, startingTransId, StringComparison.Ordinal)
                 : messageType == "AUTO_FINALIZE" && turnState.SawListen && turnState.BufferedAudioBytes > 0;
-            if (hasCorrelatedRequest && messageType != "TRIGGER" && reportTransaction is not null &&
+            if (hasCorrelatedRequest && IsReportContextCurrent() && messageType != "TRIGGER" &&
+                reportTransaction is not null &&
                 string.Equals(reportTransaction, startingTransId, StringComparison.Ordinal) &&
                 turnState.ContextPayload is { } reportContext &&
                 turn.Attributes.TryGetValue("context", out var mappedContext) &&
@@ -1979,6 +1983,16 @@ public sealed class WebSocketTurnFinalizationService(
                     : conversationBroker.HandleTurnAsync(finalizedTurn, cancellationToken), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (!string.Equals(turnState.TransId, startingTransId, StringComparison.Ordinal)) return [];
+            var guardPrivateReplies = IsCloudOwnedPersonalReportIntent(plan.IntentName) &&
+                                      finalizedTurn.Attributes.ContainsKey(JiboInteractionService.PrivateReportRecognitionKey);
+            if (guardPrivateReplies && !IsReportContextCurrent())
+            {
+                var noInput = BuildLocalNoInputReplies(session, turnState, null);
+                turnState.AwaitingTurnCompletion = false;
+                ResetBufferedAudio(session);
+                ClearListenTracking(turnState);
+                return noInput;
+            }
             RecordMorningInteraction(session, finalizedTurn, plan);
 
             var intentName = plan.IntentName;
@@ -2158,7 +2172,10 @@ public sealed class WebSocketTurnFinalizationService(
                 .Select(map => new WebSocketReply
                 {
                     Text = map.Text,
-                    DelayMs = map.DelayMs
+                    DelayMs = map.DelayMs,
+                    CanSend = guardPrivateReplies && !string.Equals(
+                        ReadReplyType(map.Text), "EOS", StringComparison.OrdinalIgnoreCase)
+                        ? IsReportContextCurrent : null
                 }).ToArray();
             var hasEndOfStream = replies.Any(reply => string.Equals(ReadReplyType(reply), "EOS",
                 StringComparison.OrdinalIgnoreCase));
@@ -2216,7 +2233,7 @@ public sealed class WebSocketTurnFinalizationService(
 
             ResetBufferedAudio(session);
             ClearListenTracking(turnState);
-            return replies;
+            return guardPrivateReplies ? replies.Where(reply => reply.CanSend?.Invoke() != false).ToArray() : replies;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -4332,13 +4349,15 @@ public sealed class WebSocketTurnFinalizationService(
             .ToArray();
     }
 
-    private static string ReadReplyType(WebSocketReply reply)
+    private static string ReadReplyType(WebSocketReply reply) => ReadReplyType(reply.Text);
+
+    private static string ReadReplyType(string? text)
     {
-        if (string.IsNullOrWhiteSpace(reply.Text)) return string.Empty;
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
 
         try
         {
-            using var document = JsonDocument.Parse(reply.Text);
+            using var document = JsonDocument.Parse(text);
             return document.RootElement.TryGetProperty("type", out var type) &&
                    type.ValueKind == JsonValueKind.String
                 ? type.GetString() ?? string.Empty

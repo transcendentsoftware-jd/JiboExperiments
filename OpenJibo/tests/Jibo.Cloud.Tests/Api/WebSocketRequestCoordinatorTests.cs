@@ -459,6 +459,25 @@ public sealed partial class WebSocketRequestCoordinatorTests
         Assert.Equal(2, checks);
     }
 
+    [Fact]
+    public async Task PrivateReplyChecksRecognitionAfterTheLeaseCheck()
+    {
+        var socket = new FakeWebSocket();
+        var recognitionCurrent = true;
+        Task ReplaceRecognition(CancellationToken _)
+        {
+            recognitionCurrent = false;
+            return Task.CompletedTask;
+        }
+
+        await WebSocketRequestCoordinator.SendRepliesAsync(socket,
+            [new WebSocketReply { Text = "private report", CanSend = () => recognitionCurrent },
+             new WebSocketReply { Text = "end of stream" }],
+            "neo-hub-listen", NullTransportMetrics.Instance, default, ReplaceRecognition);
+
+        Assert.Equal("end of stream", Encoding.UTF8.GetString(Assert.Single(socket.SentPayloads)));
+    }
+
     private static string IssueLeaseBoundToken(InMemoryCloudStateStore store, bool bound = true) =>
         store.IssueHubToken("lease-robot", useDefaultRobot: false, credentialBinding: bound
             ? new HubTokenCredentialBinding(AwsSigV4RequestVerifier.CreateAccessKeyFingerprint(store.GetAccount().AccessKeyId), DateTimeOffset.UtcNow, false) : null);

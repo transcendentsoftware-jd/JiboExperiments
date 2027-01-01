@@ -11712,13 +11712,14 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Theory]
-    [InlineData("What's on my calendar?", "Private appointment", true, "matched", false)]
-    [InlineData("How is my commute?", "37 minutes", false, "matched", false)]
-    [InlineData("What's on my calendar?", "Private appointment", true, "missing", false)]
-    [InlineData("What's on my calendar?", "Private appointment", true, "different", false)]
-    [InlineData("What's on my calendar?", "Private appointment", true, "matched", true)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "matched", false, false)]
+    [InlineData("How is my commute?", "37 minutes", false, "matched", false, false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "missing", false, false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "different", false, false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "matched", true, false)]
+    [InlineData("What's on my calendar?", "Private appointment", true, "matched", false, true)]
     public async Task StandaloneReportSocket_BufferedAudioRequiresCurrentRecognition(
-        string transcript, string expected, bool isCalendar, string credentialScope, bool replaceContext)
+        string transcript, string expected, bool isCalendar, string credentialScope, bool replaceContext, bool replaceDuringReport)
     {
         var robot = _store.GetOrCreateDevice("buffered-report-fixture", "1.9.2", "1.0.21");
         var loop = _store.AddLoop("Buffered report fixture", _store.GetAccount().AccountId, robot.RobotId, robot.RobotId);
@@ -11735,12 +11736,22 @@ public sealed class JiboWebSocketServiceTests
         var lateSpeaker = _store.AddLoopMember(loop.LoopId, null, null, "Jamie", null, null, null, false, "member");
         _store.SetMemberEnrollment(loop.LoopId, lateSpeaker.Id, null, true);
         var stt = replaceContext ? new BlockingBufferedAudioSttStrategy(transcript) : null;
+        var providerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseProvider = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var calendar = new Mock<ICalendarReportProvider>(MockBehavior.Strict);
         var commute = new Mock<ICommuteReportProvider>(MockBehavior.Strict);
         calendar.Setup(provider => provider.GetReportAsync(
                 It.Is<TurnContext>(turn => (string?)turn.Attributes["personId"] == member.Id),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CalendarReportSnapshot(["Private appointment"], ["all day"], []));
+            .Returns(async (TurnContext _, CancellationToken cancellation) =>
+            {
+                if (replaceDuringReport)
+                {
+                    providerStarted.TrySetResult();
+                    await releaseProvider.Task.WaitAsync(cancellation);
+                }
+                return new CalendarReportSnapshot(["Private appointment"], ["all day"], []);
+            });
         commute.Setup(provider => provider.GetReportAsync(
                 It.Is<TurnContext>(turn => (string?)turn.Attributes["personId"] == member.Id),
                 It.IsAny<CancellationToken>()))
@@ -11757,7 +11768,7 @@ public sealed class JiboWebSocketServiceTests
                 Kind = "neo-hub-listen", Token = token, Text = text, Binary = bytes
             });
 
-        async Task<WebSocketReply> SpeakAsync(string transaction, string speaker)
+        async Task<IReadOnlyList<WebSocketReply>> SpeakAsync(string transaction, string speaker)
         {
             Assert.Empty(await SendAsync(JsonSerializer.Serialize(new
             {
@@ -11794,14 +11805,40 @@ public sealed class JiboWebSocketServiceTests
                     stt.Release();
                 }
             }
-            var replies = await pending;
-            return Assert.Single(replies, reply => ReadReplyType(reply) == "SKILL_ACTION");
+            if (replaceDuringReport && speaker == member.Id)
+            {
+                try
+                {
+                    await providerStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    Assert.Empty(await SendAsync(JsonSerializer.Serialize(new
+                    {
+                        type = "CONTEXT", transID = transaction,
+                        data = new { runtime = new { perception = new { speaker = lateSpeaker.Id } } }
+                    })));
+                }
+                finally
+                {
+                    releaseProvider.TrySetResult();
+                }
+            }
+            return await pending;
+
         }
 
         var recognized = await SpeakAsync("known-audio", member.Id);
         var allowed = credentialScope == "matched" && !replaceContext;
-        Assert.Contains(allowed ? expected : "recognize who", recognized.Text);
-        var unrecognized = await SpeakAsync("unknown-audio", "NOT_TRAINED");
+        if (replaceDuringReport)
+        {
+            Assert.Contains(recognized, reply => ReadReplyType(reply) == "EOS");
+            Assert.All(recognized, reply => Assert.DoesNotContain(expected, reply.Text));
+        }
+        else
+        {
+            var action = Assert.Single(recognized, reply => ReadReplyType(reply) == "SKILL_ACTION");
+            Assert.Contains(allowed ? expected : "recognize who", action.Text);
+        }
+        var unrecognized = Assert.Single(await SpeakAsync("unknown-audio", "NOT_TRAINED"),
+            reply => ReadReplyType(reply) == "SKILL_ACTION");
         Assert.Contains("recognize who", unrecognized.Text);
         Assert.DoesNotContain(expected, unrecognized.Text);
         calendar.Verify(provider => provider.GetReportAsync(It.IsAny<TurnContext>(), It.IsAny<CancellationToken>()),

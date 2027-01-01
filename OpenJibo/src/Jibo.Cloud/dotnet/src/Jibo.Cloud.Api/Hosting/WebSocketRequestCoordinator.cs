@@ -830,6 +830,7 @@ internal sealed class WebSocketRequestCoordinator(
 
             if (beforeSend is not null) await beforeSend(cancellationToken);
             var payload = Encoding.UTF8.GetBytes(reply.Text);
+            if (reply.CanSend?.Invoke() == false) continue;
             await socket.SendAsync(payload, WebSocketMessageType.Text, true, cancellationToken);
             transportMetrics.WebSocketMessage("out", socketKind, "text-json",
                 SocketMessageTypeReader.Read(reply.Text), payload.Length);
