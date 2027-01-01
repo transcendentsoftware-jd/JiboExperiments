@@ -699,6 +699,9 @@ public sealed partial class JiboInteractionService
         }
     }
 
+    internal static string? ReadContextSpeaker(string context) =>
+        ResolveGreetingPresenceProfile(new TurnContext(), context).SpeakerId;
+
     internal static string? ReadKnownGreetingSpeaker(TurnContext turn)
     {
         var presence = ResolveGreetingPresenceProfile(turn);

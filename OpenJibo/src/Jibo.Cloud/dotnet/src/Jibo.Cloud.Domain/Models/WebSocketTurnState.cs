@@ -33,6 +33,15 @@ public sealed class WebSocketTurnState
             Volatile.Write(ref _reportContext, new ReportContext(transactionId, payload));
     }
 
+    public void InvalidateReportRecognition(ReportContext observed)
+    {
+        lock (_replyOrder)
+        {
+            if (ReferenceEquals(_reportContext, observed))
+                Volatile.Write(ref _reportContext, new ReportContext(null, observed.Payload));
+        }
+    }
+
     public (string? Transaction, bool Superseded, bool Previous) ClassifyIncomingTransaction(string? transaction)
     {
         lock (_replyOrder)
@@ -63,8 +72,9 @@ public sealed class WebSocketTurnState
     public Task CancelSupersededFinalizationAsync(long generation)
     {
         lock (_replyOrder)
-            return generation == _requestGeneration && _finalizingGeneration != generation
-                ? (_finalizationCancellationCompletion ??= _finalizationCancellation?.CancelAsync() ?? Task.CompletedTask)
+            return generation == _requestGeneration && _finalizingGeneration != generation &&
+                   _finalizationCancellation is { } cancellation
+                ? (_finalizationCancellationCompletion ??= cancellation.CancelAsync())
                 : Task.CompletedTask;
     }
 

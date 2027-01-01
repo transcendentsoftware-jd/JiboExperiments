@@ -10,11 +10,13 @@ public sealed class InMemoryStockReportConfirmationStore(TimeProvider clock) : I
     private static readonly TimeSpan MaximumLifetime = TimeSpan.FromSeconds(30);
     private const int Capacity = 256;
     private readonly object _sync = new();
-    private readonly Dictionary<(string TokenDigest, string TurnId), StockReportConfirmation> _confirmations = [];
+    private readonly Dictionary<(string TokenDigest, string TurnId),
+        (StockReportConfirmation Proof, Func<bool> IsListenCurrent)> _confirmations = [];
 
     // Called by the trusted confirmation authority after checking the enrolled person's identity
     // and matching the current Listen lease. This operation is not exposed to the stock client.
-    public bool RecordConfirmedTurn(string exactHubToken, string turnId, StockReportConfirmation confirmation)
+    public bool RecordConfirmedTurn(string exactHubToken, string turnId, StockReportConfirmation confirmation,
+        Func<bool> isListenCurrent)
     {
         if (!TryGetKey(exactHubToken, turnId, out var key) || confirmation.ListenSessionBinding.Length != 32 ||
             confirmation.RobotId == Guid.Empty || string.IsNullOrWhiteSpace(confirmation.DeviceId) ||
@@ -25,13 +27,14 @@ public sealed class InMemoryStockReportConfirmationStore(TimeProvider clock) : I
         lock (_sync)
         {
             var now = clock.GetUtcNow();
-            if (confirmation.ExpiresUtc <= now || confirmation.ExpiresUtc > now + MaximumLifetime)
+            if (confirmation.ExpiresUtc <= now || confirmation.ExpiresUtc > now + MaximumLifetime || !isListenCurrent())
                 return false;
-            foreach (var expired in _confirmations.Where(pair => pair.Value.ExpiresUtc <= now)
+            foreach (var expired in _confirmations.Where(pair => pair.Value.Proof.ExpiresUtc <= now)
                          .Select(pair => pair.Key).ToArray())
                 _confirmations.Remove(expired);
             return _confirmations.Count < Capacity &&
-                   _confirmations.TryAdd(key, confirmation with { ListenSessionBinding = [.. confirmation.ListenSessionBinding] });
+                   _confirmations.TryAdd(key,
+                       (confirmation with { ListenSessionBinding = [.. confirmation.ListenSessionBinding] }, isListenCurrent));
         }
     }
 
@@ -44,12 +47,13 @@ public sealed class InMemoryStockReportConfirmationStore(TimeProvider clock) : I
 
         lock (_sync)
         {
-            if (!_confirmations.TryGetValue(key, out var confirmation) || confirmation.ExpiresUtc <= clock.GetUtcNow())
+            if (!_confirmations.TryGetValue(key, out var record) || record.Proof.ExpiresUtc <= clock.GetUtcNow() ||
+                !record.IsListenCurrent())
                 return Task.FromResult<StockReportConfirmation?>(null);
             // Multiple report sections may read one confirmation in the same server turn.
-            return Task.FromResult<StockReportConfirmation?>(confirmation with
+            return Task.FromResult<StockReportConfirmation?>(record.Proof with
             {
-                ListenSessionBinding = [.. confirmation.ListenSessionBinding]
+                ListenSessionBinding = [.. record.Proof.ListenSessionBinding]
             });
         }
     }

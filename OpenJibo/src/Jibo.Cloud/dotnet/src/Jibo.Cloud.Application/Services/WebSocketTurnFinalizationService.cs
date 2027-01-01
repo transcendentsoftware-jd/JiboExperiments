@@ -695,7 +695,9 @@ public sealed class WebSocketTurnFinalizationService(
         // Stock grocery follow-up ASR may echo the immediately preceding transaction.
         // Process that transcript under the open item capture with fresh report recognition.
         var groceryFollowUp = superseded && previous && messageType == "CLIENT_ASR" &&
-            !string.IsNullOrWhiteSpace(transcript) && currentTransaction is not null &&
+            !string.IsNullOrWhiteSpace(transcript) &&
+            !string.Equals(NormalizeUsableTranscript(transcript), NormalizeUsableTranscript(session.LastTranscript),
+                StringComparison.OrdinalIgnoreCase) && currentTransaction is not null &&
             currentTransaction == state.TransId && state.AwaitingTurnCompletion && session.FollowUpOpen &&
             state.ListenRules.Contains("household-list/follow_up_item", StringComparer.OrdinalIgnoreCase);
         if (clientRecognition && superseded && !groceryFollowUp) return [];
@@ -719,7 +721,8 @@ public sealed class WebSocketTurnFinalizationService(
         var continuation = clientRecognition && !newTransaction && string.IsNullOrWhiteSpace(transcript) && !hasIntent;
         if (continuation && ShouldIgnoreLateEmptyTurn(session, transaction)) return [];
 
-        var replacing = !continuation && (state.IsFinalizing || newTransaction || groceryFollowUp);
+        var replacing = !continuation && (state.IsFinalizing ||
+            (newTransaction && transaction != state.TransId) || groceryFollowUp);
         var acceptedGeneration = continuation ? state.BufferedRequestGeneration : state.AcceptRequest(transaction);
         if ((privateReportSpeakerVerifier is not null || state.IsFinalizing) &&
             AmbientTurnProgressPublisher.TryGetSendAsync() is { } send)
@@ -773,11 +776,20 @@ public sealed class WebSocketTurnFinalizationService(
                 .ToArray();
 
         var turnState = session.TurnState;
-        if (!turnState.TryBeginFinalization()) return NoAction();
+        var generation = turnState.CurrentRequestGeneration;
+        if (!turnState.TryBeginFinalization(generation))
+        {
+            ObserveProactiveSpeakerChange(turnState, contextPayload);
+            return NoAction();
+        }
 
         try
         {
-            if (turnState.AwaitingTurnCompletion) return NoAction();
+            if (turnState.AwaitingTurnCompletion || generation != turnState.CurrentRequestGeneration)
+            {
+                ObserveProactiveSpeakerChange(turnState, contextPayload);
+                return NoAction();
+            }
             turnState.SawContext = true;
             turnState.ReplaceReportContext(null, contextPayload);
             if (!string.IsNullOrWhiteSpace(transaction))
@@ -794,6 +806,7 @@ public sealed class WebSocketTurnFinalizationService(
             ApplyProactiveLoopScope(registeredRobotId as string, turn);
             AmbientTurnProgressPublisher.BindTurn(turn, session);
             var plan = await conversationBroker.HandleTurnAsync(turn, cancellationToken);
+            if (generation != turnState.CurrentRequestGeneration) return NoAction();
             session.LastTranscript = turn.NormalizedTranscript ?? turn.RawTranscript;
             session.LastIntent = plan.IntentName;
             session.LastListenType = null;
@@ -804,6 +817,7 @@ public sealed class WebSocketTurnFinalizationService(
                 envelope,
                 plan.IntentName,
                 cancellationToken);
+            if (generation != turnState.CurrentRequestGeneration) return NoAction();
             PersistInvokedSkillId(
                 session,
                 plan.Actions.OfType<InvokeNativeSkillAction>().FirstOrDefault(),
@@ -811,11 +825,13 @@ public sealed class WebSocketTurnFinalizationService(
             session.FollowUpExpiresUtc = null;
             turnState.AwaitingTurnCompletion = false;
 
+            var replyTransaction = turnState.TransId;
             var replies = ResponsePlanToSocketMessagesMapper.MapProactive(plan, turn, session)
                 .Select(map => new WebSocketReply
                 {
                     Text = map.Text,
-                    DelayMs = map.DelayMs
+                    DelayMs = map.DelayMs,
+                    SendIfCurrentAsync = start => turnState.SendCurrentReplyAsync(generation, replyTransaction, null, start)
                 })
                 .ToArray();
             turn.Attributes.TryGetValue("triggerSource", out var triggerSource);
@@ -829,6 +845,14 @@ public sealed class WebSocketTurnFinalizationService(
         {
             turnState.EndFinalization();
         }
+    }
+
+    private static void ObserveProactiveSpeakerChange(WebSocketTurnState state, string contextPayload)
+    {
+        var observed = state.CurrentReportContext;
+        if (observed.Payload is { } previous && JiboInteractionService.ReadContextSpeaker(contextPayload) is { } speaker &&
+            !string.Equals(speaker, JiboInteractionService.ReadContextSpeaker(previous), StringComparison.OrdinalIgnoreCase))
+            state.InvalidateReportRecognition(observed);
     }
 
     private void ApplyProactiveLoopScope(string? registeredRobotId, TurnContext turn)
@@ -1495,6 +1519,7 @@ public sealed class WebSocketTurnFinalizationService(
                 _metrics.TurnFinalizationSuppressed("concurrent");
                 return [];
             }
+            if (replacing) await turnState.CancelSupersededFinalizationAsync(generation);
             await turnState.WaitForFinalizationAsync(cancellationToken);
         }
 

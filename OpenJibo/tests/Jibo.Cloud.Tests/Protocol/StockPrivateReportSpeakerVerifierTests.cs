@@ -17,6 +17,7 @@ public sealed class StockPrivateReportSpeakerVerifierTests
     [InlineData("other-device", false)]
     [InlineData("expired-confirmation", false)]
     [InlineData("revoked-access", false)]
+    [InlineData("ended-listen-lease", false)]
     [InlineData("confirmation-revoked-during-check", false)]
     [InlineData("unassigned-credential", false)]
     [InlineData("no-dedicated-credentials", false)]
@@ -56,11 +57,12 @@ public sealed class StockPrivateReportSpeakerVerifierTests
         access.Setup(a => a.ResolveIdentity(evidence)).Returns(identity);
         var binding = Enumerable.Repeat((byte)7, 32).ToArray();
         var confirmation = new InMemoryStockReportConfirmationStore(TimeProvider.System);
+        var listenCurrent = true;
         if (scenario != "no-confirmation")
         {
             var recorded = confirmation.RecordConfirmedTurn(token, turn, new StockReportConfirmation(
                 robot, device, loop, alias, member, binding,
-                now.AddSeconds(scenario == "expired-confirmation" ? -5 : 25)));
+                now.AddSeconds(scenario == "expired-confirmation" ? -5 : 25)), () => listenCurrent);
             Assert.Equal(scenario != "expired-confirmation", recorded);
         }
 
@@ -80,6 +82,7 @@ public sealed class StockPrivateReportSpeakerVerifierTests
         };
         var verifier = new StockPrivateReportSpeakerVerifier(store, verificationRegistry,
             key, access.Object, confirmation, TimeProvider.System);
+        if (scenario == "ended-listen-lease") listenCurrent = false;
         var resolved = await verifier.ResolveMemberAsync(token,
             scenario == "other-device" ? "other-device" : device,
             scenario == "other-loop" ? "other-loop" : loop,

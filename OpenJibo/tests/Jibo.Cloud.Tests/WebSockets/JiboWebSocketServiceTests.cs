@@ -4365,6 +4365,18 @@ public sealed class JiboWebSocketServiceTests
                 """{"type":"LISTEN","transID":"trans-grocery-followup-item","data":{"rules":["household-list/follow_up_item"],"asr":{"hints":["$ANYTHING"]}}}"""
         });
 
+        var duplicate = await _service.HandleMessageAsync(new WebSocketMessageEnvelope
+        {
+            HostName = "neo-hub.jibo.com",
+            Path = "/listen",
+            Kind = "neo-hub-listen",
+            Token = "hub-grocery-followup-token",
+            Text = """{"type":"CLIENT_ASR","transID":"trans-grocery-followup","data":{"text":"grocery list"}}"""
+        });
+        Assert.Empty(duplicate);
+        Assert.Equal("trans-grocery-followup-item", session.TurnState.TransId);
+        Assert.True(session.TurnState.AwaitingTurnCompletion);
+
         var addReplies = await _service.HandleMessageAsync(new WebSocketMessageEnvelope
         {
             HostName = "neo-hub.jibo.com",
@@ -11898,7 +11910,7 @@ public sealed class JiboWebSocketServiceTests
         var allowed = credentialScope == "matched" && !replaceContext;
         var denial = credentialScope is "no-speaker-verifier" or "verifier-unavailable"
             ? "reports are unavailable" : "recognize who";
-        if (replaceDuringReport && !replaceFromProactive)
+        if (replaceDuringReport)
         {
             Assert.Contains(recognized, reply => ReadReplyType(reply) == "EOS");
             Assert.All(recognized, reply => Assert.DoesNotContain(expected, reply.Text));
