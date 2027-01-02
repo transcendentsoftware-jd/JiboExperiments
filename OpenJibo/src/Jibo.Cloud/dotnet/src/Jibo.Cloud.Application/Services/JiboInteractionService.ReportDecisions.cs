@@ -338,7 +338,7 @@ public sealed partial class JiboInteractionService
                    cloudStateStore.FindIssuedToken(token) is { Kind: "hub" } issued &&
                    issued.Token == token && issued.ExpiresUtc > DateTimeOffset.UtcNow &&
                    HubTokenCredentialBinding.TryRead(issued.Metadata, out var liveCredential) && liveCredential == credential
-                ? customAuthorization(start) : ValueTask.FromResult(false);
+                ? PrivateReportSendInitiation.TryStart(customAuthorization, start) : ValueTask.FromResult(false);
         });
 
         return (new TurnContext

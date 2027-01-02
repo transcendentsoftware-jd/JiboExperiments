@@ -158,7 +158,7 @@ public sealed class PortalStockReportConfirmationSource(
                 return ValueTask.FromResult(false);
 
             return portalSessions.TryStartWithAccountSession(accountToken, challenge.Enrollment.OwnerUserId,
-                () => challenge.TryStartWithListenLease(start));
+                () => PrivateReportSendInitiation.TryStart(challenge.TryStartWithListenLease, start));
         }
     });
 

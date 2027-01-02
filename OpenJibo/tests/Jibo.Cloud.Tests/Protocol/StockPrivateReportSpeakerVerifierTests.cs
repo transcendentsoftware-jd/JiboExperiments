@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Jibo.Cloud.Application.Abstractions;
 using Jibo.Cloud.Application.Services;
 using Jibo.Cloud.Domain.Models;
 using Jibo.Cloud.Infrastructure.Persistence;
@@ -63,7 +64,8 @@ public sealed class StockPrivateReportSpeakerVerifierTests
         {
             var recorded = confirmation.RecordConfirmedTurn(token, turn, new StockReportConfirmation(
                 robot, device, loop, alias, member, binding,
-                now.AddSeconds(scenario == "expired-confirmation" ? -5 : 25)), () => listenCurrent);
+                now.AddSeconds(scenario == "expired-confirmation" ? -5 : 25)), () => listenCurrent,
+                start => listenCurrent ? start() : ValueTask.FromResult(false));
             Assert.Equal(scenario != "expired-confirmation", recorded);
         }
 
@@ -102,15 +104,50 @@ public sealed class StockPrivateReportSpeakerVerifierTests
         }
     }
     [Fact]
+    public async Task LeaseGuardAtInitiationCanRefuseAnOtherwiseCurrentConfirmation()
+    {
+        var source = new InMemoryStockReportConfirmationStore(TimeProvider.System);
+        var confirmation = new StockReportConfirmation(Guid.NewGuid(), "robot", "loop", "speaker", "member",
+            new byte[32], DateTimeOffset.UtcNow.AddSeconds(25));
+        var leaseCurrent = true;
+        Assert.True(source.RecordConfirmedTurn("hub-token", "turn", confirmation, () => true,
+            start => leaseCurrent ? start() : ValueTask.FromResult(false)));
+        var proof = Assert.IsType<StockReportConfirmation>(await source.ReadAsync("hub-token", "turn", default));
+        leaseCurrent = false;
+        Assert.False(await source.TryStartConfirmedSend("hub-token", "turn", proof,
+            () => throw new InvalidOperationException("The ended lease must not initiate delivery.")));
+    }
+
+    [Fact]
+    public async Task CustomGuardCannotDeferSendInitiationPastTheAuthorityScope()
+    {
+        var allowDeferredInvocation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var initiated = false;
+        var result = PrivateReportSendInitiation.TryStart(async start =>
+        {
+            await allowDeferredInvocation.Task;
+            return await start();
+        }, () =>
+        {
+            initiated = true;
+            return ValueTask.FromResult(true);
+        });
+
+        allowDeferredInvocation.SetResult();
+        Assert.False(await result);
+        Assert.False(initiated);
+    }
+
+    [Fact]
     public async Task ReplacingAnApprovalWithIdenticalDetailsCannotAuthorizeTheOriginalReply()
     {
         var source = new InMemoryStockReportConfirmationStore(TimeProvider.System);
         var confirmation = new StockReportConfirmation(Guid.NewGuid(), "robot", "loop", "speaker", "member",
             new byte[32], DateTimeOffset.UtcNow.AddSeconds(25));
-        Assert.True(source.RecordConfirmedTurn("hub-token", "turn", confirmation, () => true));
+        Assert.True(source.RecordConfirmedTurn("hub-token", "turn", confirmation, () => true, start => start()));
         var original = Assert.IsType<StockReportConfirmation>(await source.ReadAsync("hub-token", "turn", default));
         source.RevokeTurn("hub-token", "turn");
-        Assert.True(source.RecordConfirmedTurn("hub-token", "turn", confirmation, () => true));
+        Assert.True(source.RecordConfirmedTurn("hub-token", "turn", confirmation, () => true, start => start()));
         var replacement = Assert.IsType<StockReportConfirmation>(await source.ReadAsync("hub-token", "turn", default));
 
         Assert.NotEqual(original.ApprovalId, replacement.ApprovalId);

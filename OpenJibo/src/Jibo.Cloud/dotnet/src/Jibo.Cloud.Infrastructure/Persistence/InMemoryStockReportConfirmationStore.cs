@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Jibo.Cloud.Application.Abstractions;
 using Jibo.Cloud.Application.Services;
 
 namespace Jibo.Cloud.Infrastructure.Persistence;
@@ -11,12 +12,13 @@ public sealed class InMemoryStockReportConfirmationStore(TimeProvider clock) : I
     private const int Capacity = 256;
     private readonly object _sync = new();
     private readonly Dictionary<(string TokenDigest, string TurnId),
-        (StockReportConfirmation Proof, Func<bool> IsListenCurrent)> _confirmations = [];
+        (StockReportConfirmation Proof, Func<bool> IsListenCurrent,
+            Func<Func<ValueTask<bool>>, ValueTask<bool>> TryStartWithListenLease)> _confirmations = [];
 
     // Called by the trusted confirmation authority after checking the enrolled person's identity
     // and matching the current Listen lease. This operation is not exposed to the stock client.
     public bool RecordConfirmedTurn(string exactHubToken, string turnId, StockReportConfirmation confirmation,
-        Func<bool> isListenCurrent)
+        Func<bool> isListenCurrent, Func<Func<ValueTask<bool>>, ValueTask<bool>> tryStartWithListenLease)
     {
         if (!TryGetKey(exactHubToken, turnId, out var key) || confirmation.ListenSessionBinding.Length != 32 ||
             confirmation.RobotId == Guid.Empty || string.IsNullOrWhiteSpace(confirmation.DeviceId) ||
@@ -38,7 +40,7 @@ public sealed class InMemoryStockReportConfirmationStore(TimeProvider clock) : I
                        {
                            ApprovalId = Guid.NewGuid(),
                            ListenSessionBinding = [.. confirmation.ListenSessionBinding]
-                       }, isListenCurrent));
+                       }, isListenCurrent, tryStartWithListenLease));
         }
     }
 
@@ -69,7 +71,8 @@ public sealed class InMemoryStockReportConfirmationStore(TimeProvider clock) : I
         lock (_sync)
             return _confirmations.TryGetValue(key, out var record) && record.Proof.ExpiresUtc > clock.GetUtcNow() &&
                    record.IsListenCurrent() && expected.Matches(record.Proof)
-                ? start() : ValueTask.FromResult(false);
+                ? PrivateReportSendInitiation.TryStart(record.TryStartWithListenLease, start)
+                : ValueTask.FromResult(false);
     }
 
     public void RevokeTurn(string exactHubToken, string turnId)

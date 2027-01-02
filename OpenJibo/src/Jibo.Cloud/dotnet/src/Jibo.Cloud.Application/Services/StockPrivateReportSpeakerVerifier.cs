@@ -50,17 +50,18 @@ public sealed class StockPrivateReportSpeakerVerifier(
 
     internal ValueTask<bool> TryStartApprovedSend(string hubToken, string turnId, Authorization authorization,
         Func<ValueTask<bool>> start) =>
-        confirmations.TryStartConfirmedSend(hubToken, turnId, authorization.Proof, () =>
-        {
-            var now = clock.GetUtcNow();
-            return authorization.GrantExpiresUtc > now && authorization.Proof.ExpiresUtc > now &&
-                   store.FindIssuedToken(hubToken) is { Kind: "hub" } issued && issued.Token == hubToken &&
-                   issued.DeviceId == authorization.Proof.DeviceId && issued.ExpiresUtc > now &&
-                   HubTokenCredentialBinding.TryRead(issued.Metadata, out var current) && current == authorization.Credential &&
-                   RuntimePairingCredentialEvidence.Read(issued.Metadata) == authorization.Evidence &&
-                   credentialRegistry.IsCurrentBinding(issued.Metadata, evidenceKey)
-                ? start() : ValueTask.FromResult(false);
-        });
+        store.TryStartLocalReportSend(() => PrivateReportSendInitiation.TryStart(commit =>
+            confirmations.TryStartConfirmedSend(hubToken, turnId, authorization.Proof, () =>
+            {
+                var now = clock.GetUtcNow();
+                return authorization.GrantExpiresUtc > now && authorization.Proof.ExpiresUtc > now &&
+                       store.FindIssuedToken(hubToken) is { Kind: "hub" } issued && issued.Token == hubToken &&
+                       issued.DeviceId == authorization.Proof.DeviceId && issued.ExpiresUtc > now &&
+                       HubTokenCredentialBinding.TryRead(issued.Metadata, out var current) && current == authorization.Credential &&
+                       RuntimePairingCredentialEvidence.Read(issued.Metadata) == authorization.Evidence &&
+                       credentialRegistry.IsCurrentBinding(issued.Metadata, evidenceKey)
+                    ? commit() : ValueTask.FromResult(false);
+            }), start));
 
     internal async Task RequestConfirmationAsync(string hubToken, string deviceId, string loopId, string speaker,
         string turnId, Func<bool> isTurnCurrent, CancellationToken cancellationToken)

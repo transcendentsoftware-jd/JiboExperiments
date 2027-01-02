@@ -14,3 +14,36 @@ public interface IPrivateReportSpeakerVerifier
     Task<string?> ResolveMemberAsync(string hubToken, string deviceId, string loopId,
         string claimedSpeakerId, string requestId, CancellationToken cancellationToken = default);
 }
+
+/// <summary>Allows a gate to await completion after synchronous transport initiation.</summary>
+public static class PrivateReportSendInitiation
+{
+    public static ValueTask<bool> TryStart(
+        Func<Func<ValueTask<bool>>, ValueTask<bool>> gate, Func<ValueTask<bool>> start)
+    {
+        var caller = Environment.CurrentManagedThreadId;
+        var active = true;
+        var invoked = false;
+        try
+        {
+            var result = gate(() =>
+            {
+                if (Environment.CurrentManagedThreadId != caller || !active || invoked)
+                    return ValueTask.FromResult(false);
+                invoked = true;
+                return start();
+            });
+            return invoked ? result : ObserveDeniedAsync(result);
+        }
+        finally
+        {
+            active = false;
+        }
+    }
+
+    private static async ValueTask<bool> ObserveDeniedAsync(ValueTask<bool> result)
+    {
+        await result;
+        return false;
+    }
+}
