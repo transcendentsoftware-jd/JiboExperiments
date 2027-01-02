@@ -49,17 +49,13 @@ jobs:
           if [ -n "$BASELINE_SOURCE" ]; then
             baseline="$GITHUB_WORKSPACE/arm64-baseline/OpenJibo"
             test "$(git -C "$baseline" rev-parse HEAD)" = "$BASELINE_SOURCE"
-            for path in docker-compose.yml scripts/cloud/compose-speech-audio-candidate.yml \
-              scripts/cloud/postgres-init/01-create-databases.sh; do
-              cmp "$path" "$baseline/$path"
-            done
             (
               cd "$baseline"
               bash scripts/cloud/initialize-openjibo-compose-env.sh
               docker compose build api
+              bash scripts/cloud/invoke-openjibo-self-hosted-stack.sh --run-migration --skip-build
             )
             install -m 600 "$baseline/.env" .env
-            bash scripts/cloud/invoke-openjibo-self-hosted-stack.sh --run-migration --skip-build
             printf '%s\n' "$BASELINE_SOURCE" > "$evidence/initial-source-revision.txt"
           else
             bash scripts/cloud/invoke-openjibo-self-hosted-stack.sh --run-migration
@@ -69,6 +65,9 @@ jobs:
       - name: Verify first and repeat startup retain both databases and reuse the source image
         run: |
           evidence="$RUNNER_TEMP/arm64-source-rehearsal"
+          if [ -n "$BASELINE_SOURCE" ]; then
+            cd "$GITHUB_WORKSPACE/arm64-baseline/OpenJibo"
+          fi
           wait_for_health() {
             for attempt in $(seq 1 30); do
               if curl -fsS --max-time 3 http://127.0.0.1:8080/health >/dev/null; then return; fi
@@ -133,12 +132,18 @@ jobs:
           restore_project="${COMPOSE_PROJECT_NAME}-restore"
           overlay=scripts/cloud/compose-speech-audio-candidate.yml
           marker=/data/arm64-rehearsal.txt
+          candidate_dir="$PWD"
+          source_dir="$candidate_dir"
+          if [ -n "$BASELINE_SOURCE" ]; then
+            source_dir="$GITHUB_WORKSPACE/arm64-baseline/OpenJibo"
+          fi
+          cd "$source_dir"
           source_image=$(jq -er .localImageId "$evidence/result.json")
           restore_image=openjibo-cloud:self-hosted
 
           docker compose exec -T api sh -ec 'printf %s arm64-source-volume > /data/arm64-rehearsal.txt'
           docker compose stop --timeout 45 api migrate
-          if ! captured=$(python3 -B scripts/cloud/backup-self-hosted.py capture --directory . \
+          if ! captured=$(python3 -B "$candidate_dir/scripts/cloud/backup-self-hosted.py" capture --directory . \
             --project-name "$COMPOSE_PROJECT_NAME" --env-file .env --compose-file docker-compose.yml \
             --compose-file "$overlay" --writers-stopped --output "$backup"); then
             # The backup tool emits a redacted JSON error. Never print or upload backup members.
@@ -157,7 +162,7 @@ jobs:
             exit 1
           fi
           manifest=$(jq -er 'select(.backupCompleted) | .manifestSha256' <<< "$captured")
-          python3 -B scripts/cloud/backup-self-hosted.py verify --backup "$backup" \
+          python3 -B "$candidate_dir/scripts/cloud/backup-self-hosted.py" verify --backup "$backup" \
             --expected-manifest-sha256 "$manifest" | jq -e '.backupBytesVerified == true' >/dev/null
 
           if [ -n "$BASELINE_SOURCE" ]; then
@@ -172,6 +177,7 @@ jobs:
             test -n "$postgres_volume"
             test -n "$api_volume"
 
+            cd "$candidate_dir"
             docker compose build api
             candidate_image=$(docker image inspect openjibo-cloud:self-hosted --format '{{.Id}}')
             test "$candidate_image" != "$source_image"
@@ -179,7 +185,10 @@ jobs:
             candidate_version=$(sed -n 's/^[[:space:]]*public const string Version = "\([0-9.]*\)";$/\1/p' \
               src/Jibo.Cloud/dotnet/src/Jibo.Cloud.Application/Services/OpenJiboCloudBuildInfo.cs)
             [[ "$candidate_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$candidate_version" != 1.0.20 ]]
-            docker compose up -d --no-build migrate api
+            # Both checkouts share the live database project. Start only the
+            # upgraded services so the checkout's bind paths cannot recreate PostgreSQL.
+            docker compose up --no-build --no-deps --exit-code-from migrate migrate
+            docker compose up -d --no-build --no-deps api
             curl -fsS --max-time 3 --retry 30 --retry-delay 2 --retry-max-time 100 --retry-all-errors \
               http://127.0.0.1:8080/health | jq -e --arg version "$candidate_version" '.version == $version' >/dev/null
             upgraded_api=$(docker compose ps -q api)
@@ -204,10 +213,10 @@ jobs:
           cmp .env "$backup/configuration.env"
           install -m 600 "$backup/configuration.env" "$target/.env"
           mkdir -m 755 -p "$target/scripts/cloud/postgres-init"
-          install -m 644 docker-compose.yml "$target/docker-compose.yml"
-          install -m 755 scripts/cloud/postgres-init/01-create-databases.sh "$target/scripts/cloud/postgres-init/"
-          grep -qx '      - "127.0.0.1:8080:8080"' "$overlay"
-          sed 's/127\.0\.0\.1:8080:8080/127.0.0.1:8081:8080/' "$overlay" > "$target/$overlay"
+          install -m 644 "$source_dir/docker-compose.yml" "$target/docker-compose.yml"
+          install -m 755 "$source_dir/scripts/cloud/postgres-init/01-create-databases.sh" "$target/scripts/cloud/postgres-init/"
+          grep -qx '      - "127.0.0.1:8080:8080"' "$source_dir/$overlay"
+          sed 's/127\.0\.0\.1:8080:8080/127.0.0.1:8081:8080/' "$source_dir/$overlay" > "$target/$overlay"
           restore=(env "OPENJIBO_RUNTIME_IMAGE=$restore_image" docker compose --project-name "$restore_project" --project-directory "$target"
             --env-file "$target/.env" --file "$target/docker-compose.yml" --file "$target/$overlay")
           test "$(docker image inspect "$restore_image" --format '{{.Id}}')" = "$source_image"
@@ -338,6 +347,9 @@ jobs:
           fi
           if [ -f .env ]; then
             docker compose ps --all
+            docker compose down --volumes
+          elif [ -n "$BASELINE_SOURCE" ] && [ -f "$GITHUB_WORKSPACE/arm64-baseline/OpenJibo/.env" ]; then
+            cd "$GITHUB_WORKSPACE/arm64-baseline/OpenJibo"
             docker compose down --volumes
           fi
 
