@@ -7,6 +7,7 @@ public sealed class WebSocketTurnState
     private long _requestGeneration;
     private long? _completedRecognitionGeneration;
     private string? _acceptedTransaction;
+    private string? _observedContextTransaction;
     private bool _hasAcceptedRequest;
     private string? _ambiguousListenTransaction;
     private long _replyReservationGeneration;
@@ -108,17 +109,38 @@ public sealed class WebSocketTurnState
         }
     }
 
-    public bool TryObserveListenContext(string? transaction)
+    public bool TryAcceptClientRecognition(string? transaction, long expectedGeneration, bool continuation,
+        bool reserve, out long generation, out IDisposable? reservation)
     {
         lock (_replyOrder)
         {
+            generation = _requestGeneration;
+            reservation = null;
+            var (_, superseded, completed) = ClassifyIncomingTransaction(transaction);
+            if (_requiresRecognitionSessionRenewal || expectedGeneration != _requestGeneration ||
+                superseded || completed || HasAmbiguousListenRecognition(transaction)) return false;
+            generation = continuation ? BufferedRequestGeneration : AcceptReplyRequest(transaction, reserve, out reservation);
+            return true;
+        }
+    }
+
+    public bool TryObserveListenContext(string? transaction, out long generation, out Task? supersededFinalization)
+    {
+        lock (_replyOrder)
+        {
+            generation = _requestGeneration;
+            supersededFinalization = null;
             if (_requiresRecognitionSessionRenewal || HasAmbiguousListenRecognition(transaction)) return false;
             if (transaction is null) return true;
             var (_, superseded, completed) = ClassifyIncomingTransaction(transaction);
             if (superseded || (completed && transaction != _transId)) return false;
-            var previous = _hasAcceptedRequest ? _acceptedTransaction : _transId;
+            var previous = _observedContextTransaction ?? (_hasAcceptedRequest ? _acceptedTransaction : _transId);
             if (previous is not null && previous != transaction)
-                RecordAcceptedRequest(null);
+            {
+                generation = RecordAcceptedRequest(null);
+                supersededFinalization = _finalization?.Task;
+            }
+            _observedContextTransaction = transaction;
             return !_requiresRecognitionSessionRenewal;
         }
     }
@@ -195,12 +217,17 @@ public sealed class WebSocketTurnState
         _hasAcceptedRequest = true;
         _acceptedTransaction = transaction;
         if (_ambiguousListenTransaction != transaction) _ambiguousListenTransaction = null;
-        if (previous is not null && previous != transaction && !_requiresRecognitionSessionRenewal)
-        {
-            _retiredTransactions.Add(previous);
-            _requiresRecognitionSessionRenewal = _retiredTransactions.Count >= MaximumRetiredTransactions;
-        }
+        RetireTransaction(previous, transaction);
+        RetireTransaction(_observedContextTransaction, transaction);
+        _observedContextTransaction = null;
         return ++_requestGeneration;
+    }
+
+    private void RetireTransaction(string? previous, string? next)
+    {
+        if (previous is null || previous == next || _requiresRecognitionSessionRenewal) return;
+        _retiredTransactions.Add(previous);
+        _requiresRecognitionSessionRenewal = _retiredTransactions.Count >= MaximumRetiredTransactions;
     }
 
     public bool RequiresRecognitionSessionRenewal

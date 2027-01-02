@@ -199,23 +199,25 @@ public sealed class JiboWebSocketService(
                 return [];
         }
 
-        Task RecordProcessedTurnAsync(IReadOnlyList<WebSocketReply> replies, CancellationToken cancellation) =>
+        Task RecordProcessedTurnAsync(IReadOnlyList<WebSocketReply> replies, CancellationToken cancellation,
+            WebSocketTurnFinalizationService.DeferredTurnCompletion? deferred = null) =>
             telemetrySink.RecordTurnEventAsync(envelope, session, "turn_processed",
                 new Dictionary<string, object?>
                 {
                     ["messageType"] = parsedType,
                     ["replyCount"] = replies.Count,
-                    ["transcript"] = replies.Count > 0 ? session.LastTranscript : null,
-                    ["intent"] = replies.Count > 0 ? session.LastIntent : null,
-                    ["glsmPhase"] = WebSocketTurnFinalizationService.ResolveGlsmPhase(session),
+                    ["transcript"] = deferred is null ? (replies.Count > 0 ? session.LastTranscript : null) : deferred.Transcript,
+                    ["intent"] = deferred is null ? (replies.Count > 0 ? session.LastIntent : null) : deferred.Intent,
+                    ["glsmPhase"] = deferred is null ? WebSocketTurnFinalizationService.ResolveGlsmPhase(session) : deferred.GlsmPhase,
                     ["staleListenRecovered"] = staleListenRecovered,
                     ["staleListenAgeMs"] = staleListenAgeMs
                 }, cancellation);
 
-        async Task RecordDeferredTurnAsync(IReadOnlyList<WebSocketReply> replies, CancellationToken cancellation)
+        async Task RecordDeferredTurnAsync(WebSocketTurnFinalizationService.DeferredTurnCompletion completed,
+            CancellationToken cancellation)
         {
-            await RecordProcessedTurnAsync(replies, cancellation);
-            await telemetrySink.RecordOutboundAsync(envelope, session, replies, cancellation);
+            await RecordProcessedTurnAsync(completed.Replies, cancellation, completed);
+            await telemetrySink.RecordOutboundAsync(envelope, session, completed.Replies, cancellation);
         }
     }
 

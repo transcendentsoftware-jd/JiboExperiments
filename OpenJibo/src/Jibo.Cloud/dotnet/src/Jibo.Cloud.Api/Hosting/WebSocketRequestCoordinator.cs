@@ -277,7 +277,8 @@ internal sealed class WebSocketRequestCoordinator(
             if(!await accessSession.CheckAsync(context.RequestAborted)){context.Response.StatusCode=403;return;}
             if (kind == "neo-hub-listen") listenPresenceBinding = accessBinding;
         }
-        var ownershipKey = channelLease is null ? ActiveConnectionIdMetadataKey : ActiveConnectionIdMetadataKey + "." + kind;
+        var hubChannel = kind is "neo-hub-listen" or "neo-hub-proactive";
+        var ownershipKey = hubChannel ? ActiveConnectionIdMetadataKey + "." + kind : ActiveConnectionIdMetadataKey;
 
         // Stock OS 1.9's Neo Hub client closes when ASP.NET sends a WebSocket
         // control-frame keepalive: first at the default two-minute interval,
@@ -301,21 +302,25 @@ internal sealed class WebSocketRequestCoordinator(
         var connectionId = Guid.NewGuid().ToString("N");
         var openEnvelope = CreateEnvelope(context, kind, token, connectionId);
         var sessionKey = ResolveSessionKey(openEnvelope);
+        using var sessionGateLease = AcquireSessionGate(sessionKey);
+        var sessionGate = sessionGateLease.Gate;
         CloudSession session;
-        using (var gateLease = AcquireSessionGate(sessionKey))
+        Dictionary<string, List<string>> sessionSockets;
+        lock (sessionGate.SyncRoot)
         {
-            lock (gateLease.Gate.SyncRoot)
+            session = webSocketService.GetOrCreateSession(openEnvelope);
+            if (session.TurnState.RequiresRecognitionSessionRenewal)
             {
+                cloudStateStore.CloseSession(session.SessionId);
                 session = webSocketService.GetOrCreateSession(openEnvelope);
-                if (session.TurnState.RequiresRecognitionSessionRenewal)
-                {
-                    cloudStateStore.CloseSession(session.SessionId);
-                    session = webSocketService.GetOrCreateSession(openEnvelope);
-                }
-                // Replacement sockets for one token share the active session. Record ownership
-                // so an older socket cannot tear down state established by its successor.
-                session.Metadata[ownershipKey] = connectionId;
             }
+
+            if (!sessionGate.Sockets.TryGetValue(session, out sessionSockets!))
+                sessionGate.Sockets.Add(session, sessionSockets = []);
+            if (!sessionSockets.TryGetValue(ownershipKey, out var sockets))
+                sessionSockets.Add(ownershipKey, sockets = []);
+            sockets.Add(connectionId);
+            session.Metadata[ownershipKey] = connectionId;
         }
         var registeredApiSocket = false;
         var presenceConnectionId = Guid.Empty;
@@ -374,15 +379,15 @@ internal sealed class WebSocketRequestCoordinator(
 
         var sendGate = new SemaphoreSlim(1, 1);
 
-        async Task SendBatchAsync(IReadOnlyList<WebSocketReply> replies, CancellationToken cancellation)
+        async Task<int> SendBatchAsync(IReadOnlyList<WebSocketReply> replies, CancellationToken cancellation)
         {
             using var replyBatch = replies as ReservedWebSocketReplies;
-            if (replies.Count == 0) return;
+            if (replies.Count == 0) return 0;
 
             await sendGate.WaitAsync(cancellation);
             try
             {
-                await SendRepliesAsync(socket, replies, kind, transportMetrics, cancellation, GuardLeaseAsync);
+                return await SendRepliesAsync(socket, replies, kind, transportMetrics, cancellation, GuardLeaseAsync);
             }
             finally
             {
@@ -390,8 +395,8 @@ internal sealed class WebSocketRequestCoordinator(
             }
         }
 
-        Task PublishTurnReplyAsync(WebSocketReply reply, CancellationToken cancellation) =>
-            SendBatchAsync([reply], cancellation);
+        async Task<bool> PublishTurnReplyAsync(WebSocketReply reply, CancellationToken cancellation) =>
+            await SendBatchAsync([reply], cancellation) == 1;
 
         async Task GuardConnectionLeaseAsync(CancellationToken cancellation, bool idle)
         {
@@ -511,7 +516,7 @@ internal sealed class WebSocketRequestCoordinator(
                         IReadOnlyList<WebSocketReply> idleReplies;
                         // An idle probe must leave the receive loop free to drain the next
                         // audio pages, just like a probe triggered by an incoming frame.
-                        using (AmbientTurnProgressPublisher.Begin(PublishTurnReplyAsync))
+                        using (AmbientTurnProgressPublisher.BeginWithSendResult(PublishTurnReplyAsync))
                         {
                             idleReplies = await webSocketService.HandleIdleAsync(
                                 session, idleEnvelope, connectionLifetime.Token);
@@ -593,7 +598,7 @@ internal sealed class WebSocketRequestCoordinator(
                 if (recordBeforeDispatch)
                     await telemetrySink.RecordInboundAsync(envelope, session, inboundMessageClass, connectionLifetime.Token);
                 IReadOnlyList<WebSocketReply> replies;
-                using (AmbientTurnProgressPublisher.Begin(PublishTurnReplyAsync))
+                using (AmbientTurnProgressPublisher.BeginWithSendResult(PublishTurnReplyAsync))
                 {
                     replies = await webSocketService.HandleMessageAsync(session, envelope, connectionLifetime.Token);
                 }
@@ -635,35 +640,26 @@ internal sealed class WebSocketRequestCoordinator(
             if (registeredApiSocket)
                 robotNotificationRegistry.Remove(socket);
             if (presenceConnectionId != Guid.Empty) robotPresenceRegistry.Remove(presenceConnectionId);
-            using (var gateLease = AcquireSessionGate(sessionKey))
+            lock (sessionGate.SyncRoot)
             {
-                lock (gateLease.Gate.SyncRoot)
+                var sockets = sessionSockets[ownershipKey];
+                sockets.Remove(connectionId);
+                if (sockets.Count == 0)
                 {
-                    var ownsLocalState = session.Metadata.TryGetValue(ownershipKey, out var localOwner) &&
-                        string.Equals(localOwner?.ToString(), connectionId, StringComparison.Ordinal);
-                    if (ownsLocalState)
-                    {
-                        // The leased channels share process-local session state. Proactive
-                        // teardown must not release listen audio. CloseSession only removes
-                        // this process's active registry entry; it does not revoke durable
-                        // tokens or mutate the lease rows owned by another replica.
-                        if (channelLease is not null && kind == "neo-hub-listen")
-                            WebSocketTurnFinalizationService.RetireOwnedListen(session);
-                        else if (channelLease is null)
-                            WebSocketTurnFinalizationService.ReleaseBufferedAudio(session);
-                        session.Metadata.Remove(ownershipKey);
-                        if (channelLease is null)
-                        {
-                            sessionStateOwnedOnClose = true;
-                            cloudStateStore.CloseSession(session.SessionId);
-                        }
-                        else if (!session.Metadata.ContainsKey(ActiveConnectionIdMetadataKey) &&
-                                 !session.Metadata.ContainsKey(ActiveConnectionIdMetadataKey + ".neo-hub-listen") &&
-                                 !session.Metadata.ContainsKey(ActiveConnectionIdMetadataKey + ".neo-hub-proactive"))
-                        {
-                            cloudStateStore.CloseSession(session.SessionId);
-                        }
-                    }
+                    sessionSockets.Remove(ownershipKey);
+                    session.Metadata.Remove(ownershipKey);
+                    if (kind == "neo-hub-listen" && (channelLease is not null || sessionSockets.Count != 0))
+                        WebSocketTurnFinalizationService.RetireOwnedListen(session);
+                }
+                else
+                    session.Metadata[ownershipKey] = sockets[^1];
+
+                if (sessionSockets.Count == 0)
+                {
+                    sessionGate.Sockets.Remove(session);
+                    WebSocketTurnFinalizationService.ReleaseBufferedAudio(session);
+                    sessionStateOwnedOnClose = channelLease is null;
+                    cloudStateStore.CloseSession(session.SessionId);
                 }
             }
             transportMetrics.WebSocketConnectionClosed(kind);
@@ -877,7 +873,7 @@ internal sealed class WebSocketRequestCoordinator(
         return new ReceivedSocketMessage(result.MessageType, receivedTimestamp, ms.ToArray());
     }
 
-    internal static async Task SendRepliesAsync(
+    internal static async Task<int> SendRepliesAsync(
         WebSocket socket,
         IReadOnlyList<WebSocketReply> replies,
         string socketKind,
@@ -885,6 +881,7 @@ internal sealed class WebSocketRequestCoordinator(
         CancellationToken cancellationToken,
         Func<CancellationToken, Task>? beforeSend = null)
     {
+        var sentCount = 0;
         foreach (var reply in replies)
         {
             if (string.IsNullOrWhiteSpace(reply.Text)) continue;
@@ -897,9 +894,11 @@ internal sealed class WebSocketRequestCoordinator(
                 : await reply.SendAsync(() => socket.SendAsync(payload.AsMemory(), WebSocketMessageType.Text, true,
                     cancellationToken), cancellationToken, beforeSend);
             if (!sent) continue;
+            sentCount++;
             transportMetrics.WebSocketMessage("out", socketKind, "text-json",
                 SocketMessageTypeReader.Read(reply.Text), payload.Length);
         }
+        return sentCount;
     }
 
     internal static bool OwnsSessionState(CloudSession session, string connectionId)
@@ -951,7 +950,7 @@ internal sealed class WebSocketRequestCoordinator(
     private sealed class SessionGate
     {
         public object SyncRoot { get; } = new();
-
+        public Dictionary<CloudSession, Dictionary<string, List<string>>> Sockets { get; } = [];
         public int ReferenceCount { get; set; }
     }
 

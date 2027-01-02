@@ -518,11 +518,13 @@ public sealed class WebSocketTurnFinalizationService(
         {
             var turnState = session.TurnState;
             var contextTransaction = TryReadTransId(envelope.Text, out var incoming) ? incoming : null;
-            var generationBeforeContext = turnState.CurrentRequestGeneration;
-            if (!turnState.TryObserveListenContext(contextTransaction)) return [];
-            var currentGeneration = turnState.CurrentRequestGeneration;
-            if (currentGeneration != generationBeforeContext)
+            if (!turnState.TryObserveListenContext(contextTransaction, out var currentGeneration, out var previousTurn))
+                return [];
+            if (previousTurn is not null)
+            {
                 await turnState.CancelSupersededFinalizationAsync(currentGeneration);
+                await previousTurn.WaitAsync(cancellationToken);
+            }
             if (currentGeneration != turnState.CurrentRequestGeneration) return [];
             ObserveIncomingMessage(session, envelope.Text);
             var generation = turnState.BufferedRequestGeneration;
@@ -682,12 +684,15 @@ public sealed class WebSocketTurnFinalizationService(
         session.Metadata[SkillListenOwnership.LastContextSkillIdKey] = skillId;
     }
 
+    public sealed record DeferredTurnCompletion(IReadOnlyList<WebSocketReply> Replies,
+        string? Transcript, string? Intent, string? GlsmPhase);
+
     public async Task<IReadOnlyList<WebSocketReply>> HandleTurnAsync(
         CloudSession session,
         WebSocketMessageEnvelope envelope,
         string messageType,
         CancellationToken cancellationToken = default,
-        Func<IReadOnlyList<WebSocketReply>, CancellationToken, Task>? onDeferredCompletion = null)
+        Func<DeferredTurnCompletion, CancellationToken, Task>? onDeferredCompletion = null)
     {
         logger.LogDebug("Turn direct message entered session={SessionId} messageType={MessageType} transId={TransId}",
             session.SessionId,
@@ -699,13 +704,12 @@ public sealed class WebSocketTurnFinalizationService(
             !string.IsNullOrWhiteSpace(name);
         var state = session.TurnState;
         var transaction = TryReadTransId(envelope.Text, out var incoming) ? incoming : null;
-        var (currentTransaction, superseded, completed) = state.ClassifyIncomingTransaction(transaction);
+        var observedGeneration = state.CurrentRequestGeneration;
+        var (currentTransaction, _, _) = state.ClassifyIncomingTransaction(transaction);
         var clientRecognition = messageType is "CLIENT_ASR" or "CLIENT_NLU";
         var inlineListen = messageType == "LISTEN";
         // A stock recognition frame carries no capture identifier besides transID.
         // Reused IDs can still carry audio, which the server buffers for the new LISTEN.
-        if (clientRecognition && (superseded || completed || state.HasAmbiguousListenRecognition(transaction))) return [];
-
         var newTransaction = transaction is not null && transaction != currentTransaction;
         var continuation = clientRecognition && !newTransaction && string.IsNullOrWhiteSpace(transcript) && !hasIntent;
         if (continuation && ShouldIgnoreLateEmptyTurn(session, transaction)) return [];
@@ -724,10 +728,14 @@ public sealed class WebSocketTurnFinalizationService(
             if (!state.TryAcceptInlineListen(transaction, send is not null, out acceptedGeneration, out reservation))
                 return [];
         }
+        else if (clientRecognition)
+        {
+            if (!state.TryAcceptClientRecognition(transaction, observedGeneration, continuation, send is not null,
+                    out acceptedGeneration, out reservation)) return [];
+        }
         else
         {
-            acceptedGeneration = continuation ? state.BufferedRequestGeneration :
-                state.AcceptReplyRequest(transaction, send is not null, out reservation);
+            acceptedGeneration = state.AcceptReplyRequest(transaction, send is not null, out reservation);
         }
         if (send is not null)
         {
@@ -748,25 +756,35 @@ public sealed class WebSocketTurnFinalizationService(
 
     private async Task PublishDirectTurnAsync(CloudSession session, WebSocketMessageEnvelope envelope,
         string messageType, long generation, bool replacing, bool preserveListenContext, IDisposable? reservation,
-
-        Func<WebSocketReply, CancellationToken, Task> send,
-        Func<IReadOnlyList<WebSocketReply>, CancellationToken, Task>? onDeferredCompletion,
+        Func<WebSocketReply, CancellationToken, Task<bool>> send,
+        Func<DeferredTurnCompletion, CancellationToken, Task>? onDeferredCompletion,
         CancellationToken cancellationToken)
     {
+        var delivered = new List<WebSocketReply>();
+        string? transcript = null;
+        string? intent = null;
+        string? glsmPhase = null;
+        async Task<bool> SendAndTrackAsync(WebSocketReply reply, CancellationToken cancellation)
+        {
+            if (!await send(reply, cancellation)) return false;
+            delivered.Add(reply);
+            return true;
+        }
+
         try
         {
-            using var progress = AmbientTurnProgressPublisher.Begin(send);
+            using var progress = AmbientTurnProgressPublisher.BeginWithSendResult(SendAndTrackAsync);
             var replies = await FinalizeTurnAsync(session, envelope, messageType, false, cancellationToken,
                 generation, directRequest: true, replacing, preserveListenContext, reservation);
             using var replyBatch = replies as ReservedWebSocketReplies;
-            if (generation != session.TurnState.CurrentRequestGeneration)
+            if (generation == session.TurnState.CurrentRequestGeneration)
             {
-                if (onDeferredCompletion is not null) await onDeferredCompletion([], cancellationToken);
-                return;
+                transcript = session.LastTranscript;
+                intent = session.LastIntent;
+                glsmPhase = ResolveGlsmPhase(session);
+                foreach (var reply in replies)
+                    await SendAndTrackAsync(reply, cancellationToken);
             }
-            if (onDeferredCompletion is not null) await onDeferredCompletion(replies, cancellationToken);
-            foreach (var reply in replies)
-                await send(reply, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -774,6 +792,23 @@ public sealed class WebSocketTurnFinalizationService(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Background direct turn failed for session {SessionId}", session.SessionId);
+        }
+        finally
+        {
+            if (onDeferredCompletion is not null)
+            {
+                try
+                {
+                    await onDeferredCompletion(new(delivered, transcript, intent, glsmPhase), cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Background direct turn telemetry failed for session {SessionId}", session.SessionId);
+                }
+            }
         }
     }
 
@@ -1076,7 +1111,7 @@ public sealed class WebSocketTurnFinalizationService(
                     !string.Equals(state.TransId, transId, StringComparison.Ordinal))
                     return;
 
-                using (AmbientTurnProgressPublisher.Begin(sendAsync))
+                using (AmbientTurnProgressPublisher.BeginWithSendResult(sendAsync))
                 {
                     var replies = await FinalizeTurnAsync(
                         session,
@@ -1549,7 +1584,7 @@ public sealed class WebSocketTurnFinalizationService(
 
         var send = AmbientTurnProgressPublisher.TryGetSendAsync();
         using var progress = send is null ? null :
-            AmbientTurnProgressPublisher.Begin((reply, cancellation) => send(FenceReply(reply), cancellation));
+            AmbientTurnProgressPublisher.BeginWithSendResult((reply, cancellation) => send(FenceReply(reply), cancellation));
         if (send is not null) reservation ??= state.ReserveReplies(generation);
         try
         {
@@ -2460,6 +2495,8 @@ public sealed class WebSocketTurnFinalizationService(
                             isPrivate ? recognitionContext : null, start)
                     };
                 }).ToArray();
+            if (replies.Length > 0 && (!directRequest || messageType is "LISTEN" or "CLIENT_NLU" or "CLIENT_ASR"))
+                turnState.MarkRecognitionComplete(generation);
             var hasEndOfStream = replies.Any(reply => string.Equals(ReadReplyType(reply), "EOS",
                 StringComparison.OrdinalIgnoreCase));
             _metrics.TurnRepliesEmitted(replies.Length, hasEndOfStream);

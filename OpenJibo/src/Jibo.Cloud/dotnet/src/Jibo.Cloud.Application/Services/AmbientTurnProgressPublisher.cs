@@ -12,7 +12,14 @@ public sealed class AmbientTurnProgressPublisher(ILogger<AmbientTurnProgressPubl
     private static readonly AsyncLocal<Scope?> Current = new();
     private readonly ILogger _logger = logger ?? NullLogger<AmbientTurnProgressPublisher>.Instance;
 
-    public static IDisposable Begin(Func<WebSocketReply, CancellationToken, Task> sendAsync)
+    public static IDisposable Begin(Func<WebSocketReply, CancellationToken, Task> sendAsync) =>
+        BeginWithSendResult(async (reply, cancellation) =>
+        {
+            await sendAsync(reply, cancellation);
+            return true;
+        });
+
+    public static IDisposable BeginWithSendResult(Func<WebSocketReply, CancellationToken, Task<bool>> sendAsync)
     {
         var previous = Current.Value;
         Current.Value = new Scope(sendAsync, previous?.Turn, previous?.Session);
@@ -23,7 +30,7 @@ public sealed class AmbientTurnProgressPublisher(ILogger<AmbientTurnProgressPubl
     /// Captures the active outbound send callback so turn finalization can continue
     /// on a background task after the websocket receive loop moves on.
     /// </summary>
-    public static Func<WebSocketReply, CancellationToken, Task>? TryGetSendAsync()
+    public static Func<WebSocketReply, CancellationToken, Task<bool>>? TryGetSendAsync()
     {
         return Current.Value?.SendAsync;
     }
@@ -84,11 +91,11 @@ public sealed class AmbientTurnProgressPublisher(ILogger<AmbientTurnProgressPubl
     }
 
     private sealed class Scope(
-        Func<WebSocketReply, CancellationToken, Task> sendAsync,
+        Func<WebSocketReply, CancellationToken, Task<bool>> sendAsync,
         TurnContext? turn,
         CloudSession? session)
     {
-        public Func<WebSocketReply, CancellationToken, Task> SendAsync { get; } = sendAsync;
+        public Func<WebSocketReply, CancellationToken, Task<bool>> SendAsync { get; } = sendAsync;
         public TurnContext? Turn { get; } = turn;
         public CloudSession? Session { get; } = session;
 

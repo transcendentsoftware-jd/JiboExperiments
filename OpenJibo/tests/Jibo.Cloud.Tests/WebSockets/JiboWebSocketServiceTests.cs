@@ -12000,6 +12000,43 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Fact]
+    public async Task DeferredTurnTelemetryContainsOnlyDeliveredReplies()
+    {
+        var telemetry = new Mock<IWebSocketTelemetrySink>();
+        var recorded = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        telemetry.Setup(sink => sink.RecordOutboundAsync(It.IsAny<WebSocketMessageEnvelope>(), It.IsAny<CloudSession>(),
+                It.IsAny<IReadOnlyList<WebSocketReply>>(), It.IsAny<CancellationToken>()))
+            .Callback<WebSocketMessageEnvelope, CloudSession, IReadOnlyList<WebSocketReply>, CancellationToken>(
+                (_, _, replies, _) => recorded.TrySetResult(replies.Select(reply => ReadReplyType(reply)!).ToArray()))
+            .Returns(Task.CompletedTask);
+        using var progress = AmbientTurnProgressPublisher.BeginWithSendResult(
+            (reply, _) => Task.FromResult(ReadReplyType(reply) == "EOS"));
+        var service = CreateService(_store, webSocketTelemetry: telemetry.Object);
+        Assert.IsType<DeferredWebSocketReplies>(await service.HandleMessageAsync(new WebSocketMessageEnvelope
+        {
+            Kind = "neo-hub-listen", HostName = "neo-hub.jibo.com", Path = "/listen",
+            Text = """{"type":"CLIENT_ASR","transID":"deferred-receipt","data":{"text":"Tell me a joke"}}"""
+        }));
+        Assert.Equal(new[] { "EOS" }, await recorded.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public void ReplacementContextRetiresThePreviousUnclaimedContext()
+    {
+        var state = new WebSocketTurnState { TransId = "A" };
+        var first = state.AcceptRequest("A");
+        Assert.True(state.TryObserveListenContext("B", out _, out _));
+        state.TransId = "B";
+        var beforeReplacement = state.CurrentRequestGeneration;
+        Assert.True(state.TryObserveListenContext("C", out _, out _));
+        state.TransId = "C";
+        Assert.False(state.TryAcceptClientRecognition("B", state.CurrentRequestGeneration, false, false, out _, out _));
+        Assert.False(state.TryAcceptClientRecognition("A", first, false, false, out _, out _));
+        Assert.False(state.TryAcceptClientRecognition("C", beforeReplacement, false, false, out _, out _));
+        Assert.True(state.TryAcceptClientRecognition("C", state.CurrentRequestGeneration, false, false, out _, out _));
+    }
+
+    [Fact]
     public void ProactiveAndAnonymousRequestsRetireThePreviousRecognitionTransaction()
     {
         var state = new WebSocketTurnState { TransId = "listen" };
@@ -12971,7 +13008,8 @@ public sealed class JiboWebSocketServiceTests
         IReadOnlyList<ISttStrategy>? sttStrategies = null,
         IJiboRandomizer? randomizer = null,
         bool useCloudStateForInteraction = false, bool verifyPrivateReportSpeaker = true,
-        bool privateReportVerifierUnavailable = false, bool queueVerifiedDirectTurns = false)
+        bool privateReportVerifierUnavailable = false, bool queueVerifiedDirectTurns = false,
+        IWebSocketTelemetrySink? webSocketTelemetry = null)
     {
         var contentRepository = new InMemoryJiboExperienceContentRepository();
         var contentCache = new JiboExperienceContentCache(contentRepository);
@@ -12992,7 +13030,7 @@ public sealed class JiboWebSocketServiceTests
 
         return new JiboWebSocketService(
             stateStore,
-            new NullWebSocketTelemetrySink(),
+            webSocketTelemetry ?? new NullWebSocketTelemetrySink(),
             new WebSocketTurnFinalizationService(conversationBroker, sttSelector, sink,
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<WebSocketTurnFinalizationService>.Instance,
                 cloudStateStore: useCloudStateForInteraction ? stateStore : null,

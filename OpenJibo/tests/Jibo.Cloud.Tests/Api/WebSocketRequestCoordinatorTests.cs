@@ -385,13 +385,18 @@ public sealed partial class WebSocketRequestCoordinatorTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ChannelTeardownPreservesOtherConnection_AndLastCloseReleasesLocalSession(bool closeProactiveFirst)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task ChannelTeardownPreservesOtherConnection_AndLastCloseReleasesLocalSession(
+        bool closeProactiveFirst, bool useChannelLeases)
     {
-        var service = CreateWebSocketService(out var store); var token = IssueLeaseBoundToken(store);
+        var service = CreateWebSocketService(out var store);
+        var token = useChannelLeases ? IssueLeaseBoundToken(store) : store.IssueHubToken("local-channel-fixture");
         var leaseStore = HubChannelLeasePolicyTests.WorkingStore();
-        using var policy = new HubChannelLeasePolicy(leaseStore.Object, new byte[32]);
+        using var policy = useChannelLeases
+            ? new HubChannelLeasePolicy(leaseStore.Object, new byte[32]) : HubChannelLeasePolicy.Disabled;
         var received = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var listen = new FakeWebSocket(new FakeWebSocketFrame(WebSocketMessageType.Close, []))

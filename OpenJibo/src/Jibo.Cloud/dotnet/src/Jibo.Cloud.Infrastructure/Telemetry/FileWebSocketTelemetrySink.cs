@@ -152,7 +152,7 @@ public sealed class FileWebSocketTelemetrySink(
             var steps = fixture.GetCompletedSteps();
             if (steps.Length == 0) return;
 
-            var fixtureName = BuildFixtureName(session, fixture);
+            var fixtureName = BuildFixtureName(session, fixture, envelope.ConnectionId);
             var capturedFixture = new CapturedWebSocketFixture
             {
                 Name = fixtureName,
@@ -342,12 +342,13 @@ public sealed class FileWebSocketTelemetrySink(
         return Path.Combine(directory, $"{DateTimeOffset.UtcNow:yyyyMMdd}.events.ndjson");
     }
 
-    private static string BuildFixtureName(CloudSession session, CapturedWebSocketFixtureBuilder fixture)
+    private static string BuildFixtureName(CloudSession session, CapturedWebSocketFixtureBuilder fixture,
+        string connectionId)
     {
         var host = SanitizeName(fixture.Session.HostName);
         var kind = SanitizeName(fixture.Session.Kind);
         var transId = SanitizeName(session.TurnState.TransId ?? session.LastTransId ?? session.SessionId);
-        return $"{host}-{kind}-{transId}";
+        return $"{host}-{kind}-{transId}-{SanitizeName(connectionId)}";
     }
 
     private static string[] BuildFixtureTags(string fixtureName)
