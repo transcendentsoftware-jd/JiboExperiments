@@ -68,6 +68,57 @@ public sealed class PostgreSqlHubChannelLeaseTests
 
     [PostgreSqlIntegrationFact]
     [Trait("Category", "PostgreSqlIntegration")]
+    public async Task CrossReplicaReplacementWaitsForPrivateWriteInitiationButNotItsFlush()
+    {
+        await using var database = await Database.CreateAsync();
+        await using var first = new PostgreSqlHubChannelLeaseStore(database.Connection);
+        await using var second = new PostgreSqlHubChannelLeaseStore(database.Connection);
+        var key = RandomNumberGenerator.GetBytes(32);
+        var token = "test-bearer-" + Guid.NewGuid().ToString("N");
+        database.TrackDigest(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(HubChannelLeasePolicy.DigestDomain + token)));
+        using var replicaA = new HubChannelLeasePolicy(first, key);
+        using var replicaB = new HubChannelLeasePolicy(second, key);
+        await using var listen = (await replicaA.AcquireAsync(token, HubChannel.Listen, default))!;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var flush = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var allowInitiation = new ManualResetEventSlim();
+        var delivery = Task.Run(async () => await listen.TryStartPrivateReplyAcrossReplicasAsync(() =>
+        {
+            entered.SetResult();
+            Assert.True(allowInitiation.Wait(TimeSpan.FromSeconds(2)));
+            return new ValueTask<bool>(flush.Task);
+        }, default));
+
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Task<HubChannelLeaseHandle?> replace;
+        try
+        {
+            replace = replicaB.AcquireAsync(token, HubChannel.Listen, default);
+            Assert.NotSame(replace, await Task.WhenAny(replace, Task.Delay(100)));
+        }
+        finally
+        {
+            allowInitiation.Set();
+        }
+
+        try
+        {
+            await using var replacement = await replace.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.NotNull(replacement);
+            Assert.False(delivery.IsCompleted);
+            Assert.False(await listen.TryStartPrivateReplyAcrossReplicasAsync(
+                () => throw new InvalidOperationException("A superseded listener must not initiate a private reply."), default));
+        }
+        finally
+        {
+            flush.TrySetResult(true);
+        }
+
+        Assert.True(await delivery.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [PostgreSqlIntegrationFact]
+    [Trait("Category", "PostgreSqlIntegration")]
     public async Task IndependentReplicasSerializeConcurrentReplacements_AndOnlyNewestGenerationIsCurrent()
     {
         await using var database = await Database.CreateAsync();

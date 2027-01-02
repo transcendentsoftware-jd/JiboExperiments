@@ -3,7 +3,8 @@ namespace Jibo.Cloud.Api.Hosting;
 // The coordinator owns the inner socket. All send paths, including registry pushes,
 // go through the same connection/entitlement guard.
 internal sealed class BorrowedAuthorizedWebSocket(WebSocket inner, Func<CancellationToken, Task>? guard,
-    Func<bool>? hasCurrentGrant = null, Action? onGrantExpired = null) : WebSocket
+    Func<bool>? hasCurrentGrant = null, Action? onGrantExpired = null,
+    Func<Func<ValueTask<bool>>, CancellationToken, ValueTask<bool>>? startPrivateWithTransportAuthority = null) : WebSocket
 {
  public override WebSocketCloseStatus? CloseStatus=>inner.CloseStatus;public override string? CloseStatusDescription=>inner.CloseStatusDescription;
  public override WebSocketState State=>inner.State;public override string? SubProtocol=>inner.SubProtocol;
@@ -29,7 +30,7 @@ internal sealed class BorrowedAuthorizedWebSocket(WebSocket inner, Func<Cancella
          {
              if (hasCurrentGrant?.Invoke() == false) throw new GrantExpiredBeforeSendException();
              return inner.SendAsync(payload, WebSocketMessageType.Text, true, cancellationToken);
-         }, cancellationToken, guard);
+         }, cancellationToken, guard, startPrivateWithTransportAuthority);
      }
      catch (GrantExpiredBeforeSendException)
      {

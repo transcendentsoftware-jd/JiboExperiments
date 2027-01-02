@@ -101,6 +101,42 @@ internal sealed class HubChannelLeaseHandle(
             return channel == HubChannel.Listen && LocallyCurrent() ? start() : ValueTask.FromResult(false);
     }
 
+    internal async ValueTask<bool> TryStartPrivateReplyAcrossReplicasAsync(Func<ValueTask<bool>> start,
+        CancellationToken cancellation)
+    {
+        if (channel != HubChannel.Listen || store is not IHubChannelSendAuthority authority || !LocallyCurrent())
+            return false;
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(timeout);
+        ValueTask<bool>? write = null;
+        try
+        {
+            var admitted = await authority.TryInitiateWhileCurrentAsync(digest, channel, owner, generation, () =>
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                write = TryStartPrivateReply(start);
+            }, deadline.Token).ConfigureAwait(false);
+            if (!admitted) Fail("lease-invalid");
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested && write is null)
+        {
+            throw;
+        }
+        catch (Exception) when (write is null)
+        {
+            Fail("lease-unavailable");
+            return false;
+        }
+        catch (Exception)
+        {
+            // The transport already started under the lease lock. Never retry it.
+            Fail("lease-unavailable");
+        }
+
+        return write is { } delivery && await delivery.ConfigureAwait(false);
+    }
+
     internal Task<bool> CheckAsync(CancellationToken cancellation) => ValidateAsync(false, cancellation);
     internal Task<bool> RenewAsync(CancellationToken cancellation) => ValidateAsync(true, cancellation);
 

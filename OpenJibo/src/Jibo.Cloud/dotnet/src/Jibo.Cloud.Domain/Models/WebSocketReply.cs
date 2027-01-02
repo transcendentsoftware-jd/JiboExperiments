@@ -22,7 +22,8 @@ public sealed class WebSocketReply
     public Func<Func<ValueTask<bool>>, ValueTask<bool>>? StartAuthorizedSend { get; init; }
 
     public async ValueTask<bool> SendAsync(Func<ValueTask> startSend, CancellationToken cancellationToken = default,
-        Func<CancellationToken, Task>? recheckTransport = null)
+        Func<CancellationToken, Task>? recheckTransport = null,
+        Func<Func<ValueTask<bool>>, CancellationToken, ValueTask<bool>>? startWithTransportAuthority = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (CanSend?.Invoke() == false) return false;
@@ -32,7 +33,10 @@ public sealed class WebSocketReply
             if (recheckTransport is not null) await recheckTransport(cancellationToken);
         }
         cancellationToken.ThrowIfCancellationRequested();
-        return await (StartAuthorizedSend?.Invoke(Start) ?? Start());
+        if (StartAuthorizedSend is null) return await Start();
+        return startWithTransportAuthority is null
+            ? await StartAuthorizedSend(Start)
+            : await startWithTransportAuthority(() => StartAuthorizedSend(Start), cancellationToken);
 
         async ValueTask<bool> Start()
         {

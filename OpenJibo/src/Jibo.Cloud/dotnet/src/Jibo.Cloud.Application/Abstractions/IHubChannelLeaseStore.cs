@@ -20,3 +20,10 @@ public interface IHubChannelLeaseStore
     Task<bool> TryReleaseAsync(byte[] tokenDigest, HubChannel channel, Guid owner, long generation,
         CancellationToken cancellationToken = default);
 }
+
+/// <summary>Serializes transport initiation with a shared lease store's ownership changes.</summary>
+public interface IHubChannelSendAuthority
+{
+    Task<bool> TryInitiateWhileCurrentAsync(byte[] tokenDigest, HubChannel channel, Guid owner, long generation,
+        Action initiate, CancellationToken cancellationToken);
+}

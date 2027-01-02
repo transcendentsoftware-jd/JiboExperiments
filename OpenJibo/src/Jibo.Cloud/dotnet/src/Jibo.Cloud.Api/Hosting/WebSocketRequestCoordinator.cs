@@ -333,7 +333,7 @@ internal sealed class WebSocketRequestCoordinator(
         transportMetrics.WebSocketConnectionOpened(kind);
         using var guardedSocket = accessSession is null ? null :
             new BorrowedAuthorizedWebSocket(rawSocket, GuardLeaseAsync, () => accessSession.HasCurrentGrant,
-                AbortConnection);
+                AbortConnection, StartPrivateWithTransportAuthorityAsync);
         WebSocket socket = guardedSocket is not null ? guardedSocket : rawSocket;
 
         bool OwnsListenConnection()
@@ -413,7 +413,7 @@ internal sealed class WebSocketRequestCoordinator(
             {
                 var delivered = new List<WebSocketReply>(replies.Count);
                 await SendRepliesAsync(socket, replies, kind, transportMetrics, cancellation, GuardLeaseAsync,
-                    delivered.Add);
+                    delivered.Add, StartPrivateWithTransportAuthorityAsync);
                 return delivered;
             }
             finally
@@ -422,8 +422,16 @@ internal sealed class WebSocketRequestCoordinator(
             }
         }
 
-        async Task<bool> PublishTurnReplyAsync(WebSocketReply reply, CancellationToken cancellation) =>
-            (await SendBatchAsync([reply], cancellation)).Count == 1;
+        ValueTask<bool> StartPrivateWithTransportAuthorityAsync(Func<ValueTask<bool>> start,
+            CancellationToken cancellation) => channelLease is null
+                ? ValueTask.FromResult(false)
+                : channelLease.TryStartPrivateReplyAcrossReplicasAsync(start, cancellation);
+
+        async Task<bool> PublishTurnReplyAsync(WebSocketReply reply, CancellationToken cancellation)
+        {
+            if (cancellation.IsCancellationRequested) return false;
+            return (await SendBatchAsync([reply], connectionCancellation)).Count == 1;
+        }
 
         async Task GuardConnectionLeaseAsync(CancellationToken cancellation, bool idle)
         {
@@ -929,7 +937,8 @@ internal sealed class WebSocketRequestCoordinator(
         ITransportMetrics transportMetrics,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task>? beforeSend = null,
-        Action<WebSocketReply>? recordDelivered = null)
+        Action<WebSocketReply>? recordDelivered = null,
+        Func<Func<ValueTask<bool>>, CancellationToken, ValueTask<bool>>? startPrivateWithTransportAuthority = null)
     {
         var sentCount = 0;
         foreach (var reply in replies)
@@ -942,7 +951,7 @@ internal sealed class WebSocketRequestCoordinator(
             var sent = socket is BorrowedAuthorizedWebSocket guarded
                 ? await guarded.SendReplyAsync(payload, reply, cancellationToken)
                 : await reply.SendAsync(() => socket.SendAsync(payload.AsMemory(), WebSocketMessageType.Text, true,
-                    cancellationToken), cancellationToken, beforeSend);
+                    cancellationToken), cancellationToken, beforeSend, startPrivateWithTransportAuthority);
             if (!sent) continue;
             sentCount++;
             recordDelivered?.Invoke(reply);

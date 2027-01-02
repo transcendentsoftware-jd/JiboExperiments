@@ -83,6 +83,8 @@ public sealed class HubChannelLeasePolicyTests
         using var policy = new HubChannelLeasePolicy(store.Object, Key, clock);
         await using var listen = (await policy.AcquireAsync("opaque", HubChannel.Listen, default))!;
         Assert.True(await listen.CheckAsync(default));
+        Assert.False(await listen.TryStartPrivateReplyAcrossReplicasAsync(
+            () => throw new InvalidOperationException("The store has no shared transport authority."), default));
         Assert.True(await listen.TryStartPrivateReply(() => ValueTask.FromResult(true)));
         clock.Advance(TimeSpan.FromSeconds(25));
         Assert.False(await listen.TryStartPrivateReply(
