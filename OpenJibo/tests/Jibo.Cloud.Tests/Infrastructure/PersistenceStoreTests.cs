@@ -392,6 +392,22 @@ public sealed class PersistenceStoreTests
     }
 
     [Fact]
+    public void RuntimeVersionRefreshPreservesInactiveDevice()
+    {
+        var store = new InMemoryCloudStateStore();
+        store.UpsertDevice(new DeviceRegistration
+        {
+            DeviceId = "inactive-version-refresh",
+            RobotId = "robot-inactive-version-refresh",
+            IsActive = false
+        });
+
+        var refreshed = store.GetOrCreateDevice("inactive-version-refresh", "1.9.2", null);
+        Assert.Equal("1.9.2", refreshed.FirmwareVersion);
+        Assert.False(refreshed.IsActive);
+    }
+
+    [Fact]
     public void IssuedRobotToken_ReinheritsExplicitBindingForObservedRuntimeIdentity()
     {
         var store = new InMemoryCloudStateStore();

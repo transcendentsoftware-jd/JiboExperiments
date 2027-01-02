@@ -259,44 +259,48 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
     private DeviceRegistration GetOrCreateDeviceCore(string deviceId, string? firmwareVersion,
         string? applicationVersion, string source)
     {
-        var device = _devices.AddOrUpdate(
-            deviceId,
-            _ => new DeviceRegistration
-            {
-                DeviceId = deviceId,
-                RobotId = $"robot-{deviceId}",
-                FriendlyName = "OpenJibo Registered Robot",
-                FirmwareVersion = firmwareVersion,
-                ApplicationVersion = applicationVersion,
-                RegistrationSource = source,
-                IsHidden = RobotRegistrationSources.IsSynthetic(source),
-                ArchivedUtc = RobotRegistrationSources.IsSynthetic(source) ? DateTimeOffset.UtcNow : null
-            },
-            (_, current) => new DeviceRegistration
-            {
-                DeviceId = current.DeviceId,
-                RobotId = current.RobotId,
-                FriendlyName = current.FriendlyName,
-                FirmwareVersion = firmwareVersion ?? current.FirmwareVersion,
-                ApplicationVersion = applicationVersion ?? current.ApplicationVersion,
-                CertificateThumbprint = current.CertificateThumbprint,
-                IssuedIdentityId = current.IssuedIdentityId,
-                BuildHash = current.BuildHash,
-                ConfigHash = current.ConfigHash,
-                VerifiedSerialNumber = current.VerifiedSerialNumber,
-                SerialEvidenceSource = current.SerialEvidenceSource,
-                SerialEvidenceVerifiedUtc = current.SerialEvidenceVerifiedUtc,
-                RegistrationSource = current.RegistrationSource == RobotRegistrationSources.Unknown &&
-                                     source != RobotRegistrationSources.Unknown
-                    ? source
-                    : current.RegistrationSource,
-                IsHidden = current.IsHidden,
-                ArchivedUtc = current.ArchivedUtc,
-                HostMappings = new Dictionary<string, string>(current.HostMappings, StringComparer.OrdinalIgnoreCase)
-            });
+        lock (_syncRoot)
+        {
+            var device = _devices.AddOrUpdate(
+                deviceId,
+                _ => new DeviceRegistration
+                {
+                    DeviceId = deviceId,
+                    RobotId = $"robot-{deviceId}",
+                    FriendlyName = "OpenJibo Registered Robot",
+                    FirmwareVersion = firmwareVersion,
+                    ApplicationVersion = applicationVersion,
+                    RegistrationSource = source,
+                    IsHidden = RobotRegistrationSources.IsSynthetic(source),
+                    ArchivedUtc = RobotRegistrationSources.IsSynthetic(source) ? DateTimeOffset.UtcNow : null
+                },
+                (_, current) => new DeviceRegistration
+                {
+                    DeviceId = current.DeviceId,
+                    RobotId = current.RobotId,
+                    FriendlyName = current.FriendlyName,
+                    FirmwareVersion = firmwareVersion ?? current.FirmwareVersion,
+                    ApplicationVersion = applicationVersion ?? current.ApplicationVersion,
+                    CertificateThumbprint = current.CertificateThumbprint,
+                    IssuedIdentityId = current.IssuedIdentityId,
+                    BuildHash = current.BuildHash,
+                    ConfigHash = current.ConfigHash,
+                    VerifiedSerialNumber = current.VerifiedSerialNumber,
+                    SerialEvidenceSource = current.SerialEvidenceSource,
+                    SerialEvidenceVerifiedUtc = current.SerialEvidenceVerifiedUtc,
+                    RegistrationSource = current.RegistrationSource == RobotRegistrationSources.Unknown &&
+                                         source != RobotRegistrationSources.Unknown
+                        ? source
+                        : current.RegistrationSource,
+                    IsActive = current.IsActive,
+                    IsHidden = current.IsHidden,
+                    ArchivedUtc = current.ArchivedUtc,
+                    HostMappings = new Dictionary<string, string>(current.HostMappings, StringComparer.OrdinalIgnoreCase)
+                });
 
-        TouchState();
-        return device;
+            TouchState();
+            return device;
+        }
     }
 
     public DeviceRegistration UpsertDevice(DeviceRegistration registration)

@@ -403,12 +403,13 @@ internal sealed class WebSocketRequestCoordinator(
         var sendGate = new SemaphoreSlim(1, 1);
 
         async Task<IReadOnlyList<WebSocketReply>> SendBatchAsync(
-            IReadOnlyList<WebSocketReply> replies, CancellationToken cancellation)
+            IReadOnlyList<WebSocketReply> replies, CancellationToken cancellation,
+            CancellationToken? admissionCancellation = null)
         {
             using var replyBatch = replies as ReservedWebSocketReplies;
             if (replies.Count == 0) return [];
 
-            await sendGate.WaitAsync(cancellation);
+            await sendGate.WaitAsync(admissionCancellation ?? cancellation);
             try
             {
                 var delivered = new List<WebSocketReply>(replies.Count);
@@ -430,7 +431,27 @@ internal sealed class WebSocketRequestCoordinator(
         async Task<bool> PublishTurnReplyAsync(WebSocketReply reply, CancellationToken cancellation)
         {
             if (cancellation.IsCancellationRequested) return false;
-            return (await SendBatchAsync([reply], connectionCancellation)).Count == 1;
+            using var admission = CancellationTokenSource.CreateLinkedTokenSource(cancellation, connectionCancellation);
+            var write = SendBatchAsync([reply], connectionCancellation, admission.Token);
+            try
+            {
+                return (await write.WaitAsync(cancellation)).Count == 1;
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                _ = ObserveProgressWriteAsync(write);
+                return false;
+            }
+        }
+
+        async Task ObserveProgressWriteAsync(Task write)
+        {
+            try { await write; }
+            catch (OperationCanceledException) { }
+            catch (Exception exception)
+            {
+                logger.LogDebug(exception, "Progress write ended after a turn was superseded.");
+            }
         }
 
         async Task GuardConnectionLeaseAsync(CancellationToken cancellation, bool idle)

@@ -131,6 +131,7 @@ public sealed class FileWebSocketTelemetrySink(
     public async Task RecordConnectionClosedAsync(WebSocketMessageEnvelope envelope, CloudSession session,
         string reason, CancellationToken cancellationToken = default)
     {
+        _fixtures.TryRemove((session.SessionId, envelope.ConnectionId), out var fixture);
         if (!options.Value.Enabled) return;
 
         try
@@ -148,7 +149,7 @@ public sealed class FileWebSocketTelemetrySink(
                 ["reason"] = reason
             }, cancellationToken);
 
-            if (!_fixtures.TryRemove((session.SessionId, envelope.ConnectionId), out var fixture)) return;
+            if (fixture is null) return;
             var steps = fixture.GetCompletedSteps();
             if (steps.Length == 0) return;
 
