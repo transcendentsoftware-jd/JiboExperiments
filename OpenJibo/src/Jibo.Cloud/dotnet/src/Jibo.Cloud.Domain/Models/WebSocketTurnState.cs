@@ -76,12 +76,12 @@ public sealed class WebSocketTurnState
         lock (_replyOrder) return RecordAcceptedRequest(transaction);
     }
 
-    public long AcceptListenRequest(string? transaction, bool reserve, out IDisposable? reservation)
+    public bool TryAcceptListenRequest(string? transaction, bool reserve, out long generation, out IDisposable? reservation)
     {
         lock (_replyOrder)
         {
             _ambiguousListenTransaction = IsReusedListenTransaction(transaction) ? transaction : null;
-            return AcceptReplyRequest(transaction, reserve, out reservation);
+            return TryAcceptReplyRequest(transaction, reserve, out generation, out reservation);
         }
     }
 
@@ -104,8 +104,7 @@ public sealed class WebSocketTurnState
             reservation = null;
             if (_requiresRecognitionSessionRenewal || IsReusedListenTransaction(transaction) ||
                 HasAmbiguousListenRecognition(transaction)) return false;
-            generation = AcceptReplyRequest(transaction, reserve, out reservation);
-            return true;
+            return TryAcceptReplyRequest(transaction, reserve, out generation, out reservation);
         }
     }
 
@@ -119,7 +118,9 @@ public sealed class WebSocketTurnState
             var (_, superseded, completed) = ClassifyIncomingTransaction(transaction);
             if (_requiresRecognitionSessionRenewal || expectedGeneration != _requestGeneration ||
                 superseded || completed || HasAmbiguousListenRecognition(transaction)) return false;
-            generation = continuation ? BufferedRequestGeneration : AcceptReplyRequest(transaction, reserve, out reservation);
+            if (!continuation)
+                return TryAcceptReplyRequest(transaction, reserve, out generation, out reservation);
+            generation = BufferedRequestGeneration;
             return true;
         }
     }
@@ -156,13 +157,17 @@ public sealed class WebSocketTurnState
         get { lock (_replyOrder) return _finalizingBufferedListen; }
     }
 
-    public long AcceptReplyRequest(string? transaction, bool reserve, out IDisposable? reservation)
+    public bool TryAcceptReplyRequest(string? transaction, bool reserve, out long generation, out IDisposable? reservation)
     {
         lock (_replyOrder)
         {
-            var generation = RecordAcceptedRequest(transaction);
+            generation = _requestGeneration;
+            reservation = null;
+            if (_requiresRecognitionSessionRenewal) return false;
+            generation = RecordAcceptedRequest(transaction);
+            if (_requiresRecognitionSessionRenewal) return false;
             reservation = reserve ? ReserveReplies(generation) : null;
-            return generation;
+            return true;
         }
     }
 
@@ -261,10 +266,12 @@ public sealed class WebSocketTurnState
         {
             generation = _requestGeneration;
             replyTransaction = _transId;
-            if (_finalization is null || _finalizingGeneration != expectedGeneration ||
-                _requestGeneration != expectedGeneration ||
+            if (_requiresRecognitionSessionRenewal || _finalization is null ||
+                _finalizingGeneration != expectedGeneration || _requestGeneration != expectedGeneration ||
                 (_replyReservationGeneration == expectedGeneration && _replyReservations > 0)) return false;
             generation = RecordAcceptedRequest(transaction);
+            if (_requiresRecognitionSessionRenewal) return false;
+            _completedRecognitionGeneration = generation;
             _finalizingGeneration = generation;
             _transId = replyTransaction = transaction ?? _transId;
             return true;

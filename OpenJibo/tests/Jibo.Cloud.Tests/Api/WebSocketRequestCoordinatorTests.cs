@@ -385,12 +385,13 @@ public sealed partial class WebSocketRequestCoordinatorTests
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
     public async Task ChannelTeardownPreservesOtherConnection_AndLastCloseReleasesLocalSession(
-        bool closeProactiveFirst, bool useChannelLeases)
+        bool closeProactiveFirst, bool useChannelLeases, bool evictActiveSession)
     {
         var service = CreateWebSocketService(out var store);
         var token = useChannelLeases ? IssueLeaseBoundToken(store) : store.IssueHubToken("local-channel-fixture");
@@ -406,11 +407,15 @@ public sealed partial class WebSocketRequestCoordinatorTests
         var listening = listenCoordinator.HandleAsync(LeaseContext(listen, token, closeProactiveFirst ? "/listen" : "/v1/proactive"));
         await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var shared = store.FindActiveSessionByToken(token)!; shared.TurnState.BufferedAudioBytes = 4096;
+        if (evictActiveSession) store.CloseSession(shared.SessionId);
         var proactive = new FakeWebSocket(new FakeWebSocketFrame(WebSocketMessageType.Close, []));
+        var secondTelemetry = new RecordingWebSocketTelemetrySink();
         var proactiveCoordinator = new WebSocketRequestCoordinator(service,
-            new HomeAssistantWebSocketHandler(new HomeAssistantConnectionRegistry()), new RecordingWebSocketTelemetrySink(), store) { LeasePolicy = policy };
+            new HomeAssistantWebSocketHandler(new HomeAssistantConnectionRegistry()), secondTelemetry, store) { LeasePolicy = policy };
         await proactiveCoordinator.HandleAsync(LeaseContext(proactive, token, closeProactiveFirst ? "/v1/proactive" : "/listen"));
-        Assert.Same(shared, store.FindActiveSessionByToken(token)); Assert.Equal(closeProactiveFirst ? 4096 : 0, shared.TurnState.BufferedAudioBytes);
+        Assert.Same(shared, secondTelemetry.ClosedSession);
+        Assert.Same(evictActiveSession ? null : shared, store.FindActiveSessionByToken(token));
+        Assert.Equal(closeProactiveFirst ? 4096 : 0, shared.TurnState.BufferedAudioBytes);
         Assert.Equal(WebSocketState.Open, listen.State);
         gate.SetResult(true); await listening.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(0, shared.TurnState.BufferedAudioBytes);

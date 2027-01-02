@@ -12062,12 +12062,56 @@ public sealed class JiboWebSocketServiceTests
             state.AcceptRequest($"next-{index}");
 
         Assert.True(state.ClassifyIncomingTransaction("old").Superseded);
-        state.AcceptListenRequest("old", false, out _);
+        Assert.True(state.TryAcceptListenRequest("old", false, out _, out _));
         Assert.True(state.HasAmbiguousListenRecognition("old"));
 
         const string freshId = "fresh-never-used-test";
-        state.AcceptListenRequest(freshId, false, out _);
+        Assert.True(state.TryAcceptListenRequest(freshId, false, out _, out _));
         Assert.False(state.HasAmbiguousListenRecognition(freshId));
+    }
+
+    [Theory]
+    [InlineData("current")]
+    [InlineData("retired")]
+    public void ReusedProactiveTransactionCannotReopenRecognition(string reused)
+    {
+        var state = new WebSocketTurnState { TransId = "retired" };
+        state.AcceptRequest("retired");
+        var generation = state.AcceptRequest("current");
+        Assert.True(state.TryBeginFinalization(generation));
+        Assert.True(state.TryAcceptProactiveRequest(generation, reused, out var proactive, out _));
+        state.EndFinalization();
+
+        Assert.False(state.TryAcceptClientRecognition(reused, proactive, false, true, out _, out var reservation));
+        Assert.Null(reservation);
+    }
+
+    [Theory]
+    [InlineData("recognition")]
+    [InlineData("inline")]
+    [InlineData("setup")]
+    [InlineData("proactive")]
+    public void RequestThatExhaustsRecognitionHistoryIsRefused(string kind)
+    {
+        var state = new WebSocketTurnState();
+        const int transactionHistoryLimit = 8192;
+        for (var index = 0; index < transactionHistoryLimit; index++)
+            state.AcceptRequest($"transaction-{index}");
+        var generation = state.CurrentRequestGeneration;
+        IDisposable? reservation = null;
+        var accepted = kind switch
+        {
+            "inline" => state.TryAcceptInlineListen("next", true, out _, out reservation),
+            "setup" => state.TryAcceptListenRequest("next", true, out _, out reservation),
+            "proactive" => state.TryBeginFinalization(generation) &&
+                state.TryAcceptProactiveRequest(generation, "next", out _, out _),
+            _ => state.TryAcceptClientRecognition("next", generation, false, true, out _, out reservation)
+        };
+
+        Assert.False(accepted);
+        Assert.True(state.RequiresRecognitionSessionRenewal);
+        Assert.Null(reservation);
+        if (kind == "proactive") state.EndFinalization();
     }
 
     [Fact]
@@ -12084,7 +12128,7 @@ public sealed class JiboWebSocketServiceTests
             () => throw new InvalidOperationException("The old recognition session must close.")));
 
         var replacement = new WebSocketTurnState();
-        replacement.AcceptListenRequest("fresh", false, out _);
+        Assert.True(replacement.TryAcceptListenRequest("fresh", false, out _, out _));
         Assert.False(replacement.RequiresRecognitionSessionRenewal);
         Assert.False(replacement.HasAmbiguousListenRecognition("fresh"));
     }
@@ -12093,7 +12137,7 @@ public sealed class JiboWebSocketServiceTests
     public void PendingListenReplyKeepsItsGenerationUntilDeliveryOrAbandonment()
     {
         var state = new WebSocketTurnState { TransId = "listen" };
-        var generation = state.AcceptReplyRequest("listen", true, out var reservation);
+        Assert.True(state.TryAcceptReplyRequest("listen", true, out var generation, out var reservation));
         Assert.True(state.TryBeginFinalization(generation));
         Assert.False(state.TryAcceptProactiveRequest(generation, "proactive", out _, out _));
         Assert.True(state.TryRetireListen());

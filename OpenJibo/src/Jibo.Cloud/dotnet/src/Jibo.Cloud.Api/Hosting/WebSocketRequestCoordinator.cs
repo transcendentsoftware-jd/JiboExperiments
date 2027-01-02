@@ -293,11 +293,6 @@ internal sealed class WebSocketRequestCoordinator(
             : await context.WebSockets.AcceptWebSocketAsync(acceptContext);
         using var connectionLifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         var connectionCancellation = connectionLifetime.Token;
-        WebSocket socket=rawSocket;
-        using var guardedSocket = accessSession is null ? null :
-            new BorrowedAuthorizedWebSocket(rawSocket, GuardLeaseAsync, () => accessSession.HasCurrentGrant,
-                AbortForExpiredGrant);
-        if(guardedSocket is not null)socket=guardedSocket;
         transportMetrics.WebSocketConnectionOpened(kind);
         var connectionId = Guid.NewGuid().ToString("N");
         var openEnvelope = CreateEnvelope(context, kind, token, connectionId);
@@ -308,7 +303,10 @@ internal sealed class WebSocketRequestCoordinator(
         Dictionary<string, List<string>> sessionSockets;
         lock (sessionGate.SyncRoot)
         {
-            session = webSocketService.GetOrCreateSession(openEnvelope);
+            // The bounded registry can evict a session that still has live sockets.
+            // The connection gate keeps that session authoritative for this token.
+            session = sessionGate.Sockets.Keys.FirstOrDefault(active => !active.TurnState.RequiresRecognitionSessionRenewal)
+                ?? webSocketService.GetOrCreateSession(openEnvelope);
             if (session.TurnState.RequiresRecognitionSessionRenewal)
             {
                 cloudStateStore.CloseSession(session.SessionId);
@@ -319,9 +317,24 @@ internal sealed class WebSocketRequestCoordinator(
                 sessionGate.Sockets.Add(session, sessionSockets = []);
             if (!sessionSockets.TryGetValue(ownershipKey, out var sockets))
                 sessionSockets.Add(ownershipKey, sockets = []);
+            else if (kind == "neo-hub-listen")
+                WebSocketTurnFinalizationService.RetireOwnedListen(session);
             sockets.Add(connectionId);
             session.Metadata[ownershipKey] = connectionId;
         }
+        using var guardedSocket = accessSession is null ? null :
+            new BorrowedAuthorizedWebSocket(rawSocket, GuardLeaseAsync, () => accessSession.HasCurrentGrant,
+                AbortConnection);
+        WebSocket socket = guardedSocket is not null ? guardedSocket : rawSocket;
+
+        bool OwnsListenConnection()
+        {
+            if (kind != "neo-hub-listen") return true;
+            lock (sessionGate.SyncRoot)
+                return session.Metadata.TryGetValue(ownershipKey, out var owner) &&
+                    string.Equals(owner as string, connectionId, StringComparison.Ordinal);
+        }
+
         var registeredApiSocket = false;
         var presenceConnectionId = Guid.Empty;
 
@@ -402,26 +415,27 @@ internal sealed class WebSocketRequestCoordinator(
         {
             connectionCancellation.ThrowIfCancellationRequested();
             cancellation.ThrowIfCancellationRequested();
-            if(accessSession is not null && !await accessSession.CheckAsync(cancellation))
-            {connectionLifetime.Cancel();socket.Abort();throw new OperationCanceledException(connectionCancellation);}
-            if (channelLease is null) return;
+            if (!OwnsListenConnection()) AbortConnection();
+            if (accessSession is not null && !await accessSession.CheckAsync(cancellation))
+                AbortConnection();
+            if (channelLease is null)
+            {
+                if (!OwnsListenConnection()) AbortConnection();
+                return;
+            }
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, connectionCancellation);
             var current = idle ? await channelLease.CheckIdleAsync(linked.Token) : await channelLease.CheckAsync(linked.Token);
-            if (!current)
-            {
-                connectionLifetime.Cancel();
-                socket.Abort();
-                throw new OperationCanceledException(connectionCancellation);
-            }
+            if (!current) AbortConnection();
             connectionCancellation.ThrowIfCancellationRequested();
             if (accessSession is not null && !await accessSession.CheckAsync(linked.Token))
-                AbortForExpiredGrant();
+                AbortConnection();
+            if (!OwnsListenConnection()) AbortConnection();
         }
 
-        void AbortForExpiredGrant()
+        void AbortConnection()
         {
             connectionLifetime.Cancel();
-            socket.Abort();
+            rawSocket.Abort();
             throw new OperationCanceledException(connectionCancellation);
         }
 
@@ -598,6 +612,7 @@ internal sealed class WebSocketRequestCoordinator(
                 if (recordBeforeDispatch)
                     await telemetrySink.RecordInboundAsync(envelope, session, inboundMessageClass, connectionLifetime.Token);
                 IReadOnlyList<WebSocketReply> replies;
+                if (!OwnsListenConnection()) AbortConnection();
                 using (AmbientTurnProgressPublisher.BeginWithSendResult(PublishTurnReplyAsync))
                 {
                     replies = await webSocketService.HandleMessageAsync(session, envelope, connectionLifetime.Token);
@@ -643,16 +658,23 @@ internal sealed class WebSocketRequestCoordinator(
             lock (sessionGate.SyncRoot)
             {
                 var sockets = sessionSockets[ownershipKey];
+                var ownsListen = kind == "neo-hub-listen" && OwnsListenConnection();
                 sockets.Remove(connectionId);
                 if (sockets.Count == 0)
                 {
                     sessionSockets.Remove(ownershipKey);
                     session.Metadata.Remove(ownershipKey);
-                    if (kind == "neo-hub-listen" && (channelLease is not null || sessionSockets.Count != 0))
-                        WebSocketTurnFinalizationService.RetireOwnedListen(session);
                 }
-                else
+                else if (ownsListen)
+                {
+                    // A superseded Listen socket cannot resume the closing owner's turn.
+                    session.Metadata.Remove(ownershipKey);
+                }
+                else if (kind != "neo-hub-listen")
                     session.Metadata[ownershipKey] = sockets[^1];
+
+                if (ownsListen && (channelLease is not null || sessionSockets.Count != 0))
+                    WebSocketTurnFinalizationService.RetireOwnedListen(session);
 
                 if (sessionSockets.Count == 0)
                 {

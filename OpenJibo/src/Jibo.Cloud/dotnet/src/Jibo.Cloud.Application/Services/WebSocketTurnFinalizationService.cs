@@ -733,9 +733,9 @@ public sealed class WebSocketTurnFinalizationService(
             if (!state.TryAcceptClientRecognition(transaction, observedGeneration, continuation, send is not null,
                     out acceptedGeneration, out reservation)) return [];
         }
-        else
+        else if (!state.TryAcceptReplyRequest(transaction, send is not null, out acceptedGeneration, out reservation))
         {
-            acceptedGeneration = state.AcceptReplyRequest(transaction, send is not null, out reservation);
+            return [];
         }
         if (send is not null)
         {
@@ -951,8 +951,8 @@ public sealed class WebSocketTurnFinalizationService(
     {
         var turnState = session.TurnState;
         var transaction = TryReadTransId(envelope.Text, out var incoming) ? incoming : null;
-        var generation = turnState.AcceptListenRequest(transaction,
-            AmbientTurnProgressPublisher.TryGetSendAsync() is not null, out var reservation);
+        if (!turnState.TryAcceptListenRequest(transaction, AmbientTurnProgressPublisher.TryGetSendAsync() is not null,
+                out var generation, out var reservation)) return [];
         try
         {
             await turnState.CancelSupersededFinalizationAsync(generation);
