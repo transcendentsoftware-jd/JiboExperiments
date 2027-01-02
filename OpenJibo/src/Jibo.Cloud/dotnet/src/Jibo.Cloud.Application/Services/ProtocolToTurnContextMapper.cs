@@ -94,16 +94,17 @@ public sealed class ProtocolToTurnContextMapper
         if (!string.IsNullOrWhiteSpace(session.LastListenType))
             attributes["lastListenType"] = session.LastListenType;
 
-        if (turnState.BufferedAudioBytes > 0)
+        var (frames, bytes, chunks) = turnState.SnapshotBufferedAudio();
+        if (bytes > 0)
         {
-            var audioPageCounts = BufferedAudioPageClassifier.Describe(turnState.BufferedAudioFrames);
-            attributes["bufferedAudioBytes"] = turnState.BufferedAudioBytes;
-            attributes["bufferedAudioChunks"] = turnState.BufferedAudioChunkCount;
+            var audioPageCounts = BufferedAudioPageClassifier.Describe(frames);
+            attributes["bufferedAudioBytes"] = bytes;
+            attributes["bufferedAudioChunks"] = chunks;
             attributes["bufferedAudioRawFrames"] = audioPageCounts.RawFrameCount;
             attributes["bufferedAudioMetadataPages"] = audioPageCounts.MetadataPageCount;
             attributes["bufferedAudioAudioBearingPages"] = audioPageCounts.AudioBearingPageCount;
             attributes["bufferedAudioFrames"] =
-                turnState.BufferedAudioFrames.Select(frame => frame.ToArray()).ToArray();
+                frames.Select(frame => frame.ToArray()).ToArray();
         }
 
         if (!string.IsNullOrWhiteSpace(turnState.AudioTranscriptHint))

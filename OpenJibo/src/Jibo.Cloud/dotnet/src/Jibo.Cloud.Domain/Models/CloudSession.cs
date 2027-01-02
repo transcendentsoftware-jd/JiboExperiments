@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace Jibo.Cloud.Domain.Models;
 
 public sealed class CloudSession
@@ -21,5 +23,12 @@ public sealed class CloudSession
     public string? LastTransId { get; set; }
     public bool FollowUpOpen => FollowUpExpiresUtc.HasValue && FollowUpExpiresUtc > DateTimeOffset.UtcNow;
     public WebSocketTurnState TurnState { get; } = new();
-    public IDictionary<string, object?> Metadata { get; init; } = new Dictionary<string, object?>();
+    private ConcurrentDictionary<string, object?> _metadata = new();
+    public IDictionary<string, object?> Metadata
+    {
+        get => _metadata;
+        init => _metadata = value as ConcurrentDictionary<string, object?> ??
+            new ConcurrentDictionary<string, object?>(value,
+                value is Dictionary<string, object?> dictionary ? dictionary.Comparer : StringComparer.Ordinal);
+    }
 }

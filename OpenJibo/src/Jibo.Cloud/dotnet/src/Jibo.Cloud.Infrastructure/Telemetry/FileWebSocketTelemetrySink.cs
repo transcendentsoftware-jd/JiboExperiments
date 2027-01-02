@@ -234,7 +234,8 @@ public sealed class FileWebSocketTelemetrySink(
         IReadOnlyList<string>? replyTypes,
         IReadOnlyDictionary<string, object?>? details)
     {
-        var audioPageCounts = BufferedAudioPageClassifier.Describe(session.TurnState.BufferedAudioFrames);
+        var (frames, bufferedBytes, bufferedChunks) = session.TurnState.SnapshotBufferedAudio();
+        var audioPageCounts = BufferedAudioPageClassifier.Describe(frames);
         return new WebSocketTelemetryRecord
         {
             EventType = eventType,
@@ -250,8 +251,8 @@ public sealed class FileWebSocketTelemetrySink(
             Text = envelope.Text,
             BinaryLength = envelope.Binary?.Length,
             ReplyTypes = replyTypes ?? [],
-            BufferedAudioBytes = session.TurnState.BufferedAudioBytes,
-            BufferedAudioChunks = session.TurnState.BufferedAudioChunkCount,
+            BufferedAudioBytes = bufferedBytes,
+            BufferedAudioChunks = bufferedChunks,
             BufferedAudioRawFrames = audioPageCounts.RawFrameCount,
             BufferedAudioMetadataPages = audioPageCounts.MetadataPageCount,
             BufferedAudioAudioBearingPages = audioPageCounts.AudioBearingPageCount,

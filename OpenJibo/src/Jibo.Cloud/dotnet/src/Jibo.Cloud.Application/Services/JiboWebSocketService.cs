@@ -73,7 +73,8 @@ public sealed class JiboWebSocketService(
             return replies;
         }
 
-        var parsedType = ReadMessageType(envelope.Text);
+        var parsedType = ReadMessageType(envelope.Text, out var oversizedTransaction);
+        if (oversizedTransaction) return [];
         session.LastMessageType = parsedType;
         logger.LogDebug("WebSocket parsed message session={SessionId} messageType={MessageType} glsmPhase={GlsmPhase}",
             session.SessionId,
@@ -257,14 +258,21 @@ public sealed class JiboWebSocketService(
         return replies;
     }
 
-    private static string ReadMessageType(string? text)
+    private static string ReadMessageType(string? text) => ReadMessageType(text, out _);
+
+    private static string ReadMessageType(string? text, out bool oversizedTransaction)
     {
+        oversizedTransaction = false;
         if (string.IsNullOrWhiteSpace(text)) return "UNKNOWN";
 
         try
         {
             using var document = JsonDocument.Parse(text);
-            if (document.RootElement.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String)
+            var root = document.RootElement;
+            oversizedTransaction = root.TryGetProperty("transID", out var transaction) &&
+                transaction.ValueKind == JsonValueKind.String &&
+                transaction.GetString()!.Length > WebSocketTurnState.MaximumTransactionIdLength;
+            if (root.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String)
                 return type.GetString() ?? "UNKNOWN";
         }
         catch

@@ -58,7 +58,7 @@ public sealed class WebSocketTurnState
         {
             var current = _hasAcceptedRequest ? _acceptedTransaction : _transId;
             return (current,
-                transaction is not null && transaction != current && _retiredTransactions.Contains(transaction),
+                transaction is not null && _retiredTransactions.Contains(transaction),
                 transaction is not null && transaction == current &&
                     _completedRecognitionGeneration == _requestGeneration);
         }
@@ -351,7 +351,38 @@ public sealed class WebSocketTurnState
     public int IncompletePegasusDeferralCount { get; set; }
     public string? DeferredPegasusClauseTranscript { get; set; }
     public string? DeferredPegasusBackgroundTranscript { get; set; }
-    public List<byte[]> BufferedAudioFrames { get; } = [];
+    private readonly List<byte[]> _bufferedAudioFrames = [];
+
+    public IReadOnlyList<byte[]> BufferedAudioFrames
+    {
+        get { lock (_replyOrder) return _bufferedAudioFrames.ToArray(); }
+    }
+
+    public int BufferedAudioFrameCount
+    {
+        get { lock (_replyOrder) return _bufferedAudioFrames.Count; }
+    }
+
+    public (byte[][] Frames, int Bytes, int Chunks) SnapshotBufferedAudio()
+    {
+        lock (_replyOrder)
+            return (_bufferedAudioFrames.ToArray(), BufferedAudioBytes, BufferedAudioChunkCount);
+    }
+
+    public void SynchronizeAudioMutation(Action mutate)
+    {
+        lock (_replyOrder) mutate();
+    }
+
+    public void AddBufferedAudioFrame(byte[] bytes)
+    {
+        lock (_replyOrder) _bufferedAudioFrames.Add(bytes);
+    }
+
+    public void ClearBufferedAudioFrames()
+    {
+        lock (_replyOrder) _bufferedAudioFrames.Clear();
+    }
     public int FinalizeAttemptCount { get; set; }
     public string? LastLocalNoInputRule { get; set; }
     public int LocalNoInputCount { get; set; }

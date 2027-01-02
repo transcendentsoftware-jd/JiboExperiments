@@ -402,11 +402,37 @@ public sealed class WebSocketTurnFinalizationService(
             }
 
             var incomingBytes = envelope.Binary?.Length ?? 0;
-            if (incomingBytes > MaximumAudioFrameBytes ||
-                turnState.BufferedAudioBytes > MaximumBufferedAudioBytes - incomingBytes ||
-                turnState.BufferedAudioFrames.Count >= MaximumBufferedAudioFrames ||
-                !AudioBufferBudget.TryReserve(session.SessionId, incomingBytes))
+            var accepted = false;
+            var bufferLimitExceeded = false;
+            if (!turnState.TryMutateCurrentRequest(generation, turnState.TransId, () =>
             {
+                if (ShouldIgnoreLateAudio(session) || ShouldIgnoreAudioWithoutListen(turnState)) return;
+                accepted = incomingBytes <= MaximumAudioFrameBytes &&
+                    turnState.BufferedAudioBytes <= MaximumBufferedAudioBytes - incomingBytes &&
+                    turnState.BufferedAudioFrameCount < MaximumBufferedAudioFrames &&
+                    AudioBufferBudget.TryReserve(session.SessionId, incomingBytes);
+                if (!accepted)
+                {
+                    bufferLimitExceeded = true;
+                    ResetBufferedAudio(session);
+                    turnState.AwaitingTurnCompletion = false;
+                    return;
+                }
+
+                session.LastMessageType = "BINARY_AUDIO";
+                turnState.BufferedAudioChunkCount++;
+                turnState.BufferedAudioBytes += incomingBytes;
+                if (envelope.Binary is { Length: > 0 }) turnState.AddBufferedAudioFrame([.. envelope.Binary]);
+                turnState.AwaitingTurnCompletion = true;
+                session.Metadata["lastAudioBytes"] = incomingBytes;
+                pageCounts = DescribeBufferedAudioPages(turnState);
+                hasAudioBearingPage = pageCounts.AudioBearingPageCount > 0;
+                if (hasAudioBearingPage) turnState.FirstAudioReceivedUtc ??= receivedAtUtc;
+            })) return [];
+
+            if (!accepted)
+            {
+                if (!bufferLimitExceeded) return [];
                 _metrics.BufferedAudioLimitRejected(incomingBytes);
                 logger.LogWarning(
                     "Turn binary audio rejected at memory limit session={SessionId} transId={TransId} bufferedBytes={BufferedBytes} incomingBytes={IncomingBytes} frameCount={FrameCount}",
@@ -414,7 +440,7 @@ public sealed class WebSocketTurnFinalizationService(
                     turnState.TransId,
                     turnState.BufferedAudioBytes,
                     incomingBytes,
-                    turnState.BufferedAudioFrames.Count);
+                    turnState.BufferedAudioFrameCount);
                 await sink.RecordTurnDiagnosticAsync("binary_audio_limit_exceeded",
                     BuildTurnDiagnosticSnapshot(session, envelope, new Dictionary<string, object?>
                     {
@@ -425,24 +451,10 @@ public sealed class WebSocketTurnFinalizationService(
                         ["maximumTotalBufferedAudioBytes"] = MaximumTotalBufferedAudioBytes,
                         ["maximumAudioFrameBytes"] = MaximumAudioFrameBytes
                     }), cancellationToken);
-                ResetBufferedAudio(session);
-                turnState.AwaitingTurnCompletion = false;
                 return [];
             }
 
-            session.LastMessageType = "BINARY_AUDIO";
-            turnState.BufferedAudioChunkCount += 1;
-            turnState.BufferedAudioBytes += envelope.Binary?.Length ?? 0;
             _metrics.BufferedAudioAccepted(incomingBytes);
-            if (envelope.Binary is { Length: > 0 }) turnState.BufferedAudioFrames.Add([.. envelope.Binary]);
-            turnState.AwaitingTurnCompletion = true;
-            session.Metadata["lastAudioBytes"] = envelope.Binary?.Length ?? 0;
-            pageCounts = DescribeBufferedAudioPages(turnState);
-            hasAudioBearingPage = pageCounts.AudioBearingPageCount > 0;
-            if (hasAudioBearingPage)
-            {
-                turnState.FirstAudioReceivedUtc ??= receivedAtUtc;
-            }
             await sink.RecordTurnDiagnosticAsync("binary_audio_received", BuildTurnDiagnosticSnapshot(session, envelope,
                 new Dictionary<string, object?>
                 {
@@ -1445,26 +1457,27 @@ public sealed class WebSocketTurnFinalizationService(
         }
     }
 
-    private static void ResetBufferedAudio(CloudSession session)
-    {
-        AudioBufferBudget.Release(session.SessionId);
-        session.TurnState.BufferedAudioBytes = 0;
-        session.TurnState.BufferedAudioChunkCount = 0;
-        session.TurnState.AudioTranscriptHint = null;
-        session.TurnState.LastSttError = null;
-        session.TurnState.LastSttErrorUtc = null;
-        session.TurnState.FirstAudioReceivedUtc = null;
-        session.TurnState.LastAudioReceivedUtc = null;
-        session.TurnState.LastAutoFinalizeAttemptUtc = null;
-        session.TurnState.DeferredIncompleteAudioBytes = 0;
-        session.TurnState.IncompletePegasusDeferralCount = 0;
-        session.TurnState.DeferredPegasusClauseTranscript = null;
-        session.TurnState.DeferredPegasusBackgroundTranscript = null;
-        session.TurnState.BufferedAudioFrames.Clear();
-        session.TurnState.FinalizeAttemptCount = 0;
-        session.TurnState.AutoFinalizeBlockedUntilUtc = null;
-        session.Metadata.Remove("audioTranscriptHint");
-    }
+    private static void ResetBufferedAudio(CloudSession session) =>
+        session.TurnState.SynchronizeAudioMutation(() =>
+        {
+            AudioBufferBudget.Release(session.SessionId);
+            session.TurnState.BufferedAudioBytes = 0;
+            session.TurnState.BufferedAudioChunkCount = 0;
+            session.TurnState.AudioTranscriptHint = null;
+            session.TurnState.LastSttError = null;
+            session.TurnState.LastSttErrorUtc = null;
+            session.TurnState.FirstAudioReceivedUtc = null;
+            session.TurnState.LastAudioReceivedUtc = null;
+            session.TurnState.LastAutoFinalizeAttemptUtc = null;
+            session.TurnState.DeferredIncompleteAudioBytes = 0;
+            session.TurnState.IncompletePegasusDeferralCount = 0;
+            session.TurnState.DeferredPegasusClauseTranscript = null;
+            session.TurnState.DeferredPegasusBackgroundTranscript = null;
+            session.TurnState.ClearBufferedAudioFrames();
+            session.TurnState.FinalizeAttemptCount = 0;
+            session.TurnState.AutoFinalizeBlockedUntilUtc = null;
+            session.Metadata.Remove("audioTranscriptHint");
+        });
 
     public static void ReleaseBufferedAudio(CloudSession session) => ResetBufferedAudio(session);
 
@@ -1491,38 +1504,39 @@ public sealed class WebSocketTurnFinalizationService(
         session.Metadata.Remove("audioTranscriptHint");
     }
 
-    private static void ResetTurnState(WebSocketTurnState turnState, string? transId)
-    {
-        turnState.TransId = transId;
-        turnState.ReplaceReportContext(null, null);
-        turnState.AudioTranscriptHint = null;
-        turnState.ListenOpenedUtc = null;
-        turnState.LastSttError = null;
-        turnState.LastSttErrorUtc = null;
-        turnState.FirstAudioReceivedUtc = null;
-        turnState.LastAudioReceivedUtc = null;
-        turnState.LastAutoFinalizeAttemptUtc = null;
-        turnState.DeferredIncompleteAudioBytes = 0;
-        turnState.IncompletePegasusDeferralCount = 0;
-        turnState.DeferredPegasusClauseTranscript = null;
-        turnState.DeferredPegasusBackgroundTranscript = null;
-        turnState.ListenSosTimeout = null;
-        turnState.ListenMaxSpeechTimeout = null;
-        turnState.BufferedAudioChunkCount = 0;
-        turnState.BufferedAudioBytes = 0;
-        turnState.BufferedAudioFrames.Clear();
-        turnState.FinalizeAttemptCount = 0;
-        turnState.AwaitingTurnCompletion = false;
-        turnState.SawListen = false;
-        turnState.SawContext = false;
-        turnState.ListenHotphrase = false;
-        turnState.HotphraseEmptyTurnCount = 0;
-        turnState.IgnoreAdditionalAudioUntilUtc = null;
-        turnState.IgnoreLateListenSetupUntilUtc = null;
-        turnState.ListenRules = [];
-        turnState.ListenAsrHints = [];
-        turnState.AutoFinalizeBlockedUntilUtc = null;
-    }
+    private static void ResetTurnState(WebSocketTurnState turnState, string? transId) =>
+        turnState.SynchronizeAudioMutation(() =>
+        {
+            turnState.TransId = transId;
+            turnState.ReplaceReportContext(null, null);
+            turnState.AudioTranscriptHint = null;
+            turnState.ListenOpenedUtc = null;
+            turnState.LastSttError = null;
+            turnState.LastSttErrorUtc = null;
+            turnState.FirstAudioReceivedUtc = null;
+            turnState.LastAudioReceivedUtc = null;
+            turnState.LastAutoFinalizeAttemptUtc = null;
+            turnState.DeferredIncompleteAudioBytes = 0;
+            turnState.IncompletePegasusDeferralCount = 0;
+            turnState.DeferredPegasusClauseTranscript = null;
+            turnState.DeferredPegasusBackgroundTranscript = null;
+            turnState.ListenSosTimeout = null;
+            turnState.ListenMaxSpeechTimeout = null;
+            turnState.BufferedAudioChunkCount = 0;
+            turnState.BufferedAudioBytes = 0;
+            turnState.ClearBufferedAudioFrames();
+            turnState.FinalizeAttemptCount = 0;
+            turnState.AwaitingTurnCompletion = false;
+            turnState.SawListen = false;
+            turnState.SawContext = false;
+            turnState.ListenHotphrase = false;
+            turnState.HotphraseEmptyTurnCount = 0;
+            turnState.IgnoreAdditionalAudioUntilUtc = null;
+            turnState.IgnoreLateListenSetupUntilUtc = null;
+            turnState.ListenRules = [];
+            turnState.ListenAsrHints = [];
+            turnState.AutoFinalizeBlockedUntilUtc = null;
+        });
 
     private bool ShouldFireAndForgetHomeAssistantCommand(TurnContext turn, string intentName)
     {
@@ -2617,16 +2631,18 @@ public sealed class WebSocketTurnFinalizationService(
     private async Task StoreBufferedAudioArtifactAsync(CloudSession session, TurnContext turn,
         CancellationToken cancellationToken)
     {
-        if (mediaContentStore is null || session.TurnState.BufferedAudioFrames.Count == 0) return;
+        if (mediaContentStore is null) return;
+        var frames = session.TurnState.BufferedAudioFrames;
+        if (frames.Count == 0) return;
 
-        var rawContent = session.TurnState.BufferedAudioFrames.SelectMany(frame => frame).ToArray();
+        var rawContent = frames.SelectMany(frame => frame).ToArray();
         var isOgg = rawContent.Length >= 4 && rawContent.AsSpan(0, 4).SequenceEqual("OggS"u8);
         var content = rawContent;
         if (isOgg)
         {
             try
             {
-                content = Audio.OggOpusAudioNormalizer.Normalize(session.TurnState.BufferedAudioFrames);
+                content = Audio.OggOpusAudioNormalizer.Normalize(frames);
             }
             catch (InvalidOperationException exception)
             {
@@ -2654,7 +2670,7 @@ public sealed class WebSocketTurnFinalizationService(
             ["sessionId"] = session.SessionId,
             ["turnId"] = turn.TurnId,
             ["transId"] = session.TurnState.TransId ?? session.LastTransId,
-            ["audioFrameCount"] = session.TurnState.BufferedAudioFrames.Count,
+            ["audioFrameCount"] = session.TurnState.BufferedAudioFrameCount,
             ["contentEncoding"] = isOgg ? "ogg" : "binary"
         };
         await mediaContentStore.StoreAsync($"asr/{artifactId}", isOgg ? "audio/ogg" : "application/octet-stream",
@@ -2987,7 +3003,7 @@ public sealed class WebSocketTurnFinalizationService(
 
     private static BufferedAudioPageCounts DescribeBufferedAudioPages(WebSocketTurnState turnState)
     {
-        if (turnState.BufferedAudioFrames.Count > 0)
+        if (turnState.BufferedAudioFrameCount > 0)
             return BufferedAudioPageClassifier.Describe(turnState.BufferedAudioFrames);
 
         if (turnState.BufferedAudioChunkCount <= 0)
@@ -3043,7 +3059,7 @@ public sealed class WebSocketTurnFinalizationService(
 
     private static bool HasContentSilence(WebSocketTurnState turnState, TimeSpan requiredSilence)
     {
-        if (!HasOggOpusFrames(turnState) || turnState.BufferedAudioFrames.Count == 0)
+        if (!HasOggOpusFrames(turnState) || turnState.BufferedAudioFrameCount == 0)
             return false;
 
         try
@@ -4140,13 +4156,13 @@ public sealed class WebSocketTurnFinalizationService(
         // Reuse complete compounds only when every appended page contains comfort noise
         // and the capture ended. Speech, truncated pages and continuations still require STT.
         if (!turn.Attributes.TryGetValue("bufferedAudioFrames", out var frames) || frames is not byte[][] probedFrames ||
-            turnState.BufferedAudioFrames.Count - probedFrames.Length is < 1 or > 3 ||
+            turnState.BufferedAudioFrameCount - probedFrames.Length is < 1 or > 3 ||
             !HasReceivedOggEndOfStream(turnState))
             return false;
 
         // A single EOS page already qualified by packet size. Require the known
         // Opus DTX packet for multiple pages, where quiet speech could be longer.
-        var requireDtx = turnState.BufferedAudioFrames.Count > probedFrames.Length + 1;
+        var requireDtx = turnState.BufferedAudioFrameCount > probedFrames.Length + 1;
         return turnState.BufferedAudioFrames.Skip(probedFrames.Length)
             .All(frame => IsComfortNoisePage(frame, requireDtx));
 

@@ -293,7 +293,6 @@ internal sealed class WebSocketRequestCoordinator(
             : await context.WebSockets.AcceptWebSocketAsync(acceptContext);
         using var connectionLifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         var connectionCancellation = connectionLifetime.Token;
-        transportMetrics.WebSocketConnectionOpened(kind);
         var connectionId = Guid.NewGuid().ToString("N");
         var openEnvelope = CreateEnvelope(context, kind, token, connectionId);
         var sessionKey = ResolveSessionKey(openEnvelope);
@@ -301,27 +300,37 @@ internal sealed class WebSocketRequestCoordinator(
         var sessionGate = sessionGateLease.Gate;
         CloudSession session;
         Dictionary<string, List<string>> sessionSockets;
-        lock (sessionGate.SyncRoot)
+        await sessionGate.FrameAdmission.WaitAsync(connectionCancellation);
+        try
         {
-            // The bounded registry can evict a session that still has live sockets.
-            // The connection gate keeps that session authoritative for this token.
-            session = sessionGate.Sockets.Keys.FirstOrDefault(active => !active.TurnState.RequiresRecognitionSessionRenewal)
-                ?? webSocketService.GetOrCreateSession(openEnvelope);
-            if (session.TurnState.RequiresRecognitionSessionRenewal)
+            lock (sessionGate.SyncRoot)
             {
-                cloudStateStore.CloseSession(session.SessionId);
-                session = webSocketService.GetOrCreateSession(openEnvelope);
-            }
+                // The bounded registry can evict a session that still has live sockets.
+                // The connection gate keeps that session authoritative for this token.
+                session = sessionGate.Sockets.Keys.FirstOrDefault(active => !active.TurnState.RequiresRecognitionSessionRenewal)
+                    ?? webSocketService.GetOrCreateSession(openEnvelope);
+                if (session.TurnState.RequiresRecognitionSessionRenewal)
+                {
+                    cloudStateStore.CloseSession(session.SessionId);
+                    session = webSocketService.GetOrCreateSession(openEnvelope);
+                }
 
-            if (!sessionGate.Sockets.TryGetValue(session, out sessionSockets!))
-                sessionGate.Sockets.Add(session, sessionSockets = []);
-            if (!sessionSockets.TryGetValue(ownershipKey, out var sockets))
-                sessionSockets.Add(ownershipKey, sockets = []);
-            else if (kind == "neo-hub-listen")
-                WebSocketTurnFinalizationService.RetireOwnedListen(session);
-            sockets.Add(connectionId);
-            session.Metadata[ownershipKey] = connectionId;
+                if (!sessionGate.Sockets.TryGetValue(session, out sessionSockets!))
+                    sessionGate.Sockets.Add(session, sessionSockets = []);
+                if (!sessionSockets.TryGetValue(ownershipKey, out var sockets))
+                    sessionSockets.Add(ownershipKey, sockets = []);
+                else if (kind == "neo-hub-listen")
+                    WebSocketTurnFinalizationService.RetireOwnedListen(session);
+                sockets.Add(connectionId);
+                session.Metadata[ownershipKey] = connectionId;
+            }
         }
+        finally
+        {
+            sessionGate.FrameAdmission.Release();
+        }
+
+        transportMetrics.WebSocketConnectionOpened(kind);
         using var guardedSocket = accessSession is null ? null :
             new BorrowedAuthorizedWebSocket(rawSocket, GuardLeaseAsync, () => accessSession.HasCurrentGrant,
                 AbortConnection);
@@ -392,15 +401,19 @@ internal sealed class WebSocketRequestCoordinator(
 
         var sendGate = new SemaphoreSlim(1, 1);
 
-        async Task<int> SendBatchAsync(IReadOnlyList<WebSocketReply> replies, CancellationToken cancellation)
+        async Task<IReadOnlyList<WebSocketReply>> SendBatchAsync(
+            IReadOnlyList<WebSocketReply> replies, CancellationToken cancellation)
         {
             using var replyBatch = replies as ReservedWebSocketReplies;
-            if (replies.Count == 0) return 0;
+            if (replies.Count == 0) return [];
 
             await sendGate.WaitAsync(cancellation);
             try
             {
-                return await SendRepliesAsync(socket, replies, kind, transportMetrics, cancellation, GuardLeaseAsync);
+                var delivered = new List<WebSocketReply>(replies.Count);
+                await SendRepliesAsync(socket, replies, kind, transportMetrics, cancellation, GuardLeaseAsync,
+                    delivered.Add);
+                return delivered;
             }
             finally
             {
@@ -409,7 +422,7 @@ internal sealed class WebSocketRequestCoordinator(
         }
 
         async Task<bool> PublishTurnReplyAsync(WebSocketReply reply, CancellationToken cancellation) =>
-            await SendBatchAsync([reply], cancellation) == 1;
+            (await SendBatchAsync([reply], cancellation)).Count == 1;
 
         async Task GuardConnectionLeaseAsync(CancellationToken cancellation, bool idle)
         {
@@ -528,12 +541,17 @@ internal sealed class WebSocketRequestCoordinator(
                         await GuardConnectionLeaseAsync(connectionLifetime.Token, idle: true);
                         var idleEnvelope = CreateEnvelope(context, kind, token, connectionId);
                         IReadOnlyList<WebSocketReply> idleReplies;
-                        // An idle probe must leave the receive loop free to drain the next
-                        // audio pages, just like a probe triggered by an incoming frame.
-                        using (AmbientTurnProgressPublisher.BeginWithSendResult(PublishTurnReplyAsync))
+                        // An idle probe schedules recognition in the background so more audio can drain.
+                        await sessionGate.FrameAdmission.WaitAsync(connectionCancellation);
+                        try
                         {
-                            idleReplies = await webSocketService.HandleIdleAsync(
-                                session, idleEnvelope, connectionLifetime.Token);
+                            if (!OwnsListenConnection()) AbortConnection();
+                            using var progress = AmbientTurnProgressPublisher.BeginWithSendResult(PublishTurnReplyAsync);
+                            idleReplies = await webSocketService.HandleIdleAsync(session, idleEnvelope, connectionCancellation);
+                        }
+                        finally
+                        {
+                            sessionGate.FrameAdmission.Release();
                         }
                         if (idleReplies.Count > 0)
                         {
@@ -542,11 +560,11 @@ internal sealed class WebSocketRequestCoordinator(
                                 connectionId,
                                 kind,
                                 idleReplies.Count);
-                            await SendBatchAsync(idleReplies, connectionLifetime.Token);
+                            var delivered = await SendBatchAsync(idleReplies, connectionLifetime.Token);
                             await telemetrySink.RecordOutboundAsync(
                                 idleEnvelope,
                                 session,
-                                idleReplies,
+                                delivered,
                                 connectionLifetime.Token);
                         }
                         continue;
@@ -612,10 +630,17 @@ internal sealed class WebSocketRequestCoordinator(
                 if (recordBeforeDispatch)
                     await telemetrySink.RecordInboundAsync(envelope, session, inboundMessageClass, connectionLifetime.Token);
                 IReadOnlyList<WebSocketReply> replies;
-                if (!OwnsListenConnection()) AbortConnection();
-                using (AmbientTurnProgressPublisher.BeginWithSendResult(PublishTurnReplyAsync))
+                var needsListenAdmission = kind == "neo-hub-listen";
+                if (needsListenAdmission) await sessionGate.FrameAdmission.WaitAsync(connectionCancellation);
+                try
                 {
-                    replies = await webSocketService.HandleMessageAsync(session, envelope, connectionLifetime.Token);
+                    if (!OwnsListenConnection()) AbortConnection();
+                    using var progress = AmbientTurnProgressPublisher.BeginWithSendResult(PublishTurnReplyAsync);
+                    replies = await webSocketService.HandleMessageAsync(session, envelope, connectionCancellation);
+                }
+                finally
+                {
+                    if (needsListenAdmission) sessionGate.FrameAdmission.Release();
                 }
 
                 robotPresenceRegistry.UpdateRobotKeys(presenceConnectionId, ResolveRobotKeys(token, session));
@@ -634,8 +659,8 @@ internal sealed class WebSocketRequestCoordinator(
                     await telemetrySink.RecordInboundAsync(envelope, session, inboundMessageClass, connectionLifetime.Token);
                 if (replies is not DeferredWebSocketReplies)
                 {
-                    await SendBatchAsync(replies, connectionLifetime.Token);
-                    await telemetrySink.RecordOutboundAsync(envelope, session, replies, connectionLifetime.Token);
+                    var delivered = await SendBatchAsync(replies, connectionLifetime.Token);
+                    await telemetrySink.RecordOutboundAsync(envelope, session, delivered, connectionLifetime.Token);
                 }
             }
         }
@@ -901,7 +926,8 @@ internal sealed class WebSocketRequestCoordinator(
         string socketKind,
         ITransportMetrics transportMetrics,
         CancellationToken cancellationToken,
-        Func<CancellationToken, Task>? beforeSend = null)
+        Func<CancellationToken, Task>? beforeSend = null,
+        Action<WebSocketReply>? recordDelivered = null)
     {
         var sentCount = 0;
         foreach (var reply in replies)
@@ -917,6 +943,7 @@ internal sealed class WebSocketRequestCoordinator(
                     cancellationToken), cancellationToken, beforeSend);
             if (!sent) continue;
             sentCount++;
+            recordDelivered?.Invoke(reply);
             transportMetrics.WebSocketMessage("out", socketKind, "text-json",
                 SocketMessageTypeReader.Read(reply.Text), payload.Length);
         }
@@ -972,6 +999,7 @@ internal sealed class WebSocketRequestCoordinator(
     private sealed class SessionGate
     {
         public object SyncRoot { get; } = new();
+        public SemaphoreSlim FrameAdmission { get; } = new(1, 1);
         public Dictionary<CloudSession, Dictionary<string, List<string>>> Sockets { get; } = [];
         public int ReferenceCount { get; set; }
     }

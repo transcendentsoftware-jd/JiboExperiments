@@ -1311,7 +1311,9 @@ public sealed class InMemoryCloudStateStore : ICloudStateStore
             return;
         }
 
-        foreach (var pair in donor.Metadata)
+        // Validate the inventory link before copying the associated robot ID.
+        foreach (var pair in donor.Metadata.OrderByDescending(entry =>
+                     string.Equals(entry.Key, "registeredDeviceId", StringComparison.OrdinalIgnoreCase)))
         {
             if (pair.Value is null || !ShouldInheritDialogMetadataKey(pair.Key)) continue;
             if (string.Equals(pair.Key, "registeredDeviceId", StringComparison.OrdinalIgnoreCase))

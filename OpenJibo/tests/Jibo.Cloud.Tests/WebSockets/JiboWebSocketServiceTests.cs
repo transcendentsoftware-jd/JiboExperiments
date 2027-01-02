@@ -12070,6 +12070,36 @@ public sealed class JiboWebSocketServiceTests
         Assert.False(state.HasAmbiguousListenRecognition(freshId));
     }
 
+    [Fact]
+    public async Task OversizedRecognitionIdDoesNotBecomeAnAnonymousTurn()
+    {
+        var envelope = new WebSocketMessageEnvelope
+        {
+            HostName = "neo-hub.jibo.com",
+            Kind = "neo-hub-listen",
+            Path = "/listen",
+            Text = JsonSerializer.Serialize(new
+            {
+                type = "CLIENT_ASR", transID = new string('x', 129), data = new { text = "Tell me a joke" }
+            })
+        };
+        var session = _service.GetOrCreateSession(envelope);
+        var before = session.TurnState.CurrentRequestGeneration;
+        Assert.Empty(await _service.HandleMessageAsync(session, envelope));
+        Assert.Equal(before, session.TurnState.CurrentRequestGeneration);
+        Assert.Null(session.LastTranscript);
+    }
+
+    [Fact]
+    public void ListenTriggerCannotReopenARetiredRecognitionId()
+    {
+        var state = new WebSocketTurnState();
+        state.AcceptRequest("older");
+        state.AcceptRequest("newer");
+        Assert.True(state.TryAcceptReplyRequest("older", false, out var generation, out _));
+        Assert.False(state.TryAcceptClientRecognition("older", generation, false, false, out _, out _));
+    }
+
     [Theory]
     [InlineData("current")]
     [InlineData("retired")]
