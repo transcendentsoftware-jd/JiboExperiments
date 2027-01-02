@@ -48,7 +48,9 @@ public sealed class PortalStockReportConfirmationSource(
     // Only the connection owner supplies the turn predicate and the authoritative Listen lease reader.
     internal async Task<string?> RequestAsync(string exactHubToken, string turnId, RuntimeAccessIdentity identity,
         string loopId, string claimedSpeakerId, Func<bool> isTurnCurrent,
-        Func<CancellationToken, Task<byte[]?>> readListenBinding, CancellationToken cancellationToken = default)
+        Func<CancellationToken, Task<byte[]?>> readListenBinding,
+        Func<Func<ValueTask<bool>>, ValueTask<bool>> tryStartWithListenLease,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!ValidToken(exactHubToken) || !Guid.TryParseExact(turnId, "N", out _) || !isTurnCurrent())
@@ -62,7 +64,7 @@ public sealed class PortalStockReportConfirmationSource(
 
         var now = clock.GetUtcNow();
         var challenge = new Challenge(enrollment, exactHubToken, turnId, now + ConfirmationLifetime,
-            isTurnCurrent, readListenBinding);
+            isTurnCurrent, readListenBinding, tryStartWithListenLease);
         if (!await IsHubCurrentAsync(challenge, cancellationToken)) return null;
         if (await readListenBinding(cancellationToken) is not { Length: 32 } binding ||
             !isTurnCurrent() || !IsEnrollmentCurrent(enrollment) || !await IsHubCurrentAsync(challenge, cancellationToken))
@@ -155,7 +157,8 @@ public sealed class PortalStockReportConfirmationSource(
                 !IsEnrollmentCurrent(challenge.Enrollment))
                 return ValueTask.FromResult(false);
 
-            return portalSessions.TryStartWithAccountSession(accountToken, challenge.Enrollment.OwnerUserId, start);
+            return portalSessions.TryStartWithAccountSession(accountToken, challenge.Enrollment.OwnerUserId,
+                () => challenge.TryStartWithListenLease(start));
         }
     });
 
@@ -231,7 +234,8 @@ public sealed class PortalStockReportConfirmationSource(
         string MemberId, string OwnerUserId, string OwnershipEpoch);
 
     private sealed class Challenge(Enrollment enrollment, string exactHubToken, string turnId,
-        DateTimeOffset expiresUtc, Func<bool> isTurnCurrent, Func<CancellationToken, Task<byte[]?>> readListenBinding)
+        DateTimeOffset expiresUtc, Func<bool> isTurnCurrent, Func<CancellationToken, Task<byte[]?>> readListenBinding,
+        Func<Func<ValueTask<bool>>, ValueTask<bool>> tryStartWithListenLease)
     {
         public Guid ApprovalId { get; } = Guid.NewGuid();
         public Enrollment Enrollment { get; } = enrollment;
@@ -241,6 +245,7 @@ public sealed class PortalStockReportConfirmationSource(
         public DateTimeOffset ExpiresUtc { get; } = expiresUtc;
         public Func<bool> IsTurnCurrent { get; } = isTurnCurrent;
         public Func<CancellationToken, Task<byte[]?>> ReadListenBinding { get; } = readListenBinding;
+        public Func<Func<ValueTask<bool>>, ValueTask<bool>> TryStartWithListenLease { get; } = tryStartWithListenLease;
         public byte[] LeaseBinding { get; private set; } = [];
         public string? AccountToken { get; set; }
         public void BindLease(byte[] binding) => LeaseBinding = [.. binding];

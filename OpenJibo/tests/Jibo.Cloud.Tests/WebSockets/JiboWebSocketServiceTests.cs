@@ -12091,6 +12091,20 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Fact]
+    public void OnlyFirstDirectRecognitionCanClaimAnInFlightTransaction()
+    {
+        var state = new WebSocketTurnState { TransId = "same-id" };
+        Assert.True(state.TryAcceptListenRequest("same-id", false, out var setup, out _));
+        Assert.True(state.TryAcceptClientRecognition("same-id", setup, false, false, out var direct, out _));
+        Assert.True(state.TryBeginFinalization(direct));
+        Assert.False(state.TryAcceptClientRecognition("same-id", direct, false, false, out _, out _));
+        Assert.Equal(direct, state.CurrentRequestGeneration);
+        Assert.True(state.TryAcceptClientRecognition("fresh-id", direct, false, false, out var replacement, out _));
+        Assert.False(state.TryAcceptClientRecognition("same-id", replacement, false, false, out _, out _));
+        state.EndFinalization();
+    }
+
+    [Fact]
     public void ListenTriggerCannotReopenARetiredRecognitionId()
     {
         var state = new WebSocketTurnState();
@@ -12306,7 +12320,7 @@ public sealed class JiboWebSocketServiceTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ReplacementDirectRequestSuppressesOldPrivateReplyAndIsProcessed(bool reuseTransaction)
+    public async Task ReplacementDirectRequestSuppressesOldPrivateReplyAndIsProcessed(bool sendFreshTransaction)
     {
         var robot = _store.GetOrCreateDevice("ordered-report-fixture", "1.9.2", "1.0.21");
         var loop = _store.AddLoop("Ordering fixture", _store.GetAccount().AccountId, robot.RobotId, robot.RobotId);
@@ -12360,7 +12374,7 @@ public sealed class JiboWebSocketServiceTests
             {
                 ["type"] = "CLIENT_ASR", ["data"] = new { text = "Tell me a riddle" }
             };
-            if (reuseTransaction) replacement["transID"] = "reusable";
+            if (sendFreshTransaction) replacement["transID"] = "replacement";
             Assert.Empty(await SendAsync(replacement));
         }
         finally

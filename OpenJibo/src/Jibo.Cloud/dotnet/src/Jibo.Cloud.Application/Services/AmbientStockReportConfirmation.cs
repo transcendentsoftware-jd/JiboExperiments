@@ -7,7 +7,8 @@ public interface IStockReportConfirmationPrompter
 }
 
 public sealed record StockReportListenAuthority(RuntimeAccessIdentity Identity,
-    Func<CancellationToken, Task<byte[]?>> ReadListenBinding, IStockReportConfirmationPrompter Prompter);
+    Func<CancellationToken, Task<byte[]?>> ReadListenBinding, IStockReportConfirmationPrompter Prompter,
+    Func<Func<ValueTask<bool>>, ValueTask<bool>> TryStartWithListenLease);
 
 /// <summary>Connection-owned Listen evidence. No confirmation presenter is registered by the serving host.</summary>
 public static class AmbientStockReportConfirmation

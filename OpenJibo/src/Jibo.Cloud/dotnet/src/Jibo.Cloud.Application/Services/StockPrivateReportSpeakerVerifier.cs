@@ -71,7 +71,7 @@ public sealed class StockPrivateReportSpeakerVerifier(
             return;
 
         var challenge = await portal.RequestAsync(hubToken, turnId, listen.Identity, loopId, speaker, isTurnCurrent,
-            listen.ReadListenBinding, cancellationToken);
+            listen.ReadListenBinding, listen.TryStartWithListenLease, cancellationToken);
         if (challenge is not null && isTurnCurrent())
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

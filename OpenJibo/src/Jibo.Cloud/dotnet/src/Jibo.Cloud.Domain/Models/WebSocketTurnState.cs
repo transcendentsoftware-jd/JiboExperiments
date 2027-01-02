@@ -6,6 +6,7 @@ public sealed class WebSocketTurnState
     private TaskCompletionSource? _finalization;
     private long _requestGeneration;
     private long? _completedRecognitionGeneration;
+    private long? _directRecognitionGeneration;
     private string? _acceptedTransaction;
     private string? _observedContextTransaction;
     private bool _hasAcceptedRequest;
@@ -104,7 +105,9 @@ public sealed class WebSocketTurnState
             reservation = null;
             if (_requiresRecognitionSessionRenewal || IsReusedListenTransaction(transaction) ||
                 HasAmbiguousListenRecognition(transaction)) return false;
-            return TryAcceptReplyRequest(transaction, reserve, out generation, out reservation);
+            if (!TryAcceptReplyRequest(transaction, reserve, out generation, out reservation)) return false;
+            _directRecognitionGeneration = generation;
+            return true;
         }
     }
 
@@ -118,9 +121,15 @@ public sealed class WebSocketTurnState
             var (_, superseded, completed) = ClassifyIncomingTransaction(transaction);
             if (_requiresRecognitionSessionRenewal || expectedGeneration != _requestGeneration ||
                 superseded || completed || HasAmbiguousListenRecognition(transaction)) return false;
-            if (!continuation)
-                return TryAcceptReplyRequest(transaction, reserve, out generation, out reservation);
-            generation = BufferedRequestGeneration;
+            if (continuation)
+            {
+                generation = BufferedRequestGeneration;
+                return true;
+            }
+            if (transaction is not null && transaction == _acceptedTransaction &&
+                _directRecognitionGeneration == _requestGeneration) return false;
+            if (!TryAcceptReplyRequest(transaction, reserve, out generation, out reservation)) return false;
+            _directRecognitionGeneration = generation;
             return true;
         }
     }

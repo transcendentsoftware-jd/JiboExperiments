@@ -355,7 +355,8 @@ internal sealed class WebSocketRequestCoordinator(
             channelLease is not null && pairingEvidence is not null &&
             AccessClient.ResolveIdentity(pairingEvidence) is { } stockIdentity
                 ? new StockReportListenAuthority(stockIdentity, channelLease.CreatePairingSessionBindingAsync,
-                    stockReportConfirmationPrompter)
+                    stockReportConfirmationPrompter, start => channelLease.TryStartPrivateReply(() =>
+                        connectionCancellation.IsCancellationRequested ? ValueTask.FromResult(false) : start()))
                 : null);
         using var pairingContext = AmbientRuntimePairingSession.Bind(
             kind == "neo-hub-listen" && channelLease is not null && credentialBinding is not null && pairingEvidence is not null &&
@@ -542,7 +543,8 @@ internal sealed class WebSocketRequestCoordinator(
                         var idleEnvelope = CreateEnvelope(context, kind, token, connectionId);
                         IReadOnlyList<WebSocketReply> idleReplies;
                         // An idle probe schedules recognition in the background so more audio can drain.
-                        await sessionGate.FrameAdmission.WaitAsync(connectionCancellation);
+                        var needsIdleAdmission = kind == "neo-hub-listen";
+                        if (needsIdleAdmission) await sessionGate.FrameAdmission.WaitAsync(connectionCancellation);
                         try
                         {
                             if (!OwnsListenConnection()) AbortConnection();
@@ -551,7 +553,7 @@ internal sealed class WebSocketRequestCoordinator(
                         }
                         finally
                         {
-                            sessionGate.FrameAdmission.Release();
+                            if (needsIdleAdmission) sessionGate.FrameAdmission.Release();
                         }
                         if (idleReplies.Count > 0)
                         {

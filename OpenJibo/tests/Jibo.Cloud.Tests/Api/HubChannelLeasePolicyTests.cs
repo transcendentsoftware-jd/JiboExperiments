@@ -76,6 +76,21 @@ public sealed class HubChannelLeasePolicyTests
     }
 
     [Fact]
+    public async Task PrivateReplyCannotStartAfterTheLastPositiveLeaseCheckExpires()
+    {
+        var clock = new ManualClock();
+        var store = WorkingStore();
+        using var policy = new HubChannelLeasePolicy(store.Object, Key, clock);
+        await using var listen = (await policy.AcquireAsync("opaque", HubChannel.Listen, default))!;
+        Assert.True(await listen.CheckAsync(default));
+        Assert.True(await listen.TryStartPrivateReply(() => ValueTask.FromResult(true)));
+        clock.Advance(TimeSpan.FromSeconds(25));
+        Assert.False(await listen.TryStartPrivateReply(
+            () => throw new InvalidOperationException("Expired lease must not start delivery.")));
+        Assert.Equal("lease-expired", listen.FailureReason);
+    }
+
+    [Fact]
     public async Task TwoHundredIdleTicksUseTenChecks_WhileInboundAndReplyChecksRemainFresh()
     {
         var clock = new ManualClock(); var store = WorkingStore();

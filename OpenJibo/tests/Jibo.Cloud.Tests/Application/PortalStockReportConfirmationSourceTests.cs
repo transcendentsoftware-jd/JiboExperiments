@@ -139,6 +139,7 @@ public sealed class PortalStockReportConfirmationSourceTests
     [InlineData("logout", false)]
     [InlineData("transfer-during-transport", false)]
     [InlineData("unenroll-during-transport", false)]
+    [InlineData("expire-lease-during-transport", false)]
     public async Task StockReportUsesPortalApprovalAndChecksItAgainAtSend(string revocation, bool expectedSend)
     {
         using var fixture = new Fixture();
@@ -167,7 +168,8 @@ public sealed class PortalStockReportConfirmationSourceTests
                 Assert.True(await fixture.Source.ConfirmAsync(id, fixture.OwnerToken, cancellation)));
 
         using var authority = AmbientStockReportConfirmation.Bind(new StockReportListenAuthority(fixture.Identity,
-            _ => Task.FromResult(fixture.ListenBinding), prompt.Object));
+            _ => Task.FromResult(fixture.ListenBinding), prompt.Object,
+            start => fixture.ListenLeaseCurrent ? start() : ValueTask.FromResult(false)));
         Task<IReadOnlyList<WebSocketReply>> SendAsync(string text) => service.HandleMessageAsync(new WebSocketMessageEnvelope
         {
             ConnectionId = "offline-stock-listen", HostName = "neohub.openjibo.com",
@@ -192,6 +194,8 @@ public sealed class PortalStockReportConfirmationSourceTests
                 fixture.Store.LinkUserToDevice(fixture.Other.Id, fixture.Identity.DeviceId, "fixture owner transfer");
             if (revocation == "unenroll-during-transport")
                 fixture.Store.SetMemberEnrollment(fixture.Loop.LoopId, fixture.Member.Id, false, false);
+            if (revocation == "expire-lease-during-transport")
+                fixture.ListenLeaseCurrent = false;
             return Task.CompletedTask;
         }
 
@@ -265,6 +269,7 @@ public sealed class PortalStockReportConfirmationSourceTests
         public string HubToken { get; }
         public string TurnId { get; } = Guid.NewGuid().ToString("N");
         public bool TurnCurrent { get; set; } = true;
+        public bool ListenLeaseCurrent { get; set; } = true;
         public byte[]? ListenBinding { get; set; } = Enumerable.Repeat((byte)7, 32).ToArray();
         public Action? OnLeaseRead { get; set; }
         public Func<CancellationToken, Task<byte[]?>>? ReadBinding { get; set; }
@@ -321,7 +326,7 @@ public sealed class PortalStockReportConfirmationSourceTests
                     cancellation.ThrowIfCancellationRequested();
                     OnLeaseRead?.Invoke();
                     return ReadBinding is { } read ? read(cancellation) : Task.FromResult(ListenBinding);
-                });
+                }, start => ListenLeaseCurrent ? start() : ValueTask.FromResult(false));
 
         public Task<string?> ResolveMemberAsync() =>
             Verifier.ResolveMemberAsync(HubToken, Identity.DeviceId, Loop.LoopId, Alias, TurnId);
