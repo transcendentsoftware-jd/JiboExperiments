@@ -303,6 +303,13 @@ internal sealed class WebSocketRequestCoordinator(
         await sessionGate.FrameAdmission.WaitAsync(connectionCancellation);
         try
         {
+            // The upgrade may have paused after lease acquisition. A superseded
+            // handshake must never replace the local owner or clear its capture.
+            if (channelLease is not null && !await channelLease.CheckAsync(connectionCancellation))
+            {
+                rawSocket.Abort();
+                return;
+            }
             lock (sessionGate.SyncRoot)
             {
                 // The bounded registry can evict a session that still has live sockets.

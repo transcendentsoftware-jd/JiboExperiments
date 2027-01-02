@@ -379,9 +379,81 @@ public sealed partial class WebSocketRequestCoordinatorTests
             new HomeAssistantWebSocketHandler(new HomeAssistantConnectionRegistry()), telemetry, store) { LeasePolicy = policy };
         await coordinator.HandleAsync(LeaseContext(socket, token, "/listen"));
         Assert.Equal(WebSocketState.Aborted, socket.State); Assert.Empty(socket.SentPayloads);
-        Assert.False(telemetry.ClosedSession!.TurnState.SawListen);
+        Assert.Null(telemetry.ClosedSession);
         Assert.Null(store.FindActiveSessionByToken(token));
         Assert.DoesNotContain(telemetry.Events, e => e.StartsWith("inbound:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SupersededHandshakeCannotReplaceTheNewListenersLocalOwnerOrClearAudio()
+    {
+        var service = CreateWebSocketService(out var store);
+        var token = IssueLeaseBoundToken(store);
+        var generations = 0L;
+        var leases = HubChannelLeasePolicyTests.WorkingStore();
+        leases.Setup(lease => lease.AcquireAsync(It.IsAny<byte[]>(), HubChannel.Listen, It.IsAny<Guid>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new HubChannelLease(Interlocked.Increment(ref generations), DateTimeOffset.UtcNow.AddSeconds(30)));
+        leases.Setup(lease => lease.IsCurrentAsync(It.IsAny<byte[]>(), HubChannel.Listen, It.IsAny<Guid>(),
+                It.IsAny<long>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((byte[] _, HubChannel _, Guid _, long generation, CancellationToken _) =>
+                generation == Volatile.Read(ref generations));
+        leases.Setup(lease => lease.TryRenewAsync(It.IsAny<byte[]>(), HubChannel.Listen, It.IsAny<Guid>(),
+                It.IsAny<long>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((byte[] _, HubChannel _, Guid _, long generation, CancellationToken _) =>
+                generation == Volatile.Read(ref generations)
+                    ? new HubChannelLease(generation, DateTimeOffset.UtcNow.AddSeconds(30)) : null);
+        using var policy = new HubChannelLeasePolicy(leases.Object, new byte[32]);
+        var coordinator = new WebSocketRequestCoordinator(service,
+            new HomeAssistantWebSocketHandler(new HomeAssistantConnectionRegistry()),
+            new RecordingWebSocketTelemetrySink(), store) { LeasePolicy = policy };
+
+        var stale = new FakeWebSocket();
+        var staleContext = LeaseContext(stale, token, "/listen");
+        var accepting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishAccepting = new TaskCompletionSource<WebSocket>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var upgrade = new Mock<IHttpWebSocketFeature>();
+        upgrade.SetupGet(feature => feature.IsWebSocketRequest).Returns(true);
+        upgrade.Setup(feature => feature.AcceptAsync(It.IsAny<WebSocketAcceptContext>())).Returns(() =>
+        {
+            accepting.SetResult();
+            return finishAccepting.Task;
+        });
+        staleContext.Features.Set(upgrade.Object);
+        var staleConnection = coordinator.HandleAsync(staleContext);
+
+        var newReceiveEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishNewReceive = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fresh = new FakeWebSocket(new FakeWebSocketFrame(WebSocketMessageType.Close, []))
+        {
+            PauseBeforeReceiveNumber = 1, FirstFrameReceived = newReceiveEntered, ReceiveGate = finishNewReceive
+        };
+        Task? freshConnection = null;
+        try
+        {
+            await accepting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            freshConnection = coordinator.HandleAsync(LeaseContext(fresh, token, "/listen"));
+            await newReceiveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var session = store.FindActiveSessionByToken(token)!;
+            session.TurnState.BufferedAudioBytes = 4096;
+            var ownership = session.Metadata["openjibo.activeWebSocketConnectionId.neo-hub-listen"];
+
+            finishAccepting.SetResult(stale);
+            await staleConnection.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal(WebSocketState.Aborted, stale.State);
+            Assert.Same(session, store.FindActiveSessionByToken(token));
+            Assert.Equal(ownership, session.Metadata["openjibo.activeWebSocketConnectionId.neo-hub-listen"]);
+            Assert.Equal(4096, session.TurnState.BufferedAudioBytes);
+            Assert.Equal(WebSocketState.Open, fresh.State);
+        }
+        finally
+        {
+            finishAccepting.TrySetResult(stale);
+            finishNewReceive.TrySetResult(true);
+            await staleConnection.WaitAsync(TimeSpan.FromSeconds(5));
+            if (freshConnection is not null) await freshConnection.WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Theory]
