@@ -12021,6 +12021,22 @@ public sealed class JiboWebSocketServiceTests
     }
 
     [Fact]
+    public void ContextMatchingTheAcceptedTurnStillWaitsForTheEarlierFinalizer()
+    {
+        var state = new WebSocketTurnState { TransId = "first" };
+        var first = state.AcceptRequest("first");
+        Assert.True(state.TryBeginFinalization(first));
+        var second = state.AcceptRequest("replacement");
+
+        Assert.True(state.TryObserveListenContext("replacement", out var generation, out var predecessor));
+        Assert.Equal(second, generation);
+        Assert.NotNull(predecessor);
+        Assert.False(predecessor.IsCompleted);
+        state.EndFinalization();
+        Assert.True(predecessor.IsCompletedSuccessfully);
+    }
+
+    [Fact]
     public void ReplacementContextRetiresThePreviousUnclaimedContext()
     {
         var state = new WebSocketTurnState { TransId = "A" };

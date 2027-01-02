@@ -30,11 +30,13 @@ public sealed class PortalStockReportConfirmationSource(
             robot.RobotId == Guid.Empty ||
             portalSessions.TryGetSession(accountToken) is not
                 { Kind: PortalSessionService.AccountSessionKind, UserId: { } userId } ||
-            store.GetUserDeviceLink(robot.DeviceId) is not { } ownership)
+            store.GetUserDeviceLink(robot.DeviceId) is not { } ownership ||
+            store.ResolveRegisteredDevice(robot.DeviceId) is not { IsActive: true } canonical ||
+            JiboIdentityResolver.FindStockReportLoop(store, canonical, userId) is not { } loop || loop.LoopId != loopId)
             return false;
 
         var enrollment = new Enrollment(robot, loopId, stockSpeakerId, memberId, userId,
-            ownership.EffectiveOwnershipEpoch);
+            ownership.EffectiveOwnershipEpoch, loop.OwnerAccountId);
         if (!IsEnrollmentCurrent(enrollment)) return false;
 
         lock (_sync)
@@ -75,8 +77,9 @@ public sealed class PortalStockReportConfirmationSource(
         lock (_sync)
         {
             now = clock.GetUtcNow();
-            foreach (var expired in _challenges.Where(pair => pair.Value.ExpiresUtc <= now).Select(pair => pair.Key).ToArray())
-                _challenges.Remove(expired);
+            foreach (var retired in _challenges.Where(pair => !IsCurrentLocked(pair.Value))
+                         .Select(pair => pair.Key).ToArray())
+                _challenges.Remove(retired);
             if (challenge.ExpiresUtc <= now || !IsCurrentLocked(challenge) || _challenges.Count >= Capacity ||
                 _challenges.Values.Any(item => item.TokenDigest == challenge.TokenDigest && item.TurnId == turnId))
                 return null;
@@ -214,13 +217,12 @@ public sealed class PortalStockReportConfirmationSource(
             robot.DeviceId != enrollment.Robot.DeviceId || string.IsNullOrWhiteSpace(robot.RobotId))
             return false;
 
-        var loops = store.GetLoops().Where(loop => !loop.IsSuspended && loop.LoopId == enrollment.LoopId &&
-            loop.OwnerAccountId == enrollment.OwnerUserId &&
-            (loop.RobotId == robot.RobotId || loop.RobotFriendlyId == robot.RobotId));
-        if (loops.Take(2).Count() != 1) return false;
+        var loop = JiboIdentityResolver.FindStockReportLoop(store, robot, enrollment.OwnerUserId);
+        if (loop is null || loop.LoopId != enrollment.LoopId || loop.OwnerAccountId != enrollment.LoopOwnerAccountId)
+            return false;
 
-        return store.GetLoopMembers(enrollment.LoopId).Count(member =>
-            member.Id == enrollment.MemberId && member.AccountId == enrollment.OwnerUserId && !member.IsChild &&
+        return store.GetLoopMembers(loop.LoopId).Count(member =>
+            member.Id == enrollment.MemberId && member.AccountId == loop.OwnerAccountId && !member.IsChild &&
             member.Type == "owner" && JiboIdentityResolver.IsActiveHumanLoopMember(member) &&
             (member.FaceEnrolled || member.VoiceEnrolled)) == 1;
     }
@@ -231,7 +233,7 @@ public sealed class PortalStockReportConfirmationSource(
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     private sealed record Enrollment(RuntimeAccessIdentity Robot, string LoopId, string StockSpeakerId,
-        string MemberId, string OwnerUserId, string OwnershipEpoch);
+        string MemberId, string OwnerUserId, string OwnershipEpoch, string LoopOwnerAccountId);
 
     private sealed class Challenge(Enrollment enrollment, string exactHubToken, string turnId,
         DateTimeOffset expiresUtc, Func<bool> isTurnCurrent, Func<CancellationToken, Task<byte[]?>> readListenBinding,

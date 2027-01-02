@@ -376,24 +376,27 @@ public sealed partial class JiboInteractionService
             !string.Equals(boundRobot.DeviceId, robot.DeviceId, StringComparison.OrdinalIgnoreCase))
             return null;
 
-        var owner = privateReportSpeakerVerifier is StockPrivateReportSpeakerVerifier
-            ? cloudStateStore.GetUserDeviceLink(robot.DeviceId)?.UserId
-            : recognition.AccountId;
-        if (string.IsNullOrWhiteSpace(owner)) return null;
-
-        var accountLoops = cloudStateStore.GetLoops().Where(loop => !loop.IsSuspended &&
-            string.Equals(loop.OwnerAccountId, owner, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-        var canonical = string.IsNullOrWhiteSpace(robot.RobotId)
-            ? []
-            : accountLoops.Where(loop =>
-                string.Equals(loop.RobotId, robot.RobotId, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(loop.RobotFriendlyId, robot.RobotId, StringComparison.OrdinalIgnoreCase)).ToArray();
-        var matches = canonical.Length > 0 ? canonical : accountLoops.Where(loop =>
-            string.Equals(loop.RobotId, robot.DeviceId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(loop.RobotFriendlyId, robot.DeviceId, StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (matches.Length != 1) return null;
-        var loop = matches[0];
+        LoopRecord? loop;
+        if (privateReportSpeakerVerifier is StockPrivateReportSpeakerVerifier)
+        {
+            var ownership = cloudStateStore.GetUserDeviceLink(robot.DeviceId);
+            loop = ownership is null ? null : JiboIdentityResolver.FindStockReportLoop(cloudStateStore, robot, ownership.UserId);
+        }
+        else
+        {
+            var accountLoops = cloudStateStore.GetLoops().Where(candidate => !candidate.IsSuspended &&
+                string.Equals(candidate.OwnerAccountId, recognition.AccountId, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var canonical = string.IsNullOrWhiteSpace(robot.RobotId)
+                ? []
+                : accountLoops.Where(candidate =>
+                    string.Equals(candidate.RobotId, robot.RobotId, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(candidate.RobotFriendlyId, robot.RobotId, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var matches = canonical.Length > 0 ? canonical : accountLoops.Where(candidate =>
+                string.Equals(candidate.RobotId, robot.DeviceId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(candidate.RobotFriendlyId, robot.DeviceId, StringComparison.OrdinalIgnoreCase)).ToArray();
+            loop = matches.Length == 1 ? matches[0] : null;
+        }
+        if (loop is null) return null;
         var context = recognition.Context;
 
         bool MatchesRobot(string? value) => string.IsNullOrWhiteSpace(value) ||

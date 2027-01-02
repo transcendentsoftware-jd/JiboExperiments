@@ -141,15 +141,17 @@ public sealed class WebSocketTurnState
             generation = _requestGeneration;
             supersededFinalization = null;
             if (_requiresRecognitionSessionRenewal || HasAmbiguousListenRecognition(transaction)) return false;
-            if (transaction is null) return true;
+            if (transaction is null)
+            {
+                if (_finalizingGeneration != generation) supersededFinalization = _finalization?.Task;
+                return true;
+            }
             var (_, superseded, completed) = ClassifyIncomingTransaction(transaction);
             if (superseded || (completed && transaction != _transId)) return false;
             var previous = _observedContextTransaction ?? (_hasAcceptedRequest ? _acceptedTransaction : _transId);
             if (previous is not null && previous != transaction)
-            {
                 generation = RecordAcceptedRequest(null);
-                supersededFinalization = _finalization?.Task;
-            }
+            if (_finalizingGeneration != generation) supersededFinalization = _finalization?.Task;
             _observedContextTransaction = transaction;
             return !_requiresRecognitionSessionRenewal;
         }

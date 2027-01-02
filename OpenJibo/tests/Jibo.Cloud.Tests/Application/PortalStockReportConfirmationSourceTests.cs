@@ -103,6 +103,25 @@ public sealed class PortalStockReportConfirmationSourceTests
     }
 
     [Fact]
+    public async Task SupersededTurnsReleaseConfirmationCapacityWithoutWaitingForExpiry()
+    {
+        using var fixture = new Fixture();
+        string? first = null, last = null;
+        var activeTurn = string.Empty;
+        for (var index = 0; index < 140; index++)
+        {
+            var turn = Guid.NewGuid().ToString("N");
+            activeTurn = turn;
+            last = await fixture.RequestAsync(turnId: turn, isTurnCurrent: () => activeTurn == turn);
+            Assert.NotNull(last);
+            first ??= last;
+        }
+
+        Assert.False(await fixture.Source.ConfirmAsync(first!, fixture.OwnerToken));
+        Assert.True(await fixture.Source.ConfirmAsync(last!, fixture.OwnerToken));
+    }
+
+    [Fact]
     public async Task OwnershipChangeDuringListenValidationPreventsConfirmation()
     {
         using var fixture = new Fixture();
@@ -135,6 +154,7 @@ public sealed class PortalStockReportConfirmationSourceTests
 
     [Theory]
     [InlineData("none", true)]
+    [InlineData("protocol-owned-loop", true)]
     [InlineData("refresh-grant", true)]
     [InlineData("logout", false)]
     [InlineData("transfer-during-transport", false)]
@@ -142,7 +162,7 @@ public sealed class PortalStockReportConfirmationSourceTests
     [InlineData("expire-lease-during-transport", false)]
     public async Task StockReportUsesPortalApprovalAndChecksItAgainAtSend(string revocation, bool expectedSend)
     {
-        using var fixture = new Fixture();
+        using var fixture = new Fixture(protocolOwnedLoop: revocation == "protocol-owned-loop");
         var issued = Assert.IsType<CloudSession>(fixture.Store.FindIssuedToken(fixture.HubToken));
         Assert.True(HubTokenCredentialBinding.TryRead(issued.Metadata, out var original));
         fixture.Store.BindAwsCredentialFingerprint(fixture.Identity.DeviceId, original!.CredentialFingerprint,
@@ -274,7 +294,7 @@ public sealed class PortalStockReportConfirmationSourceTests
         public Action? OnLeaseRead { get; set; }
         public Func<CancellationToken, Task<byte[]?>>? ReadBinding { get; set; }
 
-        public Fixture()
+        public Fixture(bool protocolOwnedLoop = false)
         {
             var credential = TrustedProtocolCredentialRegistryTests.A;
             var registry = TrustedProtocolCredentialRegistryTests.Registry(_key, credential);
@@ -286,8 +306,9 @@ public sealed class PortalStockReportConfirmationSourceTests
             OtherAccountToken = Portal.CreateAccountSession(Other.Email, Other.Id).Token;
             var device = Store.GetOrCreateDevice(Identity.DeviceId, "1.9.2", null);
             Store.LinkUserToDevice(owner.Id, Identity.DeviceId, "verified fixture claim");
-            Loop = Store.AddLoop("Home", owner.Id, device.RobotId, device.RobotId);
-            Member = Store.AddLoopMember(Loop.LoopId, owner.Id, owner.Email, "Casey", null, null, null, false, "owner");
+            var loopAccount = protocolOwnedLoop ? Store.GetAccount().AccountId : owner.Id;
+            Loop = Store.AddLoop("Home", loopAccount, device.RobotId, device.RobotId);
+            Member = Store.AddLoopMember(Loop.LoopId, loopAccount, owner.Email, "Casey", null, null, null, false, "owner");
             Store.SetMemberEnrollment(Loop.LoopId, Member.Id, true, null);
 
             var request = AwsSigV4RequestVerifierTests.Sign(
@@ -319,9 +340,9 @@ public sealed class PortalStockReportConfirmationSourceTests
         }
 
         public Task<string?> RequestAsync(string? alias = null, string? token = null, string? turnId = null,
-            string? loopId = null) =>
+            string? loopId = null, Func<bool>? isTurnCurrent = null) =>
             Source.RequestAsync(token ?? HubToken, turnId ?? TurnId, Identity, loopId ?? Loop.LoopId, alias ?? Alias,
-                () => TurnCurrent, cancellation =>
+                isTurnCurrent ?? (() => TurnCurrent), cancellation =>
                 {
                     cancellation.ThrowIfCancellationRequested();
                     OnLeaseRead?.Invoke();

@@ -59,6 +59,26 @@ public static class JiboIdentityResolver
         candidate?.StartsWith(JiboCloudProtocolService.StockOwnerPlaceholderPrefix,
             StringComparison.OrdinalIgnoreCase) is true;
 
+    internal static LoopRecord? FindStockReportLoop(ICloudStateStore store, DeviceRegistration robot, string ownerUserId)
+    {
+        if (!robot.IsActive || store.GetUserById(ownerUserId) is not { IsActive: true } ||
+            store.GetUserDeviceLink(robot.DeviceId) is not { } ownership || ownership.UserId != ownerUserId)
+            return null;
+
+        // Stock onboarding stores Loop topology under the protocol account.
+        // Portal pairing proves the human owner for this exact canonical device.
+        var protocolAccountId = store.GetAccount().AccountId;
+        var matches = store.GetLoops().Where(loop => !loop.IsSuspended &&
+                (loop.OwnerAccountId == ownerUserId || loop.OwnerAccountId == protocolAccountId) &&
+                (MatchesDevice(loop.RobotId) || MatchesDevice(loop.RobotFriendlyId)))
+            .Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+
+        bool MatchesDevice(string? identity) => !string.IsNullOrWhiteSpace(identity) &&
+            (string.Equals(identity, robot.DeviceId, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(identity, robot.RobotId, StringComparison.OrdinalIgnoreCase));
+    }
+
     internal static LoopRecord? FindRegisteredRobotLoop(string? registeredRobotId, ICloudStateStore? store)
     {
         if (store is null || string.IsNullOrWhiteSpace(registeredRobotId)) return null;
